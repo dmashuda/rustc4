@@ -147,6 +147,9 @@ jobs:
         run: |
           mkdir image
           cp -RL bazel-bin/tools/docker/index image/index
+          # What Bazel makes cannot be written to, and a copy of it neither:
+          # nor then could what is unpacked from an archive of it.
+          chmod -R u+w image/index
           digest="sha256:$(skopeo inspect --raw oci:image/index | sha256sum | cut -d' ' -f1)"
           test "$digest" = "$(jq -r '.manifests[0].digest' image/index/index.json)"
           echo "the image is $digest"
