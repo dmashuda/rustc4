@@ -15,6 +15,46 @@ rust.toolchain(
     ],
     versions = ["1.98.0"],
 )
+
+# Linux with no C library to find at run time: musl, linked in whole
+# (//bazel:linux_x86_64_musl). rules_rust gives a musl triple the same
+# constraints as the glibc one, so each is told apart here by the LLVM
+# toolchain's libc constraint, once per machine that builds.
+# A set is named once with what it is and again for each further triple.
+MUSL_FROM = [
+    "aarch64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+]
+
+[
+    rust.repository_set(
+        name = "rust_musl_from_" + exec_triple.replace("-", "_"),
+        edition = "2024",
+        exec_triple = exec_triple,
+        target_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:x86_64",
+            "@llvm//constraints/libc:musl",
+        ],
+        target_triple = "x86_64-unknown-linux-musl",
+        versions = ["1.98.0"],
+    )
+    for exec_triple in MUSL_FROM
+]
+
+[
+    rust.repository_set(
+        name = "rust_musl_from_" + exec_triple.replace("-", "_"),
+        target_compatible_with = [
+            "@platforms//os:linux",
+            "@platforms//cpu:aarch64",
+            "@llvm//constraints/libc:musl",
+        ],
+        target_triple = "aarch64-unknown-linux-musl",
+    )
+    for exec_triple in MUSL_FROM
+]
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")

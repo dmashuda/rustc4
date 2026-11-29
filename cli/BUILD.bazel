@@ -45,6 +45,8 @@ rust_binary(
     name = "cli",
     srcs = ["src/main.rs"],
     crate_name = "rustc4",
+    # A release is this, built for each platform.
+    visibility = ["//tools/release:__pkg__"],
     deps = [":cli_lib"],
 )
 

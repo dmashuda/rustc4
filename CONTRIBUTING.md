@@ -122,18 +122,20 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 `.github/workflows/release.yml` checks the tag is on `main`, builds the
-CLI for each platform, attests the archives and publishes them. The two
-Linux builds also become an image (`tools/docker/Dockerfile`: the binary
-and a font on a base with glibc and no shell), tried on each architecture
+CLI for each platform, attests the archives and publishes them. Linux and
+Windows are built by one Linux machine (`//tools/release`), the Mac's on a
+Mac, and each is then run on a machine of its own kind. The two
+Linux builds also become an image (`//tools/docker`: the binary, with musl
+linked in, and a font, on no base), tried on each architecture
 and pushed to `ghcr.io/dmashuda/rustc4` under the version and `latest`. A
 tag with a suffix (`v0.2.0-rc.1`) is published as a pre-release, and leaves
 `latest` alone. Run from the Actions tab instead, it builds the same
 archives and images and publishes nothing, which is the way to try a change
 to it.
 
-To build the image by hand, unpack the Linux archives of a release as
-`linux-amd64/rustc4` and `linux-arm64/rustc4` in one directory, and
+To build the image by hand and load it into Docker as `rustc4:arm64`
+(`load_amd64` for the other):
 
 ```bash
-docker build -f tools/docker/Dockerfile -t rustc4 <that directory>
+bazel run --config=release //tools/docker:load_arm64
 ```

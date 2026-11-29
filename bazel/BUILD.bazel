@@ -17,4 +17,30 @@ platform(
         "@llvm//constraints/windows/abi:gnullvm",
         "@llvm//constraints/windows/crt:msvcrt",
     ],
+    visibility = ["//tools/release:__pkg__"],
 )
+
+# Linux, with musl linked in whole: a binary that asks nothing of the
+# machine it runs on, not even a C library.
+#   bazel build --platforms=//bazel:linux_x86_64_musl //cli
+# Rust links musl targets with -no-pie, and the LLVM toolchain would
+# otherwise say -static-pie: `pie:off` makes the two agree.
+[
+    platform(
+        name = "linux_{}_musl".format(cpu),
+        constraint_values = [
+            "@platforms//os:linux",
+            "@platforms//cpu:" + cpu,
+            "@llvm//constraints/libc:musl",
+            "@llvm//constraints/pie:off",
+        ],
+        visibility = [
+            "//tools/docker:__pkg__",
+            "//tools/release:__pkg__",
+        ],
+    )
+    for cpu in [
+        "x86_64",
+        "aarch64",
+    ]
+]

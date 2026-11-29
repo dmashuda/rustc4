@@ -1,0 +1,54 @@
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+
+# The command of a release, for every platform one Linux machine can build
+# for, in one build:
+#
+#   bazel build --config=release //tools/release //tools/docker:index
+#
+# leaves bazel-bin/tools/release/<target>/rustc4 (rustc4.exe for Windows).
+# The Linux ones are also what the image holds (//tools/docker), compiled
+# once for both. macOS is not here: it is linked by Xcode, on a Mac.
+
+# Built when asked for, not by `//...`.
+MANUAL = ["manual"]
+
+TARGETS = {
+    "linux-x86_64": ("//bazel:linux_x86_64_musl", "rustc4"),
+    "linux-aarch64": ("//bazel:linux_aarch64_musl", "rustc4"),
+    "windows-x86_64": ("//bazel:windows_x86_64", "rustc4.exe"),
+}
+
+[
+    (
+        platform_transition_filegroup(
+            name = target + "_cli",
+            srcs = ["//cli"],
+            tags = MANUAL,
+            target_platform = platform,
+        ),
+        copy_file(
+            name = target,
+            src = target + "_cli",
+            out = target + "/" + file,
+            is_executable = True,
+            tags = MANUAL,
+        ),
+    )
+    for target, (platform, file) in TARGETS.items()
+]
+
+filegroup(
+    name = "release",
+    srcs = TARGETS.keys(),
+    tags = MANUAL,
+)
+
+# The command as the image takes it: for whichever Linux the image is being
+# built for, which is then the same compile as the one above.
+alias(
+    name = "linux",
+    actual = "//cli",
+    tags = MANUAL,
+    visibility = ["//tools/docker:__pkg__"],
+)

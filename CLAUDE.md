@@ -126,10 +126,11 @@ One Rust core, thin bindings, renderers that only draw.
   `x-rustc4-changes` header naming an event stream; the viewer listens there
   and, on an event, fetches the model again and calls `setSources`. It
   listens on 127.0.0.1 unless `--host` or `RUSTC4_HOST` says otherwise.
-- The release's image (`tools/docker/Dockerfile`) compiles nothing: it is
-  the released Linux binary and a font for PNGs on a base with only glibc.
-  It sets `RUSTC4_HOST=0.0.0.0`. Something new the binary needs at run time
-  (a library, a file) has to be put there too.
+- A release's Linux binaries have musl linked in (`//bazel:linux_x86_64_musl`,
+  `//tools/release`) and ask nothing of the machine they run on. Its image
+  (`//tools/docker`, built by Bazel and tagged `manual`) is that binary and
+  a font for PNGs on no base at all, with `RUSTC4_HOST=0.0.0.0`. Something
+  new the binary needs at run time (a file) has to be put in a layer there.
 
 ## Layout, in brief
 

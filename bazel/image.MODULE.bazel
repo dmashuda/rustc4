@@ -1,0 +1,16 @@
+"""The release's image, built here and not by Docker (//tools/docker)."""
+
+bazel_dep(name = "rules_oci", version = "2.3.5")
+bazel_dep(name = "tar.bzl", version = "0.10.9")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# The font a PNG's text is drawn with (cli/src/png.rs): one a diagram asks
+# for by name, with the widths of the Helvetica it was laid out for.
+http_archive(
+    name = "liberation_fonts",
+    build_file_content = """exports_files(glob(["*"]))""",
+    sha256 = "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0",
+    strip_prefix = "liberation-fonts-ttf-2.1.5",
+    url = "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz",
+)
