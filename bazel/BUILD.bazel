@@ -44,3 +44,12 @@ platform(
         "aarch64",
     ]
 ]
+
+# A platform that names no C library: the machine's own, Windows, wasm.
+# Every platform but the musl ones above, which is what the Rust toolchains
+# that are not for musl ask for (//bazel:rust.MODULE.bazel).
+config_setting(
+    name = "libc_not_said",
+    constraint_values = ["@llvm//constraints/libc:unconstrained"],
+    visibility = ["//visibility:public"],
+)
