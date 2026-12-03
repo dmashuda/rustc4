@@ -130,7 +130,8 @@ git tag v0.1.0 && git push origin v0.1.0
 
 `.github/workflows/release.yml` checks the tag is on `main`, builds the
 CLI for each platform, attests the archives and publishes them. All of
-them are built by one Linux machine (`//tools/release`), and each is then
+them are built by one Linux machine (`//tools/release`), which takes from
+CI's cache what CI has already built of them on `main`, and each is then
 run on a machine of its own kind. The two
 Linux builds also become an image (`//tools/docker`: the binary, with musl
 linked in, and a font, on no base), tried on each architecture

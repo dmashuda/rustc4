@@ -79,10 +79,10 @@ jobs:
     name: build every platform and the image
     needs: check
     runs-on: ubuntu-latest
-    # Nothing is cached between releases, so this builds the toolchain
-    # from source: glibc for its own tools, musl for both Linux targets,
-    # MinGW-w64 for Windows, and libc++, compiler-rt and libunwind for each.
-    # macOS is linked against Apple's SDK, which is downloaded.
+    # With nothing in the cache this builds the toolchain from source:
+    # glibc for its own tools, musl for both Linux targets, MinGW-w64 for
+    # Windows, and libc++, compiler-rt and libunwind for each. macOS is
+    # linked against Apple's SDK, which is downloaded.
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,6 +107,26 @@ jobs:
             export PATH="$RUNNER_TEMP/bin:$PATH"
           fi
           bazel --version
+
+      # What CI (.github/workflows/ci.yml) has already built of this, it
+      # is not built again: CI builds these same targets and keeps what
+      # Bazel made, and that is read here, under the same names. A tag can
+      # read only what a run on main kept, and a pull request cannot write
+      # there, so nothing gets into a release this way that was not built
+      # from what has been merged. Nothing is kept from here.
+      - name: Point Bazel at the cache
+        run: |
+          printf 'common --repository_cache=%s\ncommon --disk_cache=%s\n' \
+            "$HOME/.cache/bazel-ci-repo" "$HOME/.cache/bazel-ci-disk" > user.bazelrc
+
+      - name: Restore what CI built
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/bazel-ci-disk
+          key: bazel-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}-release
+          restore-keys: |
+            bazel-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}-
+            bazel-v1-
 
       # The image says where it came from, which is also what puts it
       # beside this repository on GitHub. `tarball` is each architecture's
