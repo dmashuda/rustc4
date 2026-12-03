@@ -1,0 +1,171 @@
+load("@bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_load", "oci_push")
+load("@tar.bzl", "mtree_mutate", "mtree_spec", "tar")
+load(":labels.bzl", "image_label")
+
+# The image of a release, with nothing under it: the command, linked with
+# everything it needs (//bazel:linux_x86_64_musl), and a font.
+#
+#   bazel build --config=release //tools/docker:index   # both architectures
+#   bazel run --config=release //tools/docker:load_arm64    # or load_amd64
+#   docker run --rm -v "$PWD/examples:/work" rustc4:arm64 check shop.c4
+#
+# A release (.github/workflows/release.yml) builds `index`, tries what the
+# two `load`s make on a machine of each kind, and pushes that same index.
+# By hand, to a registry already logged in to:
+#   bazel run --config=release //tools/docker:push -- --tag v1.2.3
+
+# Built when asked for, not by `//...`: it is the command for two other
+# platforms, C library and all.
+MANUAL = ["manual"]
+
+FONTS = [
+    "LiberationSans-Regular.ttf",
+    "LiberationSans-Bold.ttf",
+    "LiberationSans-Italic.ttf",
+    "LiberationSans-BoldItalic.ttf",
+    "LICENSE",
+]
+
+# Each layer's files are first put where the layer has them, under a
+# directory here that the layer leaves out of their names.
+[
+    copy_file(
+        name = "font_" + font,
+        tags = MANUAL,
+        src = "@liberation_fonts//:" + font,
+        out = "fonts/usr/share/fonts/liberation/" + font,
+    )
+    for font in FONTS
+]
+
+copy_file(
+    name = "command",
+    tags = MANUAL,
+    src = "//tools/release:linux",
+    out = "bin/usr/local/bin/rustc4",
+    is_executable = True,
+)
+
+[
+    (
+        mtree_spec(
+            name = layer + "_spec",
+            tags = MANUAL,
+            srcs = srcs,
+            # Only the files named: an executable would otherwise bring a
+            # second copy of itself, as its own runfiles.
+            include_runfiles = False,
+        ),
+        mtree_mutate(
+            name = layer + "_mtree",
+            tags = MANUAL,
+            mtree = layer + "_spec",
+            strip_prefix = package_name() + "/" + layer,
+        ),
+        tar(
+            name = layer + "_layer",
+            tags = MANUAL,
+            srcs = srcs,
+            mtree = layer + "_mtree",
+        ),
+    )
+    for layer, srcs in [
+        ("fonts", ["font_" + font for font in FONTS]),
+        ("bin", [":command"]),
+    ]
+]
+
+# What the image says of itself, when the build says:
+#   --//tools/docker:version=v1.2.3 --//tools/docker:revision=<commit>
+# `source` is what puts the image beside its repository on GitHub.
+LABELS = {
+    "source": "org.opencontainers.image.source",
+    "version": "org.opencontainers.image.version",
+    "revision": "org.opencontainers.image.revision",
+}
+
+[
+    image_label(
+        name = name,
+        build_setting_default = "",
+        key = key,
+    )
+    for name, key in LABELS.items()
+]
+
+genrule(
+    name = "labels",
+    srcs = LABELS.keys(),
+    outs = ["labels.txt"],
+    cmd = "cat $(SRCS) > $@",
+    tags = MANUAL,
+)
+
+oci_image(
+    name = "image",
+    tags = MANUAL,
+    architecture = select({
+        "@platforms//cpu:aarch64": "arm64",
+        "@platforms//cpu:x86_64": "amd64",
+    }),
+    cmd = ["--help"],
+    entrypoint = ["/usr/local/bin/rustc4"],
+    # Inside a container, this machine only is nobody: `serve` listens to
+    # whoever the port is published to.
+    env = {"RUSTC4_HOST": "0.0.0.0"},
+    exposed_ports = ["8080/tcp"],
+    labels = ":labels",
+    os = "linux",
+    # The fonts first: they are the layer that does not change.
+    tars = [
+        ":fonts_layer",
+        ":bin_layer",
+    ],
+    # Where a model is mounted.
+    workdir = "/work",
+)
+
+oci_image_index(
+    name = "index",
+    tags = MANUAL,
+    images = [":image"],
+    platforms = [
+        "//bazel:linux_x86_64_musl",
+        "//bazel:linux_aarch64_musl",
+    ],
+)
+
+# One architecture's image into the Docker here, to try it. The image is
+# built for Linux and the loading done by this machine, so it is the image
+# that is turned to the other platform and not the command line.
+[
+    (
+        platform_transition_filegroup(
+            name = "image_" + arch,
+            tags = MANUAL,
+            srcs = [":image"],
+            target_platform = "//bazel:linux_{}_musl".format(cpu),
+        ),
+        oci_load(
+            name = "load_" + arch,
+            tags = MANUAL,
+            image = ":image_" + arch,
+            repo_tags = ["rustc4:" + arch],
+        ),
+    )
+    for arch, cpu in [
+        ("amd64", "x86_64"),
+        ("arm64", "aarch64"),
+    ]
+]
+
+# To the registry, both architectures under one name. Which repository and
+# which names are for whoever runs it to say (`--repository`, `--tag`).
+oci_push(
+    name = "push",
+    image = ":index",
+    repository = "ghcr.io/dmashuda/rustc4",
+    tags = MANUAL,
+)
