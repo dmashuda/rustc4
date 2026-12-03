@@ -398,6 +398,9 @@ jobs:
         run: |
           name="ghcr.io/${GITHUB_REPOSITORY,,}"
           tar -xf image/image-index.tar -C image
+          # To Docker's file as well as skopeo's own: it is where the
+          # attestation below looks for who may write beside the image.
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           # v1.2.3-rc.1 is a pre-release: `latest` stays where it was.
           tags=("$TAG")
