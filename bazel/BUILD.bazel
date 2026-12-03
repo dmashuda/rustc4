@@ -20,6 +20,20 @@ platform(
     visibility = ["//tools/release:__pkg__"],
 )
 
+# macOS, from Linux:
+#   bazel build --platforms=//bazel:macos_aarch64 //cli
+# Linked by the LLVM toolchain (//bazel:cc_linux.MODULE.bazel) against the
+# macOS SDK it downloads from Apple. On a Mac this is the machine's own
+# platform, and Xcode links it.
+platform(
+    name = "macos_aarch64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+    visibility = ["//tools/release:__pkg__"],
+)
+
 # Linux, with musl linked in whole: a binary that asks nothing of the
 # machine it runs on, not even a C library.
 #   bazel build --platforms=//bazel:linux_x86_64_musl //cli

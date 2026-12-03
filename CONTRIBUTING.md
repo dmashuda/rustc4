@@ -31,6 +31,13 @@ The Windows one is built from Linux or macOS, not on Windows:
 bazel build --config=release --platforms=//bazel:windows_x86_64 //cli   # bazel-bin/cli/cli.exe
 ```
 
+and a release's macOS one from Linux, against Apple's SDK, which the build
+downloads:
+
+```bash
+bazel build --config=release --platforms=//bazel:macos_aarch64 //cli   # bazel-bin/cli/cli
+```
+
 ## Before sending a pull request
 
 What CI checks:
@@ -122,9 +129,9 @@ git tag v0.1.0 && git push origin v0.1.0
 ```
 
 `.github/workflows/release.yml` checks the tag is on `main`, builds the
-CLI for each platform, attests the archives and publishes them. Linux and
-Windows are built by one Linux machine (`//tools/release`), the Mac's on a
-Mac, and each is then run on a machine of its own kind. The two
+CLI for each platform, attests the archives and publishes them. All of
+them are built by one Linux machine (`//tools/release`), and each is then
+run on a machine of its own kind. The two
 Linux builds also become an image (`//tools/docker`: the binary, with musl
 linked in, and a font, on no base), tried on each architecture
 and pushed to `ghcr.io/dmashuda/rustc4` under the version and `latest`. A

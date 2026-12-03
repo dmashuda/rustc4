@@ -6,7 +6,8 @@ at the bottom. The layout is rust-core-experiment's
 
   * apple_support is depended on before rules_cc, because Bazel takes the
     first registered C/C++ toolchain and only apple_support's targets macOS
-    properly. It is what links the command line on a Mac.
+    properly. It is what links the command line on a Mac; from Linux, a
+    release's macOS command is linked by LLVM (//bazel:macos_aarch64).
   * register_toolchains() precedence follows the order the calls are reached:
     Rust, then LLVM (Linux and wasm).
 """

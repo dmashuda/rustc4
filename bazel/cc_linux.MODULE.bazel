@@ -2,11 +2,14 @@
 
 Prebuilt clang/lld plus glibc, libc++, compiler-rt and libunwind built from
 source in Bazel: a Linux host needs no gcc, binutils, libc headers or python.
-It also links every Rust binary. Registered for Linux, wasm and Windows
-targets; on macOS, apple_support's Xcode toolchain stays in charge.
+It also links every Rust binary. Registered for Linux, wasm, Windows and
+macOS targets; on a Mac, apple_support's Xcode toolchain stays in charge of
+macOS ones, being registered first.
 
 Windows (//bazel:windows_x86_64) is only ever a target, built for from Linux
-or macOS against MinGW-w64, which is built from source as glibc is.
+or macOS against MinGW-w64, which is built from source as glibc is. macOS
+(//bazel:macos_aarch64) is a target from Linux too, for a release: against
+Apple's SDK, which the toolchain downloads and takes libc++ from.
 """
 
 bazel_dep(name = "llvm", version = "0.8.25")
@@ -43,6 +46,12 @@ llvm_toolchain.target(
 llvm_toolchain.target(
     arch = "x86_64",
     os = "windows",
+)
+
+# Only ever taken on Linux: apple_support's runs on a Mac alone.
+llvm_toolchain.target(
+    arch = "aarch64",
+    os = "macos",
 )
 use_repo(llvm_toolchain, "llvm_toolchains")
 
