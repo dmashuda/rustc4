@@ -67,8 +67,17 @@ jobs:
             --output_groups=rustfmt_checks \
             //core/... //bindings/... //cli/...
 
+      # Every platform's command and the image, as a release builds them
+      # (.github/workflows/release.yml): so a change that breaks one is
+      # found here, and so the cache saved below holds them. A release
+      # reads that cache, and only what has been built on main is there
+      # for it to read.
       - name: Release build
-        run: bazel build --config=release //cli //apps/web:site
+        run: |
+          bazel build --config=release --output_groups=+tarball \
+            //cli //apps/web:site \
+            //tools/release //tools/docker:index \
+            //tools/docker:load_amd64 //tools/docker:load_arm64
 
       - name: Save Bazel caches
         if: always()
