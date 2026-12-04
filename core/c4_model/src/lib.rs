@@ -13,8 +13,8 @@ mod view;
 
 pub use ast::{Direction, Rank};
 pub use model::{
-    Arrow, Diagnostic, Element, ElementStyle, IconPosition, Line, Model, Origin, Relation, RelationStyle,
-    Severity, Shape, Size, Source, View, Workspace, load,
+    Arrow, Diagnostic, Element, ElementStyle, IconPosition, Kind, Line, Model, Origin, Reference, Relation,
+    RelationStyle, Severity, Shape, Size, Source, Target, View, Workspace, load,
 };
 pub use view::{ComputedView, ViewEdge, ViewNode, ViewRank};
 

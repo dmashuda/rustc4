@@ -182,7 +182,7 @@ fn messages_are_framed() {
 #[test]
 fn an_unknown_request_is_an_error_and_an_unknown_notification_is_not() {
     let mut server = started();
-    let reply = request(&mut server, 9, "textDocument/hover", json!({}));
+    let reply = request(&mut server, 9, "textDocument/completion", json!({}));
     assert_eq!(reply["error"]["code"], -32601);
     assert!(note(&mut server, "$/cancelRequest", json!({ "id": 3 })).is_empty());
 }
@@ -193,4 +193,47 @@ fn an_unsaved_buffer_has_its_problems_too() {
     let out = open(&mut server, "untitled:Untitled-1", "model {\n  a -> b\n}\n");
     assert_eq!(out.len(), 1, "{out:?}");
     assert_eq!(out[0]["params"]["uri"], "untitled:Untitled-1");
+}
+
+#[test]
+fn a_hover_and_a_definition() {
+    let mut server = started();
+    let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {} }));
+    assert_eq!(reply["result"]["capabilities"]["hoverProvider"], true);
+    assert_eq!(reply["result"]["capabilities"]["definitionProvider"], true);
+    open(
+        &mut server,
+        "file:///w/spec.c4",
+        "specification { element system }\nmodel {\n  shop = system 'Shop' {\n    api = system\n  }\n}\n",
+    );
+    // An emoji before the name: two UTF-16 units, one character.
+    open(&mut server, "file:///w/b.c4", "model {\n  '😀'\n  bank = system\n  bank -> shop.api\n}\n");
+    let at = |line: u32, character: u32| json!({ "textDocument": { "uri": "file:///w/b.c4" }, "position": { "line": line, "character": character } });
+
+    let reply = request(&mut server, 2, "textDocument/definition", at(3, 16));
+    assert_eq!(
+        reply["result"],
+        json!({ "uri": "file:///w/spec.c4", "range": { "start": { "line": 3, "character": 4 }, "end": { "line": 3, "character": 7 } } })
+    );
+    let reply = request(&mut server, 3, "textDocument/hover", at(3, 11));
+    assert_eq!(reply["result"]["contents"]["kind"], "markdown");
+    assert!(reply["result"]["contents"]["value"].as_str().unwrap().starts_with("**Shop** · system"));
+    assert_eq!(
+        reply["result"]["range"],
+        json!({ "start": { "line": 3, "character": 10 }, "end": { "line": 3, "character": 14 } })
+    );
+    // Nothing there: null, not an error.
+    assert_eq!(request(&mut server, 4, "textDocument/hover", at(1, 3))["result"], Value::Null);
+    assert_eq!(request(&mut server, 5, "textDocument/definition", at(0, 0))["result"], Value::Null);
+}
+
+#[test]
+fn editor_positions_become_the_models() {
+    let lines = ["a '😀' b"];
+    // 'b' is the 6th character, at UTF-16 unit 6.
+    assert_eq!(from_position(&lines, &json!({ "line": 0, "character": 6 })), (1, 6));
+    assert_eq!(from_position(&lines, &json!({ "line": 0, "character": 0 })), (1, 1));
+    // Past the end, and past the last line.
+    assert_eq!(from_position(&lines, &json!({ "line": 0, "character": 99 })), (1, 8));
+    assert_eq!(from_position(&lines, &json!({ "line": 5, "character": 2 })), (6, 1));
 }

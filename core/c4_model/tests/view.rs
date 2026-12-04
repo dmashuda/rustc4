@@ -294,7 +294,7 @@ fn files_may_repeat_a_specification_but_not_contradict_it() {
     let messages: Vec<_> = ws.diagnostics.iter().map(|d| d.to_string()).collect();
     assert_eq!(
         messages,
-        ["three/c.c4:1:17: error: The element kind 'box' is specified twice, and differently."]
+        ["three/c.c4:1:25: error: The element kind 'box' is specified twice, and differently."]
     );
     assert_eq!(ws.model.relations.len(), 1);
     // Each remembers the file it was written in.

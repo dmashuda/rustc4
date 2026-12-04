@@ -4,7 +4,11 @@ C4 architecture models in the LikeC4 language (`.c4`, `.likec4`), with:
 
 - colors, from a TextMate grammar;
 - problems as you type, in this file and in every other file of the model;
-- an outline (and breadcrumbs) of the elements and views a file defines.
+- an outline (and breadcrumbs) of the elements and views a file defines;
+- what an element or an element kind is, when you point at its name: its
+  title, kind, technology, description, and what it uses and is used by;
+- go to definition (F12, or ⌘/Ctrl-click) from any name, in any file of
+  the model, to where it is defined; from a kind, to the specification.
 
 Everything but the colors comes from `rustc4 lsp`, which this extension
 starts. Install `rustc4` (see the repository's README) and put it on the

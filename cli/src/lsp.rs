@@ -156,6 +156,35 @@ impl Server {
         }
     }
 
+    /// A file the model has, by its URI, and its lines.
+    fn source(&self, uri: &str) -> Option<(String, Vec<&str>)> {
+        let name = uri_name(uri);
+        let source = self.sources.iter().find(|s| s.name == name)?;
+        Some((name, source.text.lines().collect()))
+    }
+
+    fn hover(&self, uri: &str, at: &Value) -> Value {
+        let Some((name, lines)) = self.source(uri) else { return Value::Null };
+        match c4_ide::hover(&self.workspace, &name, from_position(&lines, at)) {
+            Some(hover) => json!({
+                "contents": { "kind": "markdown", "value": hover.markdown },
+                "range": range(&lines, hover.range),
+            }),
+            None => Value::Null,
+        }
+    }
+
+    fn definition(&self, uri: &str, at: &Value) -> Value {
+        let Some((name, lines)) = self.source(uri) else { return Value::Null };
+        let Some(found) = c4_ide::definition(&self.workspace, &name, from_position(&lines, at)) else {
+            return Value::Null;
+        };
+        // Its range is counted in the lines of the file it is in.
+        let Some(there) = self.sources.iter().find(|s| s.name == found.file) else { return Value::Null };
+        let there: Vec<&str> = there.text.lines().collect();
+        json!({ "uri": self.uri(&found.file), "range": range(&there, found.range) })
+    }
+
     fn outline(&self, uri: &str) -> Value {
         let name = uri_name(uri);
         let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
@@ -204,6 +233,8 @@ impl Server {
                     "capabilities": {
                         "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
                         "documentSymbolProvider": true,
+                        "hoverProvider": true,
+                        "definitionProvider": true,
                     },
                     "serverInfo": { "name": "rustc4", "version": "0.1.0" },
                 }))
@@ -245,6 +276,12 @@ impl Server {
                 return (out, false);
             }
             "textDocument/documentSymbol" => Ok(self.outline(document["uri"].as_str().unwrap_or_default())),
+            "textDocument/hover" => {
+                Ok(self.hover(document["uri"].as_str().unwrap_or_default(), &params["position"]))
+            }
+            "textDocument/definition" => {
+                Ok(self.definition(document["uri"].as_str().unwrap_or_default(), &params["position"]))
+            }
             other => Err(json!({ "code": -32601, "message": format!("no method '{other}'") })),
         };
         // A notification is never answered.
@@ -276,6 +313,22 @@ fn position(lines: &[&str], (line, col): (u32, u32)) -> Value {
     let text = lines.get((line as usize).wrapping_sub(1)).copied().unwrap_or_default();
     let character: usize = text.chars().take(col.saturating_sub(1) as usize).map(char::len_utf16).sum();
     json!({ "line": line.saturating_sub(1), "character": character })
+}
+
+/// The other way: the model's line and column of an editor's position.
+fn from_position(lines: &[&str], at: &Value) -> (u32, u32) {
+    let line = at["line"].as_u64().unwrap_or_default() as usize;
+    let character = at["character"].as_u64().unwrap_or_default() as usize;
+    let text = lines.get(line).copied().unwrap_or_default();
+    let (mut units, mut col) = (0, 1);
+    for c in text.chars() {
+        if units >= character {
+            break;
+        }
+        units += c.len_utf16();
+        col += 1;
+    }
+    (line as u32 + 1, col)
 }
 
 fn range(lines: &[&str], r: Range) -> Value {

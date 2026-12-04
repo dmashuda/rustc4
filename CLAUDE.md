@@ -51,7 +51,10 @@ One Rust core, thin bindings, renderers that only draw.
   variant, and an entry in `tools()`. Answers stay short (`MAX_LINES`) and
   name every element by its full name.
 - **What an editor asks lives in `core/c4_ide`**: a file's problems and
-  outline, in the model's lines and columns (from 1, in characters).
+  outline, what a name means (hover) and where it is defined, in the
+  model's lines and columns (from 1, in characters). What each name means
+  is `Workspace::references`, noted by `load` wherever it resolves one, so
+  every name written goes through `Builder::find` or `Builder::resolve`.
   `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
   around it and only converts (lines from 0, columns in UTF-16). Its model
   is every `.c4` under the editor's folders with the open buffers in place
