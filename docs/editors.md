@@ -22,6 +22,11 @@ What it gives you:
   technology, description, what it contains, uses and is used by.
 - **Go to definition** from any element name (each part of `shop.api`),
   in any file, and from a kind to the specification.
+- **Find references**: everywhere an element is written, in every file,
+  and everything of a kind.
+- **Rename** an element, a deployment node or an instance from any place
+  it is written; every file that names it is edited. A name something
+  beside it already has is refused, and a kind cannot be renamed yet.
 
 The model is every `.c4` and `.likec4` file under the folder the editor has
 open (its *workspace folder* or *root*), with unsaved text in place of what
@@ -192,9 +197,9 @@ Start Claude Code with `claude --plugin-dir ~/rustc4-claude`. The server
 starts the first time Claude edits a `.c4` file, and from then on every
 edit comes back with the problems it made (`Found N new diagnostic
 issues`, shown with Ctrl+O), in that file and in the others it breaks.
-Claude can also go to a definition, read a hover and list a file's
-symbols; finding references and searching symbols across the workspace
-come back empty, as `rustc4 lsp` does not answer those yet. If nothing
+Claude can also go to a definition, read a hover, find every reference
+to an element and list a file's symbols; searching symbols across the
+workspace comes back empty, as `rustc4 lsp` does not answer that yet. If nothing
 happens, `/plugin` → *Errors* says why (`Executable not found in $PATH`,
 for one).
 

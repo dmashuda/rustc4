@@ -203,8 +203,12 @@ fn range_of(r: &Reference) -> Range {
 /// definition (a deployment node's or a named instance's likewise), a
 /// kind's in the specification.
 pub fn definition(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Location> {
+    defined(ws, &reference_at(ws, file, at)?.to)
+}
+
+fn defined(ws: &Workspace, to: &Target) -> Option<Location> {
     let model = &ws.model;
-    let (origin, name) = match &reference_at(ws, file, at)?.to {
+    let (origin, name) = match to {
         Target::Element(i) => (&model.elements[*i].origin, &model.elements[*i].name),
         Target::Kind(k) => (&model.kinds.get(k)?.origin, k),
         Target::Node(i) => (&model.deployment.elements[*i].origin, &model.deployment.elements[*i].name),
@@ -215,6 +219,106 @@ pub fn definition(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Location
         file: origin.file.clone(),
         range: Range { start: (origin.line, origin.col), end: (origin.line, origin.col + length) },
     })
+}
+
+/// Every target that goes by the name `to` does: an element, and with it
+/// the instances that have no name of their own (`instanceOf shop.api` is
+/// `api` because the element is), from whichever of them was pointed at.
+fn namesakes(ws: &Workspace, to: &Target) -> Vec<Target> {
+    let model = &ws.model;
+    // Named where the element is: that place means the element.
+    let unnamed = |node: usize| {
+        let el = &model.deployment.elements[node];
+        el.instance_of.filter(|of| {
+            ws.references.iter().any(|r| {
+                r.to == Target::Element(*of)
+                    && (r.file.as_str(), r.line, r.col)
+                        == (el.origin.file.as_str(), el.origin.line, el.origin.col)
+            })
+        })
+    };
+    let element = match to {
+        Target::Element(i) => *i,
+        Target::Node(i) => match unnamed(*i) {
+            Some(of) => of,
+            None => return vec![to.clone()],
+        },
+        Target::Kind(_) | Target::NodeKind(_) => return vec![to.clone()],
+    };
+    let mut all = vec![Target::Element(element)];
+    all.extend(
+        (0..model.deployment.elements.len()).filter(|&n| unnamed(n) == Some(element)).map(Target::Node),
+    );
+    all
+}
+
+/// Everywhere what is named at `at` is written, in every file, in the
+/// order of the files and down each: an element's name wherever it is
+/// part of a name, a kind's wherever something is of that kind. With
+/// `declaration`, where it is defined is one of them.
+pub fn references(ws: &Workspace, file: &str, at: (u32, u32), declaration: bool) -> Vec<Location> {
+    let Some(reference) = reference_at(ws, file, at) else { return Vec::new() };
+    let all = namesakes(ws, &reference.to);
+    // Of the element, for an instance named as it is.
+    let defined = if declaration { None } else { defined(ws, &all[0]) };
+    let mut found: Vec<Location> = ws
+        .references
+        .iter()
+        .filter(|r| all.contains(&r.to))
+        .map(|r| Location { file: r.file.clone(), range: range_of(r) })
+        .filter(|l| defined.as_ref() != Some(l))
+        .collect();
+    // An instance with no name of its own is written where the element is.
+    found.dedup();
+    found
+}
+
+/// The name at `at`, if it can be given another: an element's, a
+/// deployment node's or an instance's. Otherwise, why not.
+pub fn renamable(ws: &Workspace, file: &str, at: (u32, u32)) -> Result<Range, String> {
+    let Some(reference) = reference_at(ws, file, at) else {
+        return Err("There is no element's name here to rename.".into());
+    };
+    match &reference.to {
+        Target::Element(_) | Target::Node(_) => Ok(range_of(reference)),
+        // A view's `where kind is ...` names a kind too, and is not known
+        // as a place it is written.
+        Target::Kind(k) | Target::NodeKind(k) => Err(format!(
+            "Renaming a kind is not supported yet; change '{k}' in the specification and wherever the problems then point."
+        )),
+    }
+}
+
+/// What to write `name` over, in every file, for what is named at `at` to
+/// be called `name` everywhere. Nothing is changed if the model could not
+/// stay as it is: `name` is not a name, or something beside it has it.
+pub fn rename(ws: &Workspace, file: &str, at: (u32, u32), name: &str) -> Result<Vec<Location>, String> {
+    renamable(ws, file, at)?;
+    let mut chars = name.chars();
+    let starts = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
+    if !starts || !chars.all(|c| is_word(c) || c == '-') || name.ends_with('-') || name.contains("--") {
+        return Err(format!(
+            "'{name}' cannot be a name: use letters, digits, '_' and '-', starting with a letter or '_'."
+        ));
+    }
+    let Some(reference) = reference_at(ws, file, at) else { return Ok(Vec::new()) };
+    for target in namesakes(ws, &reference.to) {
+        let (tree, i) = match target {
+            Target::Element(i) => (&ws.model.logical, i),
+            Target::Node(i) => (&ws.model.deployment, i),
+            Target::Kind(_) | Target::NodeKind(_) => continue,
+        };
+        let el = &tree.elements[i];
+        let taken = tree
+            .elements
+            .iter()
+            .enumerate()
+            .find(|(j, other)| *j != i && other.parent == el.parent && other.name == name);
+        if let Some((_, other)) = taken {
+            return Err(format!("There is already a '{}'; choose another name.", other.fqn));
+        }
+    }
+    Ok(references(ws, file, at, true))
 }
 
 /// What is named at `at`, in a few lines.

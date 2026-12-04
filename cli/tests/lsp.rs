@@ -290,3 +290,54 @@ fn colors_are_semantic_tokens() {
     );
     assert_eq!(reply["result"]["data"], json!([]));
 }
+
+#[test]
+fn every_use_is_found_and_renamed_across_files() {
+    let mut server = started();
+    let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {} }));
+    assert_eq!(reply["result"]["capabilities"]["referencesProvider"], true);
+    assert_eq!(reply["result"]["capabilities"]["renameProvider"], json!({ "prepareProvider": true }));
+    open(
+        &mut server,
+        "file:///w/spec.c4",
+        "specification { element system }\nmodel {\n  shop = system 'Shop' {\n    api = system\n  }\n}\n",
+    );
+    // An emoji before the name: two UTF-16 units, one character.
+    open(&mut server, "file:///w/b.c4", "model {\n  bank = system\n  '😀' bank -> shop.api\n}\n");
+    let at = |line: u32, character: u32| json!({ "textDocument": { "uri": "file:///w/b.c4" }, "position": { "line": line, "character": character } });
+    let there = json!({ "start": { "line": 3, "character": 4 }, "end": { "line": 3, "character": 7 } });
+    let here = json!({ "start": { "line": 2, "character": 20 }, "end": { "line": 2, "character": 23 } });
+
+    let mut asked = at(2, 21);
+    asked["context"] = json!({ "includeDeclaration": true });
+    let reply = request(&mut server, 2, "textDocument/references", asked.clone());
+    assert_eq!(
+        reply["result"],
+        json!([{ "uri": "file:///w/b.c4", "range": here }, { "uri": "file:///w/spec.c4", "range": there }])
+    );
+    asked["context"] = json!({ "includeDeclaration": false });
+    let reply = request(&mut server, 3, "textDocument/references", asked);
+    assert_eq!(reply["result"], json!([{ "uri": "file:///w/b.c4", "range": here }]));
+
+    assert_eq!(request(&mut server, 4, "textDocument/prepareRename", at(2, 21))["result"], here);
+    let mut asked = at(2, 21);
+    asked["newName"] = json!("gateway");
+    let reply = request(&mut server, 5, "textDocument/rename", asked.clone());
+    assert_eq!(
+        reply["result"],
+        json!({ "changes": {
+            "file:///w/b.c4": [{ "range": here, "newText": "gateway" }],
+            "file:///w/spec.c4": [{ "range": there, "newText": "gateway" }],
+        } })
+    );
+
+    // What cannot be done is an error the editor shows.
+    asked["newName"] = json!("two words");
+    let reply = request(&mut server, 6, "textDocument/rename", asked);
+    assert_eq!(reply["error"]["code"], -32803);
+    assert!(reply["error"]["message"].as_str().unwrap().contains("cannot be a name"));
+    let reply = request(&mut server, 7, "textDocument/prepareRename", at(0, 2));
+    assert!(reply["error"]["message"].as_str().unwrap().contains("no element's name"));
+    // Nothing there: no uses, not an error.
+    assert_eq!(request(&mut server, 8, "textDocument/references", at(0, 2))["result"], json!([]));
+}

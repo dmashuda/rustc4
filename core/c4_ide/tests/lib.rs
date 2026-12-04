@@ -247,3 +247,87 @@ fn a_deployment_is_outlined_and_navigated_like_the_model() {
     let kind = hover(&ws, "a.c4", (9, 3)).unwrap().markdown;
     assert_eq!(kind, "**zone** · deployment node kind\n\nA zone\n\n1 node of this kind");
 }
+
+#[test]
+fn every_use_of_a_name_is_found() {
+    let ws = workspace(NAVIGATE);
+    let at = |line, col, declaration| -> Vec<Range> {
+        references(&ws, "a.c4", (line, col), declaration).into_iter().map(|l| l.range).collect()
+    };
+    // `shop`, from where it is used and from where it is defined.
+    let shop = [r((7, 3), (7, 7)), r((13, 3), (13, 7))];
+    assert_eq!(at(13, 4, true), shop);
+    assert_eq!(at(7, 3, true), shop);
+    // Without its definition.
+    assert_eq!(at(13, 4, false), shop[1..]);
+    assert_eq!(at(7, 3, false), shop[1..]);
+    // `api` is not `shop`, though they are written as one name.
+    assert_eq!(at(13, 9, true), [r((10, 5), (10, 8)), r((13, 8), (13, 11))]);
+    // A kind: the specification, and everything of that kind.
+    assert_eq!(
+        at(2, 12, true),
+        [r((2, 11), (2, 17)), r((7, 10), (7, 16)), r((10, 11), (10, 17)), r((12, 10), (12, 16))]
+    );
+    // Nothing is named there.
+    assert_eq!(at(8, 5, true), []);
+}
+
+#[test]
+fn uses_are_found_in_every_file() {
+    let a = "specification { element system }\nmodel {\n  shop = system\n}\n";
+    let b = "model {\n  bank = system\n  bank -> shop\n}\nviews {\n  view of shop { include * }\n}\n";
+    let ws = load(&[
+        Source { name: "a.c4".into(), text: a.into() },
+        Source { name: "b.c4".into(), text: b.into() },
+    ]);
+    let found: Vec<_> =
+        references(&ws, "b.c4", (3, 11), true).into_iter().map(|l| (l.file, l.range.start)).collect();
+    assert_eq!(found, [("a.c4".into(), (3, 3)), ("b.c4".into(), (3, 11)), ("b.c4".into(), (6, 11))]);
+
+    // Renamed: the same places, to write the new name over.
+    let edits = rename(&ws, "a.c4", (3, 3), "store").unwrap();
+    assert_eq!(edits, references(&ws, "b.c4", (3, 11), true));
+}
+
+#[test]
+fn a_name_is_renamed_only_to_one_that_can_stand() {
+    let ws = workspace(NAVIGATE);
+    assert_eq!(renamable(&ws, "a.c4", (13, 9)), Ok(r((13, 8), (13, 11))));
+    let to = |name| rename(&ws, "a.c4", (13, 9), name);
+    assert_eq!(to("gate-way_2").unwrap().len(), 2);
+    for bad in ["", "2nd", "a b", "a.b", "a-", "a--b", "-a"] {
+        assert!(to(bad).unwrap_err().contains("cannot be a name"), "{bad}");
+    }
+    // Something beside it has the name; its own is no change.
+    assert_eq!(
+        rename(&ws, "a.c4", (13, 4), "bank").unwrap_err(),
+        "There is already a 'bank'; choose another name."
+    );
+    assert!(to("bank").is_ok());
+    assert!(to("api").is_ok());
+    // Not a name, and a kind.
+    assert!(renamable(&ws, "a.c4", (8, 5)).unwrap_err().contains("no element's name"));
+    assert!(rename(&ws, "a.c4", (2, 12), "thing").unwrap_err().contains("not supported yet"));
+}
+
+#[test]
+fn an_instance_with_no_name_of_its_own_is_renamed_with_its_element() {
+    let ws = workspace(DEPLOYED);
+    let starts =
+        |found: Vec<Location>| -> Vec<(u32, u32)> { found.into_iter().map(|l| l.range.start).collect() };
+    // `api`: the element, both `instanceOf api`, and `eu.api`.
+    let all = [(6, 3), (10, 16), (11, 24), (13, 18)];
+    assert_eq!(starts(references(&ws, "a.c4", (6, 3), true)), all);
+    // From `eu.api` too, which is defined where the element is.
+    assert_eq!(starts(references(&ws, "a.c4", (13, 18), true)), all);
+    assert_eq!(starts(references(&ws, "a.c4", (13, 18), false)), all[1..]);
+    assert_eq!(starts(rename(&ws, "a.c4", (13, 18), "gateway").unwrap()), all);
+    // It would be `eu.spare`, which there is.
+    assert_eq!(
+        rename(&ws, "a.c4", (6, 3), "spare").unwrap_err(),
+        "There is already a 'eu.spare'; choose another name."
+    );
+    // An instance with a name is its own, and a node likewise.
+    assert_eq!(starts(references(&ws, "a.c4", (13, 7), true)), [(11, 5), (13, 6)]);
+    assert_eq!(starts(rename(&ws, "a.c4", (9, 8), "europe").unwrap()), [(9, 8), (13, 3), (13, 15), (17, 13)]);
+}

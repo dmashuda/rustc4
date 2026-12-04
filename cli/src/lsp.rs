@@ -2,10 +2,12 @@
 //!
 //! The Language Server Protocol is JSON-RPC with a `Content-Length` header
 //! before each message. What is answered here is the problems in every file
-//! of the model, as the editor has them (unsaved changes count), and the
-//! outline of a file. What the answers say comes from //core/c4_ide; this
-//! only converts positions (an editor counts lines from 0 and columns in
-//! UTF-16 units) and speaks the protocol.
+//! of the model, as the editor has them (unsaved changes count), the
+//! outline of a file, and what a name means: its hover, its definition,
+//! everywhere it is written, and the edits that rename it. What the
+//! answers say comes from //core/c4_ide; this only converts positions (an
+//! editor counts lines from 0 and columns in UTF-16 units) and speaks the
+//! protocol.
 //!
 //! The model is every `.c4` file under the workspace's folders, or under
 //! the paths given on the command line, and every file open in the editor.
@@ -185,6 +187,47 @@ impl Server {
         json!({ "uri": self.uri(&found.file), "range": range(&there, found.range) })
     }
 
+    /// Places in any file of the model, each counted in its own lines:
+    /// (URI, range).
+    fn locations(&self, found: &[c4_ide::Location]) -> Vec<(String, Value)> {
+        let mut out = Vec::new();
+        for place in found {
+            let Some(there) = self.sources.iter().find(|s| s.name == place.file) else { continue };
+            let there: Vec<&str> = there.text.lines().collect();
+            out.push((self.uri(&place.file), range(&there, place.range)));
+        }
+        out
+    }
+
+    fn references(&self, uri: &str, at: &Value, declaration: bool) -> Value {
+        let Some((name, lines)) = self.source(uri) else { return json!([]) };
+        let found = c4_ide::references(&self.workspace, &name, from_position(&lines, at), declaration);
+        let list =
+            self.locations(&found).into_iter().map(|(uri, range)| json!({ "uri": uri, "range": range }));
+        Value::Array(list.collect())
+    }
+
+    /// The name to rename, for the editor to show before it asks for
+    /// another; an error saying why, where there is nothing to rename.
+    fn prepare_rename(&self, uri: &str, at: &Value) -> Result<Value, Value> {
+        let Some((name, lines)) = self.source(uri) else { return Ok(Value::Null) };
+        match c4_ide::renamable(&self.workspace, &name, from_position(&lines, at)) {
+            Ok(found) => Ok(range(&lines, found)),
+            Err(why) => Err(failed(why)),
+        }
+    }
+
+    /// The edits, by file, that give what is named at `at` another name.
+    fn rename(&self, uri: &str, at: &Value, new: &str) -> Result<Value, Value> {
+        let Some((name, lines)) = self.source(uri) else { return Ok(Value::Null) };
+        let found = c4_ide::rename(&self.workspace, &name, from_position(&lines, at), new).map_err(failed)?;
+        let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for (uri, range) in self.locations(&found) {
+            changes.entry(uri).or_default().push(json!({ "range": range, "newText": new }));
+        }
+        Ok(json!({ "changes": changes }))
+    }
+
     /// The file's colors, as the protocol packs them: five numbers a token,
     /// its line and start relative to the token before, its length, its
     /// type (an index into the legend) and its modifiers (bits).
@@ -258,6 +301,8 @@ impl Server {
                         "documentSymbolProvider": true,
                         "hoverProvider": true,
                         "definitionProvider": true,
+                        "referencesProvider": true,
+                        "renameProvider": { "prepareProvider": true },
                         "semanticTokensProvider": {
                             "legend": {
                                 "tokenTypes": TokenKind::ALL.map(token_type),
@@ -315,6 +360,19 @@ impl Server {
             "textDocument/definition" => {
                 Ok(self.definition(document["uri"].as_str().unwrap_or_default(), &params["position"]))
             }
+            "textDocument/references" => Ok(self.references(
+                document["uri"].as_str().unwrap_or_default(),
+                &params["position"],
+                params["context"]["includeDeclaration"].as_bool().unwrap_or(true),
+            )),
+            "textDocument/prepareRename" => {
+                self.prepare_rename(document["uri"].as_str().unwrap_or_default(), &params["position"])
+            }
+            "textDocument/rename" => self.rename(
+                document["uri"].as_str().unwrap_or_default(),
+                &params["position"],
+                params["newName"].as_str().unwrap_or_default(),
+            ),
             other => Err(json!({ "code": -32601, "message": format!("no method '{other}'") })),
         };
         // A notification is never answered.
@@ -331,6 +389,12 @@ impl Server {
 /// Whether a source is a model file, rather than one a model file names.
 fn c4_model_file(name: &str) -> bool {
     crate::is_source(std::path::Path::new(name))
+}
+
+/// The protocol's error for a request that was understood and cannot be
+/// done (`RequestFailed`); an editor shows the message.
+fn failed(why: String) -> Value {
+    json!({ "code": -32803, "message": why })
 }
 
 fn publish(uri: &str, diagnostics: Value) -> Value {
