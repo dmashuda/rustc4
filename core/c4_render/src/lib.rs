@@ -316,12 +316,15 @@ fn node(out: &mut String, node: &Node) {
 fn edge(out: &mut String, edge: &Edge) {
     let _ = write!(
         out,
-        r#"<g class="edge" data-id="{}" data-source="{}" data-target="{}"><title>{}</title>"#,
+        r#"<g class="edge" data-id="{}" data-source="{}" data-target="{}""#,
         esc(&edge.id),
         esc(&edge.source),
         esc(&edge.target),
-        esc(&edge.title),
     );
+    if let Some(view) = &edge.navigate_to {
+        let _ = write!(out, r#" data-view="{}""#, esc(view));
+    }
+    let _ = write!(out, "><title>{}</title>", esc(&edge.title));
     line(out, edge, true);
     out.push_str("</g>");
 }

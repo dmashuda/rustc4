@@ -289,6 +289,9 @@ pub struct Relation {
     /// target to its source.
     pub both: bool,
     pub style: RelationStyle,
+    /// `navigateTo`: the id of a view that shows more of this, to go to
+    /// from its line. As written: `None` if no such view exists.
+    pub navigate_to: Option<String>,
     pub origin: Origin,
 }
 
@@ -369,6 +372,9 @@ pub(crate) struct Step {
     pub notes: String,
     pub notation: String,
     pub style: RelationStyle,
+    /// The view its line goes to: its own `navigateTo`, or that of the
+    /// relationship it speaks for.
+    pub navigate_to: Option<String>,
 }
 
 /// Things inside one another, and the relationships between them. A model
@@ -625,6 +631,9 @@ struct Builder<'a> {
     deploying: bool,
     wanted: Vec<String>,
     references: Vec<Reference>,
+    /// Every `navigateTo` of a relationship or a step, and where it is
+    /// written: checked once every view is known.
+    goes_to: Vec<(String, Span)>,
 }
 
 /// Whether a source is something the others may name (an icon's image, a
@@ -720,6 +729,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         deploying: false,
         references: Vec::new(),
         wanted: Vec::new(),
+        goes_to: Vec::new(),
     };
     let mut files = Vec::new();
     for (i, source) in sources.iter().enumerate() {
@@ -816,6 +826,12 @@ pub fn load(sources: &[Source]) -> Workspace {
                 SpecItem::Relationship(def) => {
                     let mut resolved = RelationStyle::default();
                     b.relation_style(&def.style, &mut resolved);
+                    if let Some((.., span)) = def.style.0.iter().find(|(key, ..)| key == "navigateTo") {
+                        b.error(
+                            *span,
+                            "A relationship kind cannot go to a view: write 'navigateTo' on the relationships themselves.".into(),
+                        );
+                    }
                     let spec = RelKindSpec {
                         style: resolved,
                         title: def.title.clone(),
@@ -958,6 +974,14 @@ pub fn load(sources: &[Source]) -> Workspace {
             include_ancestors: false,
         };
         b.model.generated_views.push(view);
+    }
+    for (view, span) in std::mem::take(&mut b.goes_to) {
+        if b.model.view_def(&view).is_none() {
+            b.error(
+                span,
+                format!("'navigateTo {view}': there is no view '{view}'. Name a view written in 'views'."),
+            );
+        }
     }
     b.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
     // A name checked once for each view that uses it is noted once.
@@ -1327,6 +1351,14 @@ impl Builder<'_> {
         }
     }
 
+    /// The view a relationship's or a step's `navigateTo` names, noted to
+    /// be checked when every view is known.
+    fn goes_to(&mut self, props: &StyleProps) -> Option<String> {
+        let (_, view, span) = props.0.iter().rev().find(|(key, ..)| key == "navigateTo")?;
+        self.goes_to.push((view.clone(), *span));
+        Some(view.clone())
+    }
+
     fn relation_style(&mut self, props: &StyleProps, style: &mut RelationStyle) {
         for (key, value, span) in &props.0 {
             match key.as_str() {
@@ -1357,11 +1389,8 @@ impl Builder<'_> {
                     }
                 }
                 "notation" => {}
-                "navigateTo" => self.report(
-                    *span,
-                    Severity::Warning,
-                    "'navigateTo' on a relationship is not supported yet; it goes nowhere.".into(),
-                ),
+                // Not a look: see `goes_to`.
+                "navigateTo" => {}
                 "multiple" => self.report(
                     *span,
                     Severity::Warning,
@@ -1799,6 +1828,7 @@ impl Builder<'_> {
                         },
                     };
                     self.relation_style(&def.style, &mut style);
+                    let navigate_to = self.goes_to(&def.style);
                     // Both ways: the same mark at each end, unless it says.
                     if def.both && style.tail == Arrow::None {
                         style.tail = style.head;
@@ -1827,6 +1857,7 @@ impl Builder<'_> {
                             .collect(),
                         both: def.both,
                         style,
+                        navigate_to,
                         origin,
                     });
                 }
@@ -2117,6 +2148,7 @@ impl Builder<'_> {
             Some(r) => (r.style.clone(), r.title.clone(), r.technology.clone(), r.notation.clone()),
             None => (RelationStyle::default(), String::new(), String::new(), String::new()),
         };
+        let modelled_goes_to = modelled.and_then(|r| r.navigate_to.clone());
         if let Some(kind) = &def.kind {
             match self.rel_kinds.get(kind) {
                 Some(spec) => {
@@ -2135,6 +2167,7 @@ impl Builder<'_> {
             }
         }
         self.relation_style(&def.style, &mut style);
+        let navigate_to = self.goes_to(&def.style).or(modelled_goes_to);
         if let Some(t) = &def.title {
             title = tidy(t);
         }
@@ -2150,6 +2183,7 @@ impl Builder<'_> {
             notes: tidy(def.notes.as_deref().unwrap_or_default()),
             notation,
             style,
+            navigate_to,
         })
     }
 
@@ -2205,6 +2239,7 @@ impl Builder<'_> {
                                     .collect(),
                             );
                             self.relation_style(&style_only, &mut scratch);
+                            self.goes_to(&style_only);
                         }
                     }
                 }

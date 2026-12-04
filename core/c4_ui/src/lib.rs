@@ -16,6 +16,7 @@
 //! | `node.<node>` | in a deployment view, selects the deployment node or instance |
 //! | `node.@group<n>` | the frame of a view's `group`: nothing |
 //! | `open.<element>` | goes to the closer view of that element |
+//! | `open.<source>-><target>` | goes to the view a line's `navigateTo` names (a step's: with its `#<step>`) |
 //! | `edge.<source>-><target>` | selects the line between two elements |
 //! | `edge.<source>-><target>#<step>` | selects a step of a dynamic view |
 //! | `canvas` | selects nothing |
@@ -323,11 +324,12 @@ impl C4Ui {
                 }
             }
             Some(("open", fqn)) => {
-                let target = self
-                    .diagram
-                    .as_ref()
-                    .and_then(|d| d.nodes.iter().find(|n| n.id == fqn))
-                    .and_then(|n| n.navigate_to.clone());
+                // A box, or a line: no element's name has an arrow in it.
+                let target = self.diagram.as_ref().and_then(|d| {
+                    let node = d.nodes.iter().find(|n| n.id == fqn).map(|n| &n.navigate_to);
+                    let edge = || d.edges.iter().find(|e| e.id == fqn).map(|e| &e.navigate_to);
+                    node.or_else(edge)?.clone()
+                });
                 if let Some(view) = target {
                     self.show(&view);
                 }
@@ -763,6 +765,16 @@ impl C4Ui {
                 if !rows.is_empty() || edge.step.is_empty() {
                     sections.push(Section { title: "Relationships".into(), rows });
                 }
+                let actions = edge
+                    .navigate_to
+                    .as_deref()
+                    .and_then(|view| whole.view_def(view))
+                    .map(|view| {
+                        Item::new(format!("open.{id}"), format!("Open “{}”", view.title))
+                            .hint("A view of what goes on along this line")
+                    })
+                    .into_iter()
+                    .collect();
                 sections.push(Section { title: "Between".into(), rows: ends });
                 Some(Details {
                     title: format!("{} → {}", source.title, target.title),
@@ -771,7 +783,7 @@ impl C4Ui {
                     description,
                     tags: Vec::new(),
                     links,
-                    actions: Vec::new(),
+                    actions,
                     sections,
                     close,
                 })

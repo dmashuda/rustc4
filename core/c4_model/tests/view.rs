@@ -756,12 +756,10 @@ views {
             "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
             "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
-            "12:'navigateTo' on a relationship is not supported yet; it goes nowhere.",
             "14:'diff' blocks are not supported yet; this one is ignored.",
             "17:A link on a view is not supported yet; it is not shown anywhere.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
-            "22:'navigateTo' on a relationship is not supported yet; it goes nowhere.",
             "25:'metadata' on a step is not supported yet; it is ignored.",
         ]
     );
@@ -1745,4 +1743,60 @@ fn a_block_of_steps_in_the_wrong_place_is_said_and_still_drawn() {
             ("opt", 0)
         ]
     );
+}
+
+#[test]
+fn a_line_goes_to_the_view_its_relationship_names() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  element box
+  relationship r { navigateTo flow }
+}
+model {
+  a = box { inner = box }
+  b = box
+  c = box
+  a.inner -> b 'asks'
+  a -> b 'uses' { navigateTo flow }
+  b -> c { navigateTo nowhere }
+  a -> c
+}
+views {
+  view index { include a, b, c }
+  view other {
+    include a, b, c
+    include a -> c with { navigateTo flow }
+    include a -> b with { navigateTo other }
+  }
+  dynamic view flow {
+    a -> b
+    a <- b
+    b -> c { navigateTo index }
+  }
+  dynamic view again { a -> b }
+}"
+        .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        [
+            "3:A relationship kind cannot go to a view: write 'navigateTo' on the relationships themselves.",
+            "11:'navigateTo nowhere': there is no view 'nowhere'. Name a view written in 'views'.",
+        ]
+    );
+    let goes = |view: &str| -> Vec<String> {
+        let view = ws.model.compute_view(view).unwrap();
+        view.edges.iter().map(|e| format!("{} {}", e.id, e.navigate_to.as_deref().unwrap_or("-"))).collect()
+    };
+    // The line drawn for several relationships goes where the one written
+    // between its two ends does; one that names no view goes nowhere.
+    assert_eq!(goes("index"), ["a->b flow", "b->c -", "a->c -"]);
+    // A view says where its own lines go, but never to itself.
+    assert_eq!(goes("other"), ["a->b flow", "b->c -", "a->c flow"]);
+    // A step goes where it says, or where the relationship it speaks for
+    // does: not to the view it is in, and not when it is an answer.
+    assert_eq!(goes("flow"), ["a->b#1 -", "b->a#2 -", "b->c#3 index"]);
+    assert_eq!(goes("again"), ["a->b#1 flow"]);
 }

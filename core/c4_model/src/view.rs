@@ -68,6 +68,9 @@ pub struct ViewEdge {
     pub notes: String,
     /// What a legend says a line that looks like this is; empty for none.
     pub notation: String,
+    /// A view that shows more of what goes on along this line, to go to
+    /// from here: a relationship's `navigateTo`.
+    pub navigate_to: Option<String>,
 }
 
 /// Steps of a dynamic view that are written in a block: `opt`, `loop`,
@@ -541,6 +544,8 @@ impl Model {
         let nodes = self.framed(&c, &shown, nodes, view.deployment);
 
         // Edges: each relationship, lifted to what is showing.
+        // A line goes to a view there is, other than the one it is in.
+        let goes = |id: &str| id != view.id && self.view_def(id).is_some();
         let mut edges: Vec<ViewEdge> = Vec::new();
         let mut by_ends: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         for step in &view.steps {
@@ -574,6 +579,7 @@ impl Model {
                 step: step.number.clone(),
                 notes: step.notes.clone(),
                 notation: step.notation.clone(),
+                navigate_to: step.navigate_to.clone().filter(|id| goes(id)),
             });
         }
         let lifted = if view.dynamic { &[][..] } else { &tree.relations[..] };
@@ -603,6 +609,7 @@ impl Model {
                     step: String::new(),
                     notes: String::new(),
                     notation: String::new(),
+                    navigate_to: None,
                 });
                 edges.len() - 1
             });
@@ -620,6 +627,12 @@ impl Model {
             let RelationStyle { color, line, head, tail } = lead.style.clone();
             (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
             edge.notation = lead.notation.clone();
+            // Where the one drawn goes, or else the first that goes anywhere.
+            edge.navigate_to = std::iter::once(lead)
+                .chain(&rels)
+                .filter_map(|r| r.navigate_to.as_ref())
+                .find(|id| goes(id))
+                .cloned();
             let mut titles: Vec<&str> =
                 rels.iter().map(|r| r.title.as_str()).filter(|t| !t.is_empty()).collect();
             titles.dedup();
@@ -644,6 +657,7 @@ impl Model {
                         "title" => edge.label = value.trim().to_string(),
                         "technology" => edge.technology = value.trim().to_string(),
                         "notation" => edge.notation = value.trim().to_string(),
+                        "navigateTo" if goes(value) => edge.navigate_to = Some(value.clone()),
                         "color"
                             if crate::model::THEME_COLORS.contains(&value.as_str())
                                 || self.colors.contains_key(value) =>

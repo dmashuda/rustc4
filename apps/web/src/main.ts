@@ -221,7 +221,7 @@ function targetId(target: EventTarget | null, opening: boolean): string {
     const wantsOpen = opening || (target as Element).closest(".open") !== null;
     return wantsOpen && hit.dataset.view ? `open.${id}` : `node.${id}`;
   }
-  return `edge.${id}`;
+  return opening && hit.dataset.view ? `open.${id}` : `edge.${id}`;
 }
 
 function endDrag(event: PointerEvent) {

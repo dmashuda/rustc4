@@ -144,6 +144,9 @@ pub struct Edge {
     pub labels: Vec<Label>,
     /// The whole label, for accessibility.
     pub title: String,
+    /// A view that shows more of what this line stands for, to open from
+    /// here.
+    pub navigate_to: Option<String>,
 }
 
 /// In a sequence: the line down from a participant, which its steps
