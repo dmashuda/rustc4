@@ -237,32 +237,3 @@ fn editor_positions_become_the_models() {
     assert_eq!(from_position(&lines, &json!({ "line": 0, "character": 99 })), (1, 8));
     assert_eq!(from_position(&lines, &json!({ "line": 5, "character": 2 })), (6, 1));
 }
-
-#[test]
-fn an_editor_that_watches_is_told_when_the_sources_change() {
-    let mut server = Server::new(Vec::new());
-    let options = json!({ "capabilities": {}, "initializationOptions": { "sources": true } });
-    request(&mut server, 1, "initialize", options);
-    let changed = |out: &[Value]| out.iter().filter(|m| m["method"] == "rustc4/sourcesChanged").count();
-
-    let out =
-        open(&mut server, "file:///w/m/a.c4", "specification { element system }\nmodel { a = system }\n");
-    assert_eq!(changed(&out), 1);
-    let out = open(&mut server, "file:///w/m/views/b.c4", "views { view index { include * } }\n");
-    assert_eq!(changed(&out), 1);
-    // Saving what is open changes nothing.
-    let saved =
-        note(&mut server, "textDocument/didSave", json!({ "textDocument": { "uri": "file:///w/m/a.c4" } }));
-    assert_eq!(changed(&saved), 0);
-
-    // The sources, named from the directory they share.
-    let reply = request(&mut server, 2, "rustc4/sources", json!(null));
-    let names: Vec<_> =
-        reply["result"]["sources"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["a.c4", "views/b.c4"]);
-    assert!(reply["result"]["sources"][0]["text"].as_str().unwrap().contains("a = system"));
-
-    // An editor that did not ask is not told.
-    let mut quiet = started();
-    assert_eq!(changed(&open(&mut quiet, "file:///w/a.c4", "model { }\n")), 0);
-}

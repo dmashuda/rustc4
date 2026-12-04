@@ -2,8 +2,6 @@
   "name": "rustc4",
   "private": true,
   "devDependencies": {
-    "@types/node": "22.20.7",
-    "@types/vscode": "1.90.0",
     "typescript": "5.9.3",
     "vscode-languageclient": "9.0.1"
   }
