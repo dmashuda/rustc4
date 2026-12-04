@@ -162,6 +162,46 @@ Then *Preferences → Package Settings → LSP → Server Configurations*
 For colors, also set `"semantic_highlighting": true` in the LSP package's own
 settings (*Preferences → Package Settings → LSP → Settings*).
 
+## Claude Code
+
+Claude Code reads a language server from a plugin, which for this is two
+files and no code. Make a folder anywhere, say `~/rustc4-claude`, with
+`.claude-plugin/plugin.json`:
+
+```json
+{
+  "name": "rustc4",
+  "description": "rustc4 language server for C4 architecture models",
+  "version": "0.1.0"
+}
+```
+
+and `.lsp.json` beside `.claude-plugin`:
+
+```json
+{
+  "c4": {
+    "command": "rustc4",
+    "args": ["lsp"],
+    "extensionToLanguage": { ".c4": "c4", ".likec4": "c4" }
+  }
+}
+```
+
+Start Claude Code with `claude --plugin-dir ~/rustc4-claude`. The server
+starts the first time Claude edits a `.c4` file, and from then on every
+edit comes back with the problems it made (`Found N new diagnostic
+issues`, shown with Ctrl+O), in that file and in the others it breaks.
+Claude can also go to a definition, read a hover and list a file's
+symbols; finding references and searching symbols across the workspace
+come back empty, as `rustc4 lsp` does not answer those yet. If nothing
+happens, `/plugin` → *Errors* says why (`Executable not found in $PATH`,
+for one).
+
+For questions about the architecture rather than about a file ("what
+depends on the ledger?"), `rustc4 mcp` is the better tool: see the
+README.
+
 ## Zed
 
 Zed starts a language server only for a language that an extension defines,

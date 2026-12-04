@@ -231,9 +231,9 @@ editor's folder (or the paths given) as one model, with the editor's unsaved
 text in place of what is on disk.
 
 [docs/editors.md](docs/editors.md) says how to set it up in Neovim, Helix,
-Emacs, IntelliJ and Sublime Text, from each editor's own settings, and in VS
-Code, which needs an extension to start a language server: the one in
-[`editors/vscode`](editors/vscode) does only that.
+Emacs, IntelliJ, Sublime Text and Claude Code, from each one's own settings,
+and in VS Code, which needs an extension to start a language server: the one
+in [`editors/vscode`](editors/vscode) does only that.
 
 ## The language
 
