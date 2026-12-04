@@ -1,0 +1,252 @@
+//! How things look: the words a `style { }` takes and what each means, how
+//! a box and a line are drawn, and what one `style { }` says of either.
+//!
+//! Each word is written here once. The model reads it with `parse`;
+//! whoever offers the words to someone writing (an editor) has `NAMES`.
+
+/// An enum whose values are written as words: `Variant = "word"`, and
+/// after `|` a shorter way of writing the same.
+macro_rules! words {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($(#[$on:meta])* $variant:ident = $word:literal $(| $short:literal)?,)* }
+    ) => {
+        $(#[$meta])*
+        pub enum $name {
+            $($(#[$on])* $variant,)*
+        }
+
+        impl $name {
+            /// Each, as it is written in full.
+            pub const NAMES: &'static [&'static str] = &[$($word),*];
+
+            pub fn parse(value: &str) -> Option<$name> {
+                match value {
+                    $($word $(| $short)? => Some($name::$variant),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+words! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Shape {
+        Rectangle = "rectangle",
+        Person = "person",
+        Browser = "browser",
+        Mobile = "mobile",
+        Cylinder = "cylinder",
+        Storage = "storage",
+        Queue = "queue",
+        Component = "component",
+        Document = "document",
+        Bucket = "bucket",
+        Agent = "agent",
+    }
+}
+
+words! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Line {
+        Solid = "solid",
+        Dashed = "dashed",
+        Dotted = "dotted",
+        /// Not drawn: `border none`, for a box. A relationship always has a line.
+        None = "none",
+    }
+}
+
+words! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Arrow {
+        None = "none",
+        /// A filled triangle.
+        Normal = "normal",
+        /// A hollow triangle.
+        ONormal = "onormal",
+        /// Two strokes.
+        Open = "open",
+        /// A filled arrowhead with a notch in its back.
+        Vee = "vee",
+        /// A crow's foot: three lines spreading to the end.
+        Crow = "crow",
+        Diamond = "diamond",
+        ODiamond = "odiamond",
+        Dot = "dot",
+        ODot = "odot",
+    }
+}
+
+words! {
+    /// One of five steps, for a box's `size`, `padding` and `textSize`:
+    /// `small` or `sm`, and so on.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    Size {
+        XSmall = "xsmall" | "xs",
+        Small = "small" | "sm",
+        #[default]
+        Medium = "medium" | "md",
+        Large = "large" | "lg",
+        XLarge = "xlarge" | "xl",
+    }
+}
+
+words! {
+    /// Which side of a box's words its icon is on.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    IconPosition {
+        #[default]
+        Left = "left",
+        Right = "right",
+        Top = "top",
+        Bottom = "bottom",
+    }
+}
+
+/// The colors there are without a specification naming any.
+pub const THEME_COLORS: &[&str] =
+    &["primary", "secondary", "muted", "slate", "blue", "indigo", "sky", "red", "gray", "green", "amber"];
+
+/// Words as a choice: `a, b or c`.
+pub(crate) fn one_of(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [only] => only.to_string(),
+        [first @ .., last] => format!("{} or {last}", first.join(", ")),
+    }
+}
+
+/// How an element is drawn. A color is a theme name (`primary`, `green`...)
+/// or one from `specification { color name #hex }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ElementStyle {
+    pub shape: Shape,
+    pub color: String,
+    pub border: Line,
+    /// Of a group's fill, 0 to 1.
+    pub opacity: f64,
+    /// How big its box is at the least. At `XSmall` it says only its title.
+    pub size: Size,
+    /// How much room its box leaves around its words.
+    pub padding: Size,
+    pub text_size: Size,
+    /// Drawn as a stack: there are several of it.
+    pub multiple: bool,
+    /// An image to show with its words: an `https:` URL, or a `data:` URL
+    /// holding the file the source named.
+    pub icon: Option<String>,
+    /// How big the icon is; as `size`, unless it says.
+    pub icon_size: Option<Size>,
+    pub icon_position: IconPosition,
+    /// What a legend says of it, where a style says: `style a { notation
+    /// 'Deprecated' }`. Otherwise its own, or its kind's.
+    pub notation: Option<String>,
+}
+
+impl Default for ElementStyle {
+    fn default() -> Self {
+        ElementStyle {
+            shape: Shape::Rectangle,
+            color: "primary".into(),
+            border: Line::Solid,
+            opacity: 1.0,
+            size: Size::Medium,
+            padding: Size::Medium,
+            text_size: Size::Medium,
+            multiple: false,
+            icon: None,
+            icon_size: None,
+            icon_position: IconPosition::Left,
+            notation: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RelationStyle {
+    pub color: String,
+    pub line: Line,
+    pub head: Arrow,
+    pub tail: Arrow,
+}
+
+impl Default for RelationStyle {
+    fn default() -> Self {
+        RelationStyle { color: "gray".into(), line: Line::Dashed, head: Arrow::Normal, tail: Arrow::None }
+    }
+}
+
+/// What one `style { }` says of a box: each thing it says, already read and
+/// found to mean something, and nothing where it is silent. The model reads
+/// a block into this once, where it is written and can say what is wrong
+/// with it; from then on it is only laid over a style.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ElementPatch {
+    pub shape: Option<Shape>,
+    pub color: Option<String>,
+    pub border: Option<Line>,
+    pub opacity: Option<f64>,
+    pub size: Option<Size>,
+    pub padding: Option<Size>,
+    pub text_size: Option<Size>,
+    pub multiple: Option<bool>,
+    /// `Some(None)`: `icon none`, which takes an icon away.
+    pub icon: Option<Option<String>>,
+    pub icon_size: Option<Size>,
+    pub icon_position: Option<IconPosition>,
+    pub notation: Option<String>,
+}
+
+impl ElementPatch {
+    /// Whatever it says, over what the style had.
+    pub fn apply(&self, style: &mut ElementStyle) {
+        fn over<T: Clone>(said: &Option<T>, had: &mut T) {
+            if let Some(value) = said {
+                *had = value.clone();
+            }
+        }
+        over(&self.shape, &mut style.shape);
+        over(&self.color, &mut style.color);
+        over(&self.border, &mut style.border);
+        over(&self.opacity, &mut style.opacity);
+        over(&self.size, &mut style.size);
+        over(&self.padding, &mut style.padding);
+        over(&self.text_size, &mut style.text_size);
+        over(&self.multiple, &mut style.multiple);
+        over(&self.icon, &mut style.icon);
+        over(&self.icon_position, &mut style.icon_position);
+        if self.icon_size.is_some() {
+            style.icon_size = self.icon_size;
+        }
+        if self.notation.is_some() {
+            style.notation = self.notation.clone();
+        }
+    }
+}
+
+/// What one `style { }` says of a line, as [`ElementPatch`] is of a box.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RelationPatch {
+    pub color: Option<String>,
+    /// Never `Line::None`: a relationship always has a line.
+    pub line: Option<Line>,
+    pub head: Option<Arrow>,
+    pub tail: Option<Arrow>,
+}
+
+impl RelationPatch {
+    pub fn apply(&self, style: &mut RelationStyle) {
+        if let Some(color) = &self.color {
+            style.color = color.clone();
+        }
+        style.line = self.line.unwrap_or(style.line);
+        style.head = self.head.unwrap_or(style.head);
+        style.tail = self.tail.unwrap_or(style.tail);
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/style.rs"]
+mod tests;

@@ -5,7 +5,11 @@ use std::collections::BTreeMap;
 use crate::ast::{self, ElementDef, ModelItem, Ref, SpecItem, StyleProps, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::parser;
-use crate::view::{ViewFragment, ViewSection};
+use crate::style::{
+    Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
+    THEME_COLORS, one_of,
+};
+use crate::view::{ElementWith, Predicate, RelationWith, Rule, ViewFragment, ViewSection};
 
 /// One source file: a name to report problems against, and its text.
 #[derive(Debug, Clone)]
@@ -33,186 +37,6 @@ impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let level = if self.severity == Severity::Error { "error" } else { "warning" };
         write!(f, "{}:{}:{}: {level}: {}", self.file, self.line, self.col, self.message)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    Rectangle,
-    Person,
-    Browser,
-    Mobile,
-    Cylinder,
-    Storage,
-    Queue,
-    Component,
-    Document,
-    Bucket,
-    Agent,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Line {
-    Solid,
-    Dashed,
-    Dotted,
-    /// Not drawn: `border none`, for a box. A relationship always has a line.
-    None,
-}
-
-impl Line {
-    pub(crate) fn parse(value: &str) -> Option<Line> {
-        Some(match value {
-            "solid" => Line::Solid,
-            "dashed" => Line::Dashed,
-            "dotted" => Line::Dotted,
-            "none" => Line::None,
-            _ => return None,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Arrow {
-    None,
-    /// A filled triangle.
-    Normal,
-    /// A hollow triangle.
-    ONormal,
-    /// Two strokes.
-    Open,
-    Diamond,
-    ODiamond,
-    Dot,
-    ODot,
-    /// A filled arrowhead with a notch in its back.
-    Vee,
-    /// A crow's foot: three lines spreading to the end.
-    Crow,
-}
-
-impl Arrow {
-    pub(crate) fn parse(value: &str) -> Option<Arrow> {
-        Some(match value {
-            "none" => Arrow::None,
-            "normal" => Arrow::Normal,
-            "onormal" => Arrow::ONormal,
-            "open" => Arrow::Open,
-            "diamond" => Arrow::Diamond,
-            "odiamond" => Arrow::ODiamond,
-            "dot" => Arrow::Dot,
-            "odot" => Arrow::ODot,
-            "vee" => Arrow::Vee,
-            "crow" => Arrow::Crow,
-            _ => return None,
-        })
-    }
-}
-
-/// One of five steps, for a box's `size`, `padding` and `textSize`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Size {
-    XSmall,
-    Small,
-    #[default]
-    Medium,
-    Large,
-    XLarge,
-}
-
-impl Size {
-    /// `small` or `sm`, and so on.
-    pub(crate) fn parse(value: &str) -> Option<Size> {
-        Some(match value {
-            "xsmall" | "xs" => Size::XSmall,
-            "small" | "sm" => Size::Small,
-            "medium" | "md" => Size::Medium,
-            "large" | "lg" => Size::Large,
-            "xlarge" | "xl" => Size::XLarge,
-            _ => return None,
-        })
-    }
-}
-
-/// Which side of a box's words its icon is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IconPosition {
-    #[default]
-    Left,
-    Right,
-    Top,
-    Bottom,
-}
-
-impl IconPosition {
-    pub(crate) fn parse(value: &str) -> Option<IconPosition> {
-        Some(match value {
-            "left" => IconPosition::Left,
-            "right" => IconPosition::Right,
-            "top" => IconPosition::Top,
-            "bottom" => IconPosition::Bottom,
-            _ => return None,
-        })
-    }
-}
-
-/// How an element is drawn. A color is a theme name (`primary`, `green`...)
-/// or one from `specification { color name #hex }`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ElementStyle {
-    pub shape: Shape,
-    pub color: String,
-    pub border: Line,
-    /// Of a group's fill, 0 to 1.
-    pub opacity: f64,
-    /// How big its box is at the least. At `XSmall` it says only its title.
-    pub size: Size,
-    /// How much room its box leaves around its words.
-    pub padding: Size,
-    pub text_size: Size,
-    /// Drawn as a stack: there are several of it.
-    pub multiple: bool,
-    /// An image to show with its words: an `https:` URL, or a `data:` URL
-    /// holding the file the source named.
-    pub icon: Option<String>,
-    /// How big the icon is; as `size`, unless it says.
-    pub icon_size: Option<Size>,
-    pub icon_position: IconPosition,
-    /// What a legend says of it, where a style says: `style a { notation
-    /// 'Deprecated' }`. Otherwise its own, or its kind's.
-    pub notation: Option<String>,
-}
-
-impl Default for ElementStyle {
-    fn default() -> Self {
-        ElementStyle {
-            shape: Shape::Rectangle,
-            color: "primary".into(),
-            border: Line::Solid,
-            opacity: 1.0,
-            size: Size::Medium,
-            padding: Size::Medium,
-            text_size: Size::Medium,
-            multiple: false,
-            icon: None,
-            icon_size: None,
-            icon_position: IconPosition::Left,
-            notation: None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct RelationStyle {
-    pub color: String,
-    pub line: Line,
-    pub head: Arrow,
-    pub tail: Arrow,
-}
-
-impl Default for RelationStyle {
-    fn default() -> Self {
-        RelationStyle { color: "gray".into(), line: Line::Dashed, head: Arrow::Normal, tail: Arrow::None }
     }
 }
 
@@ -308,8 +132,8 @@ pub struct View {
     /// generated view, or the landscape of a model with no views).
     pub origin: Option<Origin>,
     /// What the `views` block it is in says of all its views.
-    pub(crate) shared: Vec<ViewRule>,
-    pub(crate) rules: Vec<ViewRule>,
+    pub(crate) shared: Vec<Rule>,
+    pub(crate) rules: Vec<Rule>,
     /// The view whose rules come before this one's, and where that was written.
     pub(crate) extends: Option<(String, Span)>,
     /// A `dynamic view`: it shows its steps, in order, rather than the
@@ -410,10 +234,7 @@ pub struct Model {
     /// `specification { relationship name }`, in the order of their names.
     pub relation_kinds: Vec<String>,
     /// What `global { }` blocks named, by (is it a style, its name).
-    pub(crate) globals: BTreeMap<(bool, String), Vec<ViewRule>>,
-    /// What each `icon` written in the sources turned out to be, by (the
-    /// file it is written in, what is written).
-    pub(crate) icons: BTreeMap<(usize, String), String>,
+    pub(crate) globals: BTreeMap<(bool, String), Vec<Rule>>,
 }
 
 impl std::ops::Deref for Model {
@@ -479,9 +300,6 @@ impl Workspace {
         self.diagnostics.iter().any(|d| d.severity == Severity::Error)
     }
 }
-
-pub(crate) const THEME_COLORS: [&str; 11] =
-    ["primary", "secondary", "muted", "slate", "blue", "indigo", "sky", "red", "gray", "green", "amber"];
 
 impl Model {
     /// The names `global { }` blocks give: of styles, or of predicates.
@@ -777,7 +595,7 @@ pub fn load(sources: &[Source]) -> Workspace {
                 SpecItem::Element(def) | SpecItem::Node(def) => {
                     let node = matches!(spec, SpecItem::Node(_));
                     let mut resolved = ElementStyle::default();
-                    b.element_style(&def.style, &mut resolved);
+                    b.element_patch(&def.style).apply(&mut resolved);
                     // The same kind, specified the same way, in more than
                     // one file is fine: repositories gathered into one
                     // model each carry the specification they were
@@ -825,7 +643,7 @@ pub fn load(sources: &[Source]) -> Workspace {
                 }
                 SpecItem::Relationship(def) => {
                     let mut resolved = RelationStyle::default();
-                    b.relation_style(&def.style, &mut resolved);
+                    b.relation_patch(&def.style).apply(&mut resolved);
                     if let Some((.., span)) = def.style.0.iter().find(|(key, ..)| key == "navigateTo") {
                         b.error(
                             *span,
@@ -905,26 +723,27 @@ pub fn load(sources: &[Source]) -> Workspace {
                 b.error(global.span, format!("There is already a global {what} '{}'.", global.name));
                 continue;
             }
-            for rule in &global.rules {
-                b.check_rule(rule, None);
-            }
-            b.model.globals.insert(key, global.rules.clone());
+            let rules = global.rules.iter().map(|rule| b.rule(rule, None)).collect();
+            b.model.globals.insert(key, rules);
         }
     }
     for file in &files {
-        for rule in file.view_styles.iter().flatten() {
-            b.check_rule(rule, None);
-        }
+        // What each `views` block says of all its views.
+        let shared: Vec<Vec<Rule>> = file
+            .view_styles
+            .iter()
+            .map(|block| block.iter().map(|rule| b.rule(rule, None)).collect())
+            .collect();
         for view in &file.views {
-            b.view(view, &file.view_styles[view.block]);
+            b.view(view, &shared[view.block]);
         }
     }
     b.extends();
     let everything = || {
-        vec![ViewRule::Include(vec![ast::Predicate::Element {
+        vec![Rule::Include(vec![Predicate::Element {
             expr: ast::ElementExpr::Wildcard,
             cond: None,
-            with: StyleProps::default(),
+            with: None,
         }])]
     };
     if b.model.views.is_empty() && !b.model.elements.is_empty() {
@@ -1217,7 +1036,6 @@ impl Builder<'_> {
             );
             return None;
         };
-        self.model.icons.insert((span.file, value.to_string()), href.clone());
         Some(Some(href))
     }
 
@@ -1251,103 +1069,89 @@ impl Builder<'_> {
         }
     }
 
-    pub(crate) fn element_style(&mut self, props: &StyleProps, style: &mut ElementStyle) {
+    /// What a box's `style { }` says. Whatever is wrong in it is reported
+    /// here, where it is written, and is then not said.
+    fn element_patch(&mut self, props: &StyleProps) -> ElementPatch {
+        let mut patch = ElementPatch::default();
         for (key, value, span) in &props.0 {
-            match key.as_str() {
-                "shape" => match value.as_str() {
-                    "rectangle" => style.shape = Shape::Rectangle,
-                    "component" => style.shape = Shape::Component,
-                    "document" => style.shape = Shape::Document,
-                    "bucket" => style.shape = Shape::Bucket,
-                    "agent" => style.shape = Shape::Agent,
-                    "person" => style.shape = Shape::Person,
-                    "browser" => style.shape = Shape::Browser,
-                    "mobile" => style.shape = Shape::Mobile,
-                    "cylinder" => style.shape = Shape::Cylinder,
-                    "storage" => style.shape = Shape::Storage,
-                    "queue" => style.shape = Shape::Queue,
-                    _ => self.error(
-                        *span,
-                        format!(
-                            "Unknown shape '{value}': use rectangle, person, browser, mobile, cylinder, storage, queue, component, document, bucket or agent."
-                        ),
-                    ),
-                },
-                "color" => {
-                    if let Some(color) = self.color(value, *span) {
-                        style.color = color;
-                    }
+            self.element_prop(&mut patch, key, value, *span);
+        }
+        patch
+    }
+
+    /// One property of a box's style, into what its block says.
+    fn element_prop(&mut self, patch: &mut ElementPatch, key: &str, value: &str, span: Span) {
+        let not_a_size = |value: &str| {
+            format!("'{value}' is not a size: use {} (or xs, sm, md, lg, xl).", one_of(Size::NAMES))
+        };
+        match key {
+            "shape" => match Shape::parse(value) {
+                Some(shape) => patch.shape = Some(shape),
+                None => self.error(span, format!("Unknown shape '{value}': use {}.", one_of(Shape::NAMES))),
+            },
+            "color" => {
+                if let Some(color) = self.color(value, span) {
+                    patch.color = Some(color);
                 }
-                "border" => {
-                    if let Some(line) = self.line(value, *span, true) {
-                        style.border = line;
-                    }
-                }
-                "opacity" => match value.trim_end_matches('%').parse::<f64>() {
-                    Ok(n) if (0.0..=100.0).contains(&n) => style.opacity = n / 100.0,
-                    _ => self.error(*span, format!("'{value}' is not an opacity: use 0% to 100%.")),
-                },
-                "size" | "padding" | "textSize" => match Size::parse(value) {
-                    Some(size) => match key.as_str() {
-                        "size" => style.size = size,
-                        "padding" => style.padding = size,
-                        _ => style.text_size = size,
-                    },
-                    None => self.error(
-                        *span,
-                        format!(
-                            "'{value}' is not a size: use xsmall, small, medium, large or xlarge (or xs, sm, md, lg, xl)."
-                        ),
-                    ),
-                },
-                "multiple" => match value.as_str() {
-                    "true" => style.multiple = true,
-                    "false" => style.multiple = false,
-                    _ => self.error(*span, format!("'{value}' is not true or false: write 'multiple true'.")),
-                },
-                "icon" => {
-                    if let Some(icon) = self.icon(value, *span) {
-                        style.icon = icon;
-                    }
-                }
-                "notation" => style.notation = Some(tidy(value)),
-                "iconSize" => match Size::parse(value) {
-                    Some(size) => style.icon_size = Some(size),
-                    None => self.error(
-                        *span,
-                        format!(
-                            "'{value}' is not a size: use xsmall, small, medium, large or xlarge (or xs, sm, md, lg, xl)."
-                        ),
-                    ),
-                },
-                "iconPosition" => match IconPosition::parse(value) {
-                    Some(position) => style.icon_position = position,
-                    None => self.error(
-                        *span,
-                        format!("'{value}' is not a side: use left, right, top or bottom."),
-                    ),
-                },
-                // Only some of the icons LikeC4 bundles take a color.
-                "iconColor" => {
-                    if self.color(value, *span).is_some() {
-                        self.report(
-                            *span,
-                            Severity::Warning,
-                            "'iconColor' is not supported yet; an icon is drawn in its own colors.".into(),
-                        );
-                    }
-                }
-                "sizing" => match value.as_str() {
-                    "auto" => {}
-                    "fixed" => self.report(
-                        *span,
-                        Severity::Warning,
-                        "'sizing fixed' is not supported yet; a box grows to fit its words.".into(),
-                    ),
-                    _ => self.error(*span, format!("'{value}' is not a sizing: use auto or fixed.")),
-                },
-                _ => self.error(*span, format!("Unknown style property '{key}'.")),
             }
+            "border" => {
+                if let Some(line) = self.line(value, span, true) {
+                    patch.border = Some(line);
+                }
+            }
+            "opacity" => match value.trim_end_matches('%').parse::<f64>() {
+                Ok(n) if (0.0..=100.0).contains(&n) => patch.opacity = Some(n / 100.0),
+                _ => self.error(span, format!("'{value}' is not an opacity: use 0% to 100%.")),
+            },
+            "size" | "padding" | "textSize" | "iconSize" => match Size::parse(value) {
+                Some(size) => {
+                    let said = match key {
+                        "size" => &mut patch.size,
+                        "padding" => &mut patch.padding,
+                        "textSize" => &mut patch.text_size,
+                        _ => &mut patch.icon_size,
+                    };
+                    *said = Some(size);
+                }
+                None => self.error(span, not_a_size(value)),
+            },
+            "multiple" => match value {
+                "true" => patch.multiple = Some(true),
+                "false" => patch.multiple = Some(false),
+                _ => self.error(span, format!("'{value}' is not true or false: write 'multiple true'.")),
+            },
+            "icon" => {
+                if let Some(icon) = self.icon(value, span) {
+                    patch.icon = Some(icon);
+                }
+            }
+            "notation" => patch.notation = Some(tidy(value)),
+            "iconPosition" => match IconPosition::parse(value) {
+                Some(position) => patch.icon_position = Some(position),
+                None => {
+                    self.error(span, format!("'{value}' is not a side: use {}.", one_of(IconPosition::NAMES)))
+                }
+            },
+            // Only some of the icons LikeC4 bundles take a color.
+            "iconColor" => {
+                if self.color(value, span).is_some() {
+                    self.report(
+                        span,
+                        Severity::Warning,
+                        "'iconColor' is not supported yet; an icon is drawn in its own colors.".into(),
+                    );
+                }
+            }
+            "sizing" => match value {
+                "auto" => {}
+                "fixed" => self.report(
+                    span,
+                    Severity::Warning,
+                    "'sizing fixed' is not supported yet; a box grows to fit its words.".into(),
+                ),
+                _ => self.error(span, format!("'{value}' is not a sizing: use auto or fixed.")),
+            },
+            _ => self.error(span, format!("Unknown style property '{key}'.")),
         }
     }
 
@@ -1359,46 +1163,84 @@ impl Builder<'_> {
         Some(view.clone())
     }
 
-    fn relation_style(&mut self, props: &StyleProps, style: &mut RelationStyle) {
+    /// What a line's `style { }` says, as `element_patch` for a box's.
+    fn relation_patch(&mut self, props: &StyleProps) -> RelationPatch {
+        let mut patch = RelationPatch::default();
+        for (key, value, span) in &props.0 {
+            self.relation_prop(&mut patch, key, value, *span);
+        }
+        patch
+    }
+
+    fn relation_prop(&mut self, patch: &mut RelationPatch, key: &str, value: &str, span: Span) {
+        match key {
+            "color" => {
+                if let Some(color) = self.color(value, span) {
+                    patch.color = Some(color);
+                }
+            }
+            "line" => {
+                if let Some(line) = self.line(value, span, false) {
+                    patch.line = Some(line);
+                }
+            }
+            "head" | "tail" => match Arrow::parse(value) {
+                Some(arrow) if key == "head" => patch.head = Some(arrow),
+                Some(arrow) => patch.tail = Some(arrow),
+                None => {
+                    self.error(span, format!("Unknown arrow '{value}': use {}.", one_of(Arrow::NAMES)))
+                }
+            },
+            // Not looks: what a legend says, and see `goes_to`.
+            "notation" | "navigateTo" => {}
+            "multiple" => self.report(
+                span,
+                Severity::Warning,
+                "'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.".into(),
+            ),
+            _ => self.error(span, format!("Unknown relationship property '{key}'.")),
+        }
+    }
+
+    /// What `include a with { }` says of the boxes it names, in one view:
+    /// their words as written, and looks as a `style { }` has them.
+    fn element_with(&mut self, props: &StyleProps) -> Option<ElementWith> {
+        if props.0.is_empty() {
+            return None;
+        }
+        let mut with = ElementWith::default();
         for (key, value, span) in &props.0 {
             match key.as_str() {
-                "color" => {
-                    if let Some(color) = self.color(value, *span) {
-                        style.color = color;
-                    }
-                }
-                "line" => {
-                    if let Some(line) = self.line(value, *span, false) {
-                        style.line = line;
-                    }
-                }
-                "head" | "tail" => {
-                    let Some(arrow) = Arrow::parse(value) else {
-                        self.error(
-                            *span,
-                            format!(
-                                "Unknown arrow '{value}': use none, normal, onormal, open, vee, crow, diamond, odiamond, dot or odot."
-                            ),
-                        );
-                        continue;
-                    };
-                    if key == "head" {
-                        style.head = arrow;
-                    } else {
-                        style.tail = arrow;
-                    }
-                }
-                "notation" => {}
-                // Not a look: see `goes_to`.
-                "navigateTo" => {}
-                "multiple" => self.report(
-                    *span,
-                    Severity::Warning,
-                    "'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.".into(),
-                ),
-                _ => self.error(*span, format!("Unknown relationship property '{key}'.")),
+                "title" => with.title = Some(value.clone()),
+                "description" | "summary" => with.description = Some(value.clone()),
+                "technology" => with.technology = Some(value.clone()),
+                "notation" => with.notation = Some(value.clone()),
+                // Whether there is such a view is seen when it is drawn.
+                "navigateTo" => with.navigate_to = Some(value.clone()),
+                _ => self.element_prop(&mut with.look, key, value, *span),
             }
         }
+        Some(with)
+    }
+
+    /// What `include a -> b with { }` says of the lines it draws.
+    fn relation_with(&mut self, props: &StyleProps) -> Option<RelationWith> {
+        if props.0.is_empty() {
+            return None;
+        }
+        let mut with = RelationWith::default();
+        for (key, value, span) in &props.0 {
+            match key.as_str() {
+                "title" => with.title = Some(value.trim().to_string()),
+                "technology" => with.technology = Some(value.trim().to_string()),
+                "notation" => with.notation = Some(value.trim().to_string()),
+                // Read, and not drawn.
+                "description" | "notes" => {}
+                _ => self.relation_prop(&mut with.look, key, value, *span),
+            }
+        }
+        with.navigate_to = self.goes_to(props);
+        Some(with)
     }
 
     fn elements(&mut self, items: &[ModelItem], parent: Option<usize>) {
@@ -1484,7 +1326,7 @@ impl Builder<'_> {
                 (ElementStyle::default(), None, None)
             }
         };
-        self.element_style(&def.style, &mut style);
+        self.element_patch(&def.style).apply(&mut style);
         let mut description = tidy(def.description.as_deref().unwrap_or_default());
         if description.is_empty()
             && let Some((path, span)) = &def.description_file
@@ -1585,7 +1427,7 @@ impl Builder<'_> {
         }
         let base = self.model.logical.elements[element].clone();
         let mut style = base.style.clone();
-        self.element_style(&def.style, &mut style);
+        self.element_patch(&def.style).apply(&mut style);
         let mut description = tidy(def.description.as_deref().unwrap_or_default());
         if description.is_empty()
             && let Some((path, span)) = &def.description_file
@@ -1827,7 +1669,7 @@ impl Builder<'_> {
                             }
                         },
                     };
-                    self.relation_style(&def.style, &mut style);
+                    self.relation_patch(&def.style).apply(&mut style);
                     let navigate_to = self.goes_to(&def.style);
                     // Both ways: the same mark at each end, unless it says.
                     if def.both && style.tail == Arrow::None {
@@ -1924,7 +1766,7 @@ impl Builder<'_> {
         }
     }
 
-    fn view(&mut self, def: &ViewDef, shared_styles: &[ViewRule]) {
+    fn view(&mut self, def: &ViewDef, shared_styles: &[Rule]) {
         // What a `views` block says of all its views, and what `global`
         // blocks name, are about elements: LikeC4 has neither in a
         // deployment view.
@@ -1968,9 +1810,7 @@ impl Builder<'_> {
         // Check what the rules name now, so a typo is reported where it is
         // written rather than silently showing nothing.
         self.deploying = def.deployment;
-        for rule in &rules {
-            self.check_rule(rule, of);
-        }
+        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, of)).collect();
         self.deploying = false;
         let mut steps = Vec::new();
         let mut fragments = Vec::new();
@@ -2166,7 +2006,7 @@ impl Builder<'_> {
                 ),
             }
         }
-        self.relation_style(&def.style, &mut style);
+        self.relation_patch(&def.style).apply(&mut style);
         let navigate_to = self.goes_to(&def.style).or(modelled_goes_to);
         if let Some(t) = &def.title {
             title = tidy(t);
@@ -2187,72 +2027,29 @@ impl Builder<'_> {
         })
     }
 
-    fn check_rule(&mut self, rule: &ViewRule, scope: Option<usize>) {
-        use ast::{ElementExpr as E, Predicate, RelExpr};
-        let mut exprs: Vec<&E> = Vec::new();
+    /// A view's rule as the model keeps it: what its `style { }` and
+    /// `with { }` say read once, here, and every name in it looked for, so a
+    /// typo is reported where it is written rather than silently showing
+    /// nothing.
+    fn rule(&mut self, rule: &ViewRule, scope: Option<usize>) -> Rule {
         match rule {
-            ViewRule::Include(predicates) | ViewRule::Exclude(predicates) => {
-                for predicate in predicates {
-                    match predicate {
-                        Predicate::Element { expr, with, .. } => {
-                            exprs.push(expr);
-                            let mut scratch = ElementStyle::default();
-                            let style_only = StyleProps(
-                                with.0
-                                    .iter()
-                                    .filter(|(k, ..)| {
-                                        !matches!(
-                                            k.as_str(),
-                                            "title"
-                                                | "description"
-                                                | "summary"
-                                                | "technology"
-                                                | "navigateTo"
-                                                | "notation"
-                                        )
-                                    })
-                                    .cloned()
-                                    .collect(),
-                            );
-                            self.element_style(&style_only, &mut scratch);
-                        }
-                        Predicate::Relation(rel, _, with) => {
-                            match rel {
-                                RelExpr::Direct(a, b) => exprs.extend([a, b]),
-                                RelExpr::Incoming(e) | RelExpr::Outgoing(e) | RelExpr::InOut(e) => {
-                                    exprs.push(e)
-                                }
-                            }
-                            // What `with` says of the lines: looks, checked
-                            // as a relationship's are; words are as written.
-                            let mut scratch = RelationStyle::default();
-                            let style_only = StyleProps(
-                                with.0
-                                    .iter()
-                                    .filter(|(k, ..)| {
-                                        !matches!(
-                                            k.as_str(),
-                                            "title" | "description" | "technology" | "notes"
-                                        )
-                                    })
-                                    .cloned()
-                                    .collect(),
-                            );
-                            self.relation_style(&style_only, &mut scratch);
-                            self.goes_to(&style_only);
-                        }
-                    }
-                }
+            ViewRule::Include(predicates) => {
+                Rule::Include(predicates.iter().map(|p| self.predicate(p, scope)).collect())
+            }
+            ViewRule::Exclude(predicates) => {
+                Rule::Exclude(predicates.iter().map(|p| self.predicate(p, scope)).collect())
             }
             ViewRule::Style { targets, style } => {
-                exprs.extend(targets);
-                let mut scratch = ElementStyle::default();
-                self.element_style(style, &mut scratch);
+                let style = self.element_patch(style);
+                for target in targets {
+                    self.named(target, scope);
+                }
+                Rule::Style { targets: targets.clone(), style }
             }
-            ViewRule::AutoLayout { .. } => {}
-            ViewRule::Group { style, rules, .. } => {
-                let mut scratch = ElementStyle::default();
-                self.element_style(style, &mut scratch);
+            ViewRule::AutoLayout { direction, rank_gap, node_gap } => {
+                Rule::AutoLayout { direction: *direction, rank_gap: *rank_gap, node_gap: *node_gap }
+            }
+            ViewRule::Group { title, style, rules } => {
                 if let Some((.., span)) =
                     style.0.iter().find(|(key, value, _)| key == "multiple" && value == "true")
                 {
@@ -2262,6 +2059,8 @@ impl Builder<'_> {
                         "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
                     );
                 }
+                let style = self.element_patch(style);
+                let mut inside = Vec::new();
                 for inner in rules {
                     if let ViewRule::Global { style: true, span, .. } = inner {
                         self.error(
@@ -2270,10 +2069,11 @@ impl Builder<'_> {
                         );
                         continue;
                     }
-                    self.check_rule(inner, scope);
+                    inside.push(self.rule(inner, scope));
                 }
+                Rule::Group { title: title.clone(), style, rules: inside }
             }
-            ViewRule::Rank { targets, .. } => {
+            ViewRule::Rank { rank, targets } => {
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
                     if self.deploying
@@ -2292,17 +2092,12 @@ impl Builder<'_> {
                     }
                     self.find(target, scope);
                 }
+                Rule::Rank { rank: *rank, targets: targets.clone() }
             }
             ViewRule::Global { name, style, span } => {
                 if !self.model.globals.contains_key(&(*style, name.clone())) {
                     let what = if *style { "style" } else { "predicate group" };
-                    let known: Vec<&str> = self
-                        .model
-                        .globals
-                        .keys()
-                        .filter(|(s, _)| s == style)
-                        .map(|(_, n)| n.as_str())
-                        .collect();
+                    let known: Vec<&str> = self.model.global_names(*style).collect();
                     let hint = if known.is_empty() {
                         "Define it in a 'global { }' block.".to_string()
                     } else {
@@ -2310,15 +2105,41 @@ impl Builder<'_> {
                     };
                     self.error(*span, format!("There is no global {what} '{name}'. {hint}"));
                 }
+                Rule::Global { name: name.clone(), style: *style }
             }
         }
-        for expr in exprs {
-            match expr {
-                E::Ref(r) | E::Children(r) | E::Descendants(r) | E::Expanded(r) => {
-                    self.find(r, scope);
-                }
-                E::Wildcard | E::Kind { .. } | E::Tag { .. } => {}
+    }
+
+    fn predicate(&mut self, predicate: &ast::Predicate, scope: Option<usize>) -> Predicate {
+        use ast::RelExpr;
+        match predicate {
+            ast::Predicate::Element { expr, cond, with } => {
+                let with = self.element_with(with);
+                self.named(expr, scope);
+                Predicate::Element { expr: expr.clone(), cond: cond.clone(), with }
             }
+            ast::Predicate::Relation(rel, cond, with) => {
+                let with = self.relation_with(with);
+                match rel {
+                    RelExpr::Direct(a, b) => {
+                        self.named(a, scope);
+                        self.named(b, scope);
+                    }
+                    RelExpr::Incoming(e) | RelExpr::Outgoing(e) | RelExpr::InOut(e) => self.named(e, scope),
+                }
+                Predicate::Relation { rel: rel.clone(), cond: cond.clone(), with }
+            }
+        }
+    }
+
+    /// Looks for the element an expression names, if it names one.
+    fn named(&mut self, expr: &ast::ElementExpr, scope: Option<usize>) {
+        use ast::ElementExpr as E;
+        match expr {
+            E::Ref(r) | E::Children(r) | E::Descendants(r) | E::Expanded(r) => {
+                self.find(r, scope);
+            }
+            E::Wildcard | E::Kind { .. } | E::Tag { .. } => {}
         }
     }
 

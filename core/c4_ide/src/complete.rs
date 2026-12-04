@@ -9,7 +9,9 @@
 
 use std::collections::BTreeSet;
 
-use c4_model::{Lexeme, LexemeKind, Model, Tree, Workspace, lexemes};
+use c4_model::{
+    Arrow, IconPosition, Lexeme, LexemeKind, Line, Model, Shape, Size, THEME_COLORS, Tree, Workspace, lexemes,
+};
 
 /// What a suggestion is, for an editor's icon beside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,26 +60,8 @@ enum Block {
     Other,
 }
 
-const SHAPES: &[&str] = &[
-    "rectangle",
-    "person",
-    "browser",
-    "mobile",
-    "cylinder",
-    "storage",
-    "queue",
-    "component",
-    "document",
-    "bucket",
-    "agent",
-];
-const THEME_COLORS: &[&str] =
-    &["primary", "secondary", "muted", "slate", "blue", "indigo", "sky", "red", "gray", "green", "amber"];
-const LINES: &[&str] = &["solid", "dashed", "dotted"];
-const ARROWS: &[&str] =
-    &["normal", "onormal", "open", "diamond", "odiamond", "dot", "odot", "vee", "crow", "none"];
-const SIZES: &[&str] = &["xsmall", "small", "medium", "large", "xlarge"];
-const SIDES: &[&str] = &["left", "right", "top", "bottom"];
+// What a look may be (a shape, a line, an arrow, a size, a side, a color)
+// is the model's own list of it.
 const DIRECTIONS: &[&str] = &["TopBottom", "BottomTop", "LeftRight", "RightLeft"];
 const STYLE: &[&str] = &[
     "shape",
@@ -189,16 +173,17 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
     let in_view = matches!(block, Some(Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody));
     let first = statement.first().and_then(|l| word(l));
     match prev {
-        Some("shape") => out.words(SHAPES, CompletionKind::Value),
+        Some("shape") => out.words(Shape::NAMES, CompletionKind::Value),
         Some("color") if block != Some(Block::Specification) => out.colors(),
-        Some("border") => {
-            out.words(LINES, CompletionKind::Value);
-            out.words(&["none"], CompletionKind::Value);
+        Some("border") => out.words(Line::NAMES, CompletionKind::Value),
+        // A relationship always has a line.
+        Some("line") => {
+            let drawn: Vec<&str> = Line::NAMES.iter().copied().filter(|l| *l != "none").collect();
+            out.words(&drawn, CompletionKind::Value);
         }
-        Some("line") => out.words(LINES, CompletionKind::Value),
-        Some("head" | "tail") => out.words(ARROWS, CompletionKind::Value),
-        Some("size" | "textSize" | "padding" | "iconSize") => out.words(SIZES, CompletionKind::Value),
-        Some("iconPosition") => out.words(SIDES, CompletionKind::Value),
+        Some("head" | "tail") => out.words(Arrow::NAMES, CompletionKind::Value),
+        Some("size" | "textSize" | "padding" | "iconSize") => out.words(Size::NAMES, CompletionKind::Value),
+        Some("iconPosition") => out.words(IconPosition::NAMES, CompletionKind::Value),
         Some("multiple") => out.words(&["true", "false"], CompletionKind::Value),
         Some("icon") => out.words(&["none"], CompletionKind::Value),
         Some("autoLayout") => out.words(DIRECTIONS, CompletionKind::Value),

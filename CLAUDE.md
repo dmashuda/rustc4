@@ -54,12 +54,13 @@ One Rust core, thin bindings, renderers that only draw.
   outline, what a name means (hover), where it is defined, everywhere it
   is written and what to edit to rename it, what could be written at a
   place (`complete.rs`, from the words before it alone, so the file need
-  not parse; it has its own lists of what each block and property takes,
-  which a test holds to the ones in `tokens.rs`), and what
+  not parse; it has its own lists of what each block takes, which a test
+  holds to the ones in `tokens.rs`), and what
   each piece is for coloring it (`tokens`: a resolved name by what it
   means, any other word by the lists in `tokens.rs` and where it stands; a
   word the language gains goes in a list there, which a test over the
-  examples checks), in the model's lines and columns (from 1, in characters). What each name means
+  examples checks; a look's values are not listed in either, they are
+  the model's: `Shape::NAMES`, `THEME_COLORS`), in the model's lines and columns (from 1, in characters). What each name means
   is `Workspace::references`, noted by `load` wherever it resolves one, so
   every name written goes through `Builder::find` or `Builder::resolve`.
   `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
@@ -73,6 +74,14 @@ One Rust core, thin bindings, renderers that only draw.
   plugin is to be added, nor anything to that one: a feature is the
   server's, one every LSP client can use, with no custom messages or
   initialization options.
+- **A `style { }` is read once**, by `load`, where it is written and what
+  is wrong with it can be said: into an `ElementPatch` or `RelationPatch`
+  (`c4_model/src/style.rs`), which holds only what the block says and is
+  from then on laid over a style. A view's rules are kept with theirs
+  already read (`view::Rule`, and `ElementWith` / `RelationWith` for
+  `include ... with { }`); computing a view reads no property. Each word
+  a look is written as stands once, in `style.rs`: a new shape is a line
+  there, and its drawing.
 - **A model may come from many repositories.** Nothing may assume one file
   or one specification: names and view ids are global, identical kind
   specifications may repeat, and every element and relationship keeps its
