@@ -15,6 +15,7 @@ bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
 bazel run //apps/web:serve             # the playground on :8080
 bazel run //cli -- serve examples/shop.c4   # a model on :8080, redrawn on save
 bazel run //cli -- export png examples -o /tmp/out --background '#fff'
+bazel build //editors/vscode:extension # the VS Code extension, unpacked
 ```
 
 After every change, `bazel test //...` must pass, Rust must be rustfmt-clean,
@@ -57,10 +58,13 @@ One Rust core, thin bindings, renderers that only draw.
   `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
   around it and only converts (lines from 0, columns in UTF-16). Its model
   is every `.c4` under the editor's folders with the open buffers in place
-  of the saved files. There is no plugin or extension for any editor here,
-  and none is to be added: every editor is set up from its own settings, as
-  `docs/editors.md` says, so a feature is one every LSP client can use, with
-  no custom messages or initialization options.
+  of the saved files. Every editor is set up from its own settings, as
+  `docs/editors.md` says, except VS Code, which can only start a server from
+  an extension: `editors/vscode` is that and nothing more (one setting, the
+  `c4` language, `extension.js` starting `rustc4 lsp`). No other editor
+  plugin is to be added, nor anything to that one: a feature is the
+  server's, one every LSP client can use, with no custom messages or
+  initialization options.
 - **A model may come from many repositories.** Nothing may assume one file
   or one specification: names and view ids are global, identical kind
   specifications may repeat, and every element and relationship keeps its

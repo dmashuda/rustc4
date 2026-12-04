@@ -1,0 +1,36 @@
+load("@aspect_rules_esbuild//esbuild:defs.bzl", "esbuild")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+
+# The VS Code extension, as thin as one can be: it starts `rustc4 lsp` for
+# .c4 files and adds nothing of its own (see docs/editors.md). Every other
+# editor is set up from its own settings.
+
+# extension.js with the language client inside, so the extension needs no
+# node_modules. `vscode` is the editor's, given at run time.
+esbuild(
+    name = "bundle",
+    srcs = ["extension.js"],
+    entry_point = "extension.js",
+    external = ["vscode"],
+    format = "cjs",
+    minify = True,
+    output = "out/extension.js",
+    platform = "node",
+    target = "node20",
+    deps = ["//:node_modules/vscode-languageclient"],
+)
+
+# The extension as VS Code loads it. Package it with
+# `npx @vscode/vsce package` in a writable copy (docs/editors.md).
+copy_to_directory(
+    name = "extension",
+    srcs = [
+        "README.md",
+        "package.json",
+        ":bundle",
+        "//:LICENSE",
+    ],
+    exclude_srcs_patterns = ["**/*.map"],
+    replace_prefixes = {"editors/vscode/": ""},
+    visibility = ["//visibility:public"],
+)

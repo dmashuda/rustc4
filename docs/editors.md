@@ -89,23 +89,27 @@ Problems show through Flymake, hover through ElDoc, go to definition is
 
 ## VS Code
 
-VS Code starts a language server only from an extension made for it, so this
-takes a generic one: install **Generic LSP Client**
-(`llllvvuu.llllvvuu-glspc`) from the Marketplace, then in `settings.json`:
+VS Code starts a language server only from an extension made for it, so
+there is one here, [`editors/vscode`](../editors/vscode), as thin as one can
+be: about twenty lines that start `rustc4 lsp` for `.c4` and `.likec4` files,
+with Microsoft's language client library and nothing else. It is not on the
+Marketplace yet; build and install it:
 
-```json
-{
-  "files.associations": { "*.c4": "c4", "*.likec4": "c4" },
-  "glspc.serverCommand": "rustc4",
-  "glspc.serverCommandArguments": ["lsp"],
-  "glspc.languageId": "c4"
-}
+```bash
+bazel build //editors/vscode:extension
+cp -r "$(bazel info bazel-bin)/editors/vscode/extension" /tmp/rustc4-vscode
+chmod -R u+w /tmp/rustc4-vscode
+(cd /tmp/rustc4-vscode && npx @vscode/vsce package)
+code --install-extension /tmp/rustc4-vscode/rustc4-0.1.0.vsix
 ```
 
-It runs one server per window. If it says `spawn rustc4 ENOENT`, give the
-full path in `glspc.serverCommand`, or start VS Code with `code .` from a
-shell that has `rustc4` on its `PATH`. In Restricted Mode extensions are
-off: trust the folder for it to start.
+If `rustc4` is not on the `PATH` VS Code sees, set `rustc4.path` in your
+settings to where it is. In Restricted Mode only your user settings' value
+counts, never a folder's.
+
+Instead of it, any generic LSP client extension works too, set up for the
+command `rustc4 lsp` and a language id given to `*.c4` by
+`files.associations`.
 
 ## IntelliJ IDEA and other JetBrains IDEs
 
