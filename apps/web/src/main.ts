@@ -464,9 +464,11 @@ function draw(screen: Screen) {
   drawEditor(screen.editor, screen);
   drawDiagram(screen);
   drawDetails(screen.details);
-  // The address says which view is showing, so a link opens on it.
+  // The address says which view is showing, so a link opens on it. An
+  // editor's panel has no address, and its page is not where its files are
+  // (its <base>), so the browser refuses one there.
   const hash = screen.view ? `#${encodeURIComponent(screen.view)}` : "";
-  if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  if (!host && location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
 }
 
 /// Tells Rust what has been typed, if it has not heard yet.

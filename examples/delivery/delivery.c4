@@ -75,7 +75,7 @@ model {
   web = app 'Booking site' 'Where a delivery is booked' 'TypeScript' {
     style { shape browser }
   }
-  handheld = app 'Driver app' 'The round, stop by stop' 'Kotlin' {
+  handheld = app 'Driver app' 'The round, stop by stossp' 'Kotlin' {
     style {
       shape mobile
       multiple true
