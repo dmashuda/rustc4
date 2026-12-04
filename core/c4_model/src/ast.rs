@@ -74,6 +74,8 @@ pub enum ModelItem {
 pub struct Ref {
     pub parts: Vec<String>,
     pub span: Span,
+    /// Where each part is written.
+    pub spans: Vec<Span>,
 }
 
 impl Ref {
@@ -86,7 +88,9 @@ impl Ref {
 pub struct ElementDef {
     pub name: String,
     pub kind: String,
+    /// Where its name is written.
     pub span: Span,
+    pub kind_span: Span,
     /// The line it ends on: its closing `}`, or its last word.
     pub end: u32,
     pub title: Option<String>,
@@ -168,7 +172,7 @@ pub struct ViewDef {
 
 #[derive(Debug)]
 pub enum StepItem {
-    One(StepDef),
+    One(Box<StepDef>),
     /// `parallel { ... }`: steps that happen at once.
     Parallel(Vec<StepDef>),
 }

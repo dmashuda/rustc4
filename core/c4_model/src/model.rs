@@ -249,6 +249,8 @@ pub struct Origin {
     /// The source's name, as it was given to [`load`].
     pub file: String,
     pub line: u32,
+    /// Where its name is written, on `line`.
+    pub col: u32,
     /// The last line it is written on: where its `{ }` closes, if it has
     /// one. An editor's outline spans the two.
     pub end: u32,
@@ -332,6 +334,8 @@ pub struct Model {
     pub generated_views: Vec<View>,
     /// `specification { color name #hex }`
     pub colors: BTreeMap<String, String>,
+    /// `specification { element name }`
+    pub kinds: BTreeMap<String, Kind>,
     /// What `global { }` blocks named, by (is it a style, its name).
     pub(crate) globals: BTreeMap<(bool, String), Vec<ViewRule>>,
     /// What each `icon` written in the sources turned out to be, by (the
@@ -350,6 +354,38 @@ pub struct Workspace {
     /// each by the name it would have beside the source that asks for it.
     /// Read them, give them to [`load`] with the rest, and they are found.
     pub wanted: Vec<String>,
+    /// Every name written in the sources that means an element or an
+    /// element kind, by file and position; definitions included.
+    pub references: Vec<Reference>,
+}
+
+/// A name, where it is written, and what it means.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Reference {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+    /// In characters.
+    pub len: u32,
+    pub to: Target,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Target {
+    /// An index into [`Model::elements`].
+    Element(usize),
+    /// A key of [`Model::kinds`].
+    Kind(String),
+}
+
+/// An element kind, as the specification gives it.
+#[derive(Debug, Clone)]
+pub struct Kind {
+    pub notation: String,
+    pub technology: String,
+    pub tags: Vec<String>,
+    /// Where it is first specified.
+    pub origin: Origin,
 }
 
 impl Workspace {
@@ -474,6 +510,7 @@ struct Builder<'a> {
     kinds: BTreeMap<String, KindSpec>,
     rel_kinds: BTreeMap<String, RelKindSpec>,
     wanted: Vec<String>,
+    references: Vec<Reference>,
 }
 
 /// Whether a source is something the others may name (an icon's image, a
@@ -565,6 +602,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         diagnostics: Vec::new(),
         kinds: BTreeMap::new(),
         rel_kinds: BTreeMap::new(),
+        references: Vec::new(),
         wanted: Vec::new(),
     };
     let mut files = Vec::new();
@@ -630,9 +668,25 @@ pub fn load(sources: &[Source]) -> Workspace {
                             format!("The element kind '{}' is specified twice, and differently.", def.name),
                         ),
                         None => {
+                            b.model.kinds.insert(
+                                def.name.clone(),
+                                Kind {
+                                    notation: tidy(def.notation.as_deref().unwrap_or_default()),
+                                    technology: def.technology.clone().unwrap_or_default(),
+                                    tags: def.tags.clone(),
+                                    origin: b.origin(def.span, def.span.line),
+                                },
+                            );
                             b.kinds.insert(def.name.clone(), spec);
                         }
                     }
+                    b.references.push(Reference {
+                        file: b.file_name(def.span),
+                        line: def.span.line,
+                        col: def.span.col,
+                        len: def.name.chars().count() as u32,
+                        to: Target::Kind(def.name.clone()),
+                    });
                 }
                 SpecItem::Relationship(def) => {
                     let mut resolved = RelationStyle::default();
@@ -677,7 +731,7 @@ pub fn load(sources: &[Source]) -> Workspace {
     }
     for file in &files {
         for name in &file.imports {
-            if b.model.resolve(&name.parts, None).is_none() {
+            if b.resolve(name, None).is_none() {
                 b.error(
                     name.span,
                     format!(
@@ -759,7 +813,10 @@ pub fn load(sources: &[Source]) -> Workspace {
         b.model.generated_views.push(view);
     }
     b.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
-    Workspace { model: b.model, diagnostics: b.diagnostics, wanted: b.wanted }
+    // A name checked once for each view that uses it is noted once.
+    b.references.sort();
+    b.references.dedup();
+    Workspace { model: b.model, diagnostics: b.diagnostics, wanted: b.wanted, references: b.references }
 }
 
 /// Text as it was meant: a string written over several indented lines
@@ -817,11 +874,38 @@ impl Builder<'_> {
     }
 
     fn origin(&self, span: Span, end: u32) -> Origin {
-        Origin {
-            file: self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default(),
-            line: span.line,
-            end: end.max(span.line),
+        Origin { file: self.file_name(span), line: span.line, col: span.col, end: end.max(span.line) }
+    }
+
+    fn file_name(&self, span: Span) -> String {
+        self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default()
+    }
+
+    /// Notes that `reference` means element `found`: each of its parts, the
+    /// element it names on the way down.
+    fn refer(&mut self, reference: &Ref, found: usize) {
+        let file = self.file_name(reference.span);
+        let mut at = Some(found);
+        for (part, span) in reference.parts.iter().zip(&reference.spans).rev() {
+            let Some(i) = at else { break };
+            self.references.push(Reference {
+                file: file.clone(),
+                line: span.line,
+                col: span.col,
+                len: part.chars().count() as u32,
+                to: Target::Element(i),
+            });
+            at = self.model.elements[i].parent;
         }
+    }
+
+    /// `model.resolve`, noting what was found.
+    fn resolve(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
+        let found = self.model.resolve(&reference.parts, scope);
+        if let Some(i) = found {
+            self.refer(reference, i);
+        }
+        found
     }
 
     fn error(&mut self, span: Span, message: String) {
@@ -1115,7 +1199,7 @@ impl Builder<'_> {
         // the file.
         for item in items {
             if let ModelItem::Extend { target, more } = item {
-                match self.model.resolve(&target.parts, parent) {
+                match self.resolve(target, parent) {
                     Some(i) => {
                         // More of the same element: its tags once each,
                         // its metadata and links added to.
@@ -1204,11 +1288,29 @@ impl Builder<'_> {
         if let Some(p) = parent {
             self.model.elements[p].children.push(index);
         }
+        // Its name and its kind, as written, mean what they define.
+        let file = self.file_name(def.span);
+        self.references.push(Reference {
+            file: file.clone(),
+            line: def.span.line,
+            col: def.span.col,
+            len: def.name.chars().count() as u32,
+            to: Target::Element(index),
+        });
+        if self.model.kinds.contains_key(&def.kind) {
+            self.references.push(Reference {
+                file,
+                line: def.kind_span.line,
+                col: def.kind_span.col,
+                len: def.kind.chars().count() as u32,
+                to: Target::Kind(def.kind.clone()),
+            });
+        }
         self.elements(&def.items, Some(index));
     }
 
     fn find(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
-        let found = self.model.resolve(&reference.parts, scope);
+        let found = self.resolve(reference, scope);
         if found.is_none() {
             let name = reference.text();
             let last = reference.parts.last().expect("a reference has a part");
@@ -1638,3 +1740,7 @@ impl Builder<'_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/model.rs"]
+mod tests;

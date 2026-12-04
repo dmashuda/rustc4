@@ -5,7 +5,7 @@
 //! to an editor converts at the edge. Every answer takes the text of the
 //! file as the editor has it, which may not be what was saved.
 
-use c4_model::{Model, Severity, Workspace};
+use c4_model::{Model, Reference, Severity, Target, Workspace};
 
 /// From `start` up to, not including, `end`. Each is (line, column).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,6 +152,139 @@ fn word_at(lines: &[&str], line: u32, col: u32) -> Range {
         Some(_) => text[at..].iter().take_while(|&&c| is_word(c)).count(),
     };
     Range { start: (line, col), end: (line, col + length as u32) }
+}
+
+/// A place in a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Location {
+    pub file: String,
+    pub range: Range,
+}
+
+/// What to show over a name: Markdown, and the name it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hover {
+    pub range: Range,
+    pub markdown: String,
+}
+
+/// The name written at `at` (or ending there, as a cursor just after a
+/// word is), if it means an element or a kind.
+fn reference_at<'a>(ws: &'a Workspace, file: &str, (line, col): (u32, u32)) -> Option<&'a Reference> {
+    let here = ws.references.iter().filter(|r| r.file == file && r.line == line);
+    let mut found = None;
+    for r in here {
+        if r.col <= col && col < r.col + r.len {
+            return Some(r);
+        }
+        if col == r.col + r.len {
+            found = Some(r);
+        }
+    }
+    found
+}
+
+fn range_of(r: &Reference) -> Range {
+    Range { start: (r.line, r.col), end: (r.line, r.col + r.len) }
+}
+
+/// Where what is named at `at` is defined: an element's name in its
+/// definition, a kind's in the specification.
+pub fn definition(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Location> {
+    let model = &ws.model;
+    let (origin, name) = match &reference_at(ws, file, at)?.to {
+        Target::Element(i) => (&model.elements[*i].origin, &model.elements[*i].name),
+        Target::Kind(k) => (&model.kinds.get(k)?.origin, k),
+    };
+    let length = name.chars().count() as u32;
+    Some(Location {
+        file: origin.file.clone(),
+        range: Range { start: (origin.line, origin.col), end: (origin.line, origin.col + length) },
+    })
+}
+
+/// What is named at `at`, in a few lines.
+pub fn hover(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Hover> {
+    let reference = reference_at(ws, file, at)?;
+    let model = &ws.model;
+    let markdown = match &reference.to {
+        Target::Element(i) => element_card(model, *i),
+        Target::Kind(k) => kind_card(model, k)?,
+    };
+    Some(Hover { range: range_of(reference), markdown })
+}
+
+fn element_card(model: &Model, i: usize) -> String {
+    let el = &model.elements[i];
+    let mut parts = Vec::new();
+    let title = if el.title.is_empty() { &el.name } else { &el.title };
+    parts.push(format!("**{}** · {}", escape(title), escape(&el.kind)));
+    let mut line = format!("`{}`", el.fqn);
+    if !el.technology.is_empty() {
+        line.push_str(&format!(" · {}", escape(&el.technology)));
+    }
+    parts.push(line);
+    // The description is Markdown already.
+    let text = if el.description.is_empty() { &el.summary } else { &el.description };
+    if !text.is_empty() {
+        parts.push(text.clone());
+    }
+    let uses = model.relations.iter().filter(|r| r.source == i).count();
+    let used = model.relations.iter().filter(|r| r.target == i).count();
+    let mut facts = Vec::new();
+    if !el.children.is_empty() {
+        facts.push(count(el.children.len(), "element", "inside"));
+    }
+    if uses > 0 {
+        facts.push(format!("uses {}", count(uses, "element", "")));
+    }
+    if used > 0 {
+        facts.push(format!("used by {}", count(used, "element", "")));
+    }
+    if !facts.is_empty() {
+        let mut text = facts.join(", ");
+        text[..1].make_ascii_uppercase();
+        parts.push(text);
+    }
+    if !el.tags.is_empty() {
+        parts.push(el.tags.iter().map(|t| format!("`#{t}`")).collect::<Vec<_>>().join(" "));
+    }
+    parts.join("\n\n")
+}
+
+fn kind_card(model: &Model, name: &str) -> Option<String> {
+    let kind = model.kinds.get(name)?;
+    let mut parts = vec![format!("**{}** · element kind", escape(name))];
+    if !kind.notation.is_empty() {
+        parts.push(escape(&kind.notation));
+    }
+    if !kind.technology.is_empty() {
+        parts.push(format!("Technology: {}", escape(&kind.technology)));
+    }
+    let n = model.elements.iter().filter(|e| e.kind == name).count();
+    parts.push(format!("{} of this kind", count(n, "element", "")).trim().to_string());
+    if !kind.tags.is_empty() {
+        parts.push(kind.tags.iter().map(|t| format!("`#{t}`")).collect::<Vec<_>>().join(" "));
+    }
+    Some(parts.join("\n\n"))
+}
+
+/// `3 elements inside`, `1 element`.
+fn count(n: usize, what: &str, after: &str) -> String {
+    let s = if n == 1 { "" } else { "s" };
+    format!("{n} {what}{s} {after}").trim_end().to_string()
+}
+
+/// Plain text, so that Markdown shows it as written.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "\\`*_[]<>#|".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]
