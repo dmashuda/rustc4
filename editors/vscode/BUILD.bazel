@@ -46,7 +46,12 @@ copy_to_directory(
         "syntaxes/c4.tmLanguage.json",
         ":bundle",
         "//:LICENSE",
+        # The web viewer, for the diagrams beside the source.
+        "//apps/web:viewer",
     ],
-    replace_prefixes = {"editors/vscode/": ""},
+    replace_prefixes = {
+        "apps/web/viewer": "viewer",
+        "editors/vscode/": "",
+    },
     visibility = ["//visibility:public"],
 )

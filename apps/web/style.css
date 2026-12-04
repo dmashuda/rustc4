@@ -486,10 +486,16 @@ button {
 }
 
 @media (max-width: 820px) {
-  .app,
+  /* The views over the diagram, and the editor between them when there is
+     one: without it, the diagram takes the second row and the rest. A
+     column no wider than the screen, whatever the views' row holds. */
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
   .app[data-editing="true"] {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
   }
   .side {
     border-right: 0;
@@ -503,6 +509,7 @@ button {
     display: flex;
     gap: 4px;
     padding: 8px;
+    overflow-x: auto;
   }
   #views button {
     width: auto;
