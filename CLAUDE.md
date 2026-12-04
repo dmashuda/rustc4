@@ -51,7 +51,8 @@ One Rust core, thin bindings, renderers that only draw.
   variant, and an entry in `tools()`. Answers stay short (`MAX_LINES`) and
   name every element by its full name.
 - **What an editor asks lives in `core/c4_ide`**: a file's problems and
-  outline, what a name means (hover) and where it is defined, and what
+  outline, what a name means (hover), where it is defined, everywhere it
+  is written and what to edit to rename it, and what
   each piece is for coloring it (`tokens`: a resolved name by what it
   means, any other word by the lists in `tokens.rs` and where it stands; a
   word the language gains goes in a list there, which a test over the
