@@ -19,6 +19,15 @@
   ],
   "main": "./extension.js",
   "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, rustc4.path is taken only from your user settings, never from the workspace's.",
+      "restrictedConfigurations": [
+        "rustc4.path"
+      ]
+    }
+  },
   "contributes": {
     "languages": [
       {
