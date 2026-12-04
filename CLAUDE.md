@@ -85,6 +85,11 @@ One Rust core, thin bindings, renderers that only draw.
   `Model::tree_of(view)` which tree they are from, and never assumes a
   node id is an element's. Names resolve in the tree they are written
   for: `Target::Node` / `NodeKind` beside `Element` / `Kind`.
+- **A view's `group` is a node of the computed view** that is not an
+  element: `ViewNode::frame`, with an id of its own (`@group1`, in the
+  order written), `group` set, and its members' `parent`. Layout and
+  renderers draw it as any other group and know nothing more. What is
+  around a node is its `parent`, never a prefix of its id.
 - **A dynamic view shows its steps**, not the model's relationships: each
   step is its own line, numbered in its label (`3`, `3.1` inside
   `parallel`), drawn by the same layout. A step takes its words and looks

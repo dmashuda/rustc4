@@ -703,13 +703,9 @@ views {{
     assert_eq!(shows(&ws, "dotted"), "api jobs");
     assert_eq!(shows(&ws, "into"), "api jobs");
     assert_eq!(shows(&ws, "both"), "");
-    assert_eq!(shows(&ws, "grouped"), "web api db");
-    // Only the group is not drawn, and says so, once.
-    let messages: Vec<_> = ws.diagnostics.iter().map(|d| d.message.as_str()).collect();
-    assert_eq!(
-        messages,
-        ["'group' is not supported yet; what it includes is shown without a frame around it."]
-    );
+    // Each group is a frame of its own around what it includes.
+    assert_eq!(shows(&ws, "grouped"), "@group1 web @group2 api db");
+    assert_eq!(ws.diagnostics, []);
 }
 
 #[test]
@@ -766,7 +762,6 @@ views {
             "17:A link on a view is not supported yet; it is not shown anywhere.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
-            "21:'group' is not supported yet; what it includes is shown without a frame around it.",
             "22:'navigateTo' on a relationship is not supported yet; it goes nowhere.",
             "25:'metadata' on a step is not supported yet; it is ignored.",
             "26:Blocks of steps ('opt', 'loop', 'alt', 'try') are not supported yet; their steps are shown as ordinary steps, in order.",
@@ -775,7 +770,7 @@ views {
         ]
     );
     // And what could be drawn is: every step of every block, in order.
-    assert_eq!(shows(&ws, "v"), "a b");
+    assert_eq!(shows(&ws, "v"), "@group1 a b");
     let steps = ws.model.compute_view("d").unwrap();
     let said: Vec<&str> = steps.edges.iter().map(|e| e.step.as_str()).collect();
     assert_eq!(said, ["1", "2", "3", "4", "5", "6", "7"]);
@@ -1424,4 +1419,188 @@ views {
     assert_eq!(said, ["one.a -> two.b tells", "one.a -> one.x "]);
     let view = ws.model.compute_view("d").unwrap();
     assert_eq!(view.nodes.len(), 3);
+}
+
+// ----------------------------------------------------------- groups --
+
+const GROUPED: &str = "specification { element box; deploymentNode node; tag old }
+model {
+  user = box
+  web = box
+  api = box { core = box }
+  db = box { #old }
+  mail = box
+  user -> web
+  web -> api
+  api.core -> db
+  api -> mail
+}
+deployment {
+  node prod {
+    instanceOf web
+    instanceOf api
+    cache = node { instanceOf db }
+  }
+  node other { instanceOf mail }
+}
+global { predicateGroup stores { include * where tag is #old } }
+views {
+  view frames {
+    include user
+    group 'Ours' {
+      color green
+      opacity 30%
+      border solid
+      group 'Front' { include web, user }
+      group { include api, api.core }
+      group 'Nothing' { include api }
+      include web
+      global predicate stores
+    }
+    group 'Empty' { }
+  }
+  view moved {
+    group 'One' {
+      include web, api
+      group 'Two' { exclude api; include api }
+    }
+    group 'Three' { include -> api }
+  }
+  view inside {
+    include api
+    group 'Parts' { include api.core, db }
+  }
+  deployment view layers {
+    include prod
+    group 'Layer 1' { include prod.web, prod.api }
+    group 'Layer 2' { title 'Stores'; include prod.cache, prod.cache.db, other.mail }
+  }
+}";
+
+/// Each node of a view, with what it is drawn in.
+fn nested(ws: &crate::Workspace, view: &str) -> Vec<String> {
+    let view = ws.model.compute_view(view).expect("the view is there");
+    view.nodes
+        .iter()
+        .map(|n| {
+            assert_eq!(n.frame, n.id.starts_with("@group"));
+            assert!(!n.frame || n.group);
+            match (&n.parent, n.frame) {
+                (Some(p), true) => format!("{p} > {} '{}'", n.id, n.title),
+                (None, true) => format!("{} '{}'", n.id, n.title),
+                (Some(p), false) => format!("{p} > {}", n.id),
+                (None, false) => n.id.clone(),
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_group_is_a_frame_around_what_it_includes() {
+    let ws = load(&[Source { name: "g.c4".into(), text: GROUPED.into() }]);
+    assert_eq!(ws.diagnostics, [], "{:#?}", ws.diagnostics);
+    // What was showing before a group includes it stays where it was
+    // (`user`); an element is in the first group that includes it (`web`
+    // in Front, `api` in the one without a name); a group with nothing
+    // of its own in it is not drawn; what a global predicate brings is in
+    // the group that asks for it. Parents come before what is in them.
+    assert_eq!(
+        nested(&ws, "frames"),
+        [
+            "user",
+            "@group1 'Ours'",
+            "@group1 > @group2 'Front'",
+            "@group2 > web",
+            "@group1 > @group3 ''",
+            "@group3 > api",
+            "api > api.core",
+            "@group1 > db",
+        ]
+    );
+    let frames = ws.model.compute_view("frames").unwrap();
+    let frame = |id: &str| frames.nodes.iter().find(|n| n.id == id).unwrap();
+    let ours = frame("@group1");
+    assert_eq!((ours.color.as_str(), ours.opacity, ours.border), ("green", 0.3, crate::Line::Solid));
+    assert_eq!((ours.kind.as_str(), &ours.navigate_to, ours.notation.as_str()), ("group", &None, ""));
+    // One that says nothing of its looks is a quiet dashed frame.
+    let front = frame("@group2");
+    assert_eq!((front.color.as_str(), front.opacity, front.border), ("gray", 1.0, crate::Line::Dashed));
+    // The lines are between the elements, as ever.
+    let lines: Vec<&str> = frames.edges.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(lines, ["user->web", "web->api", "api.core->db"]);
+
+    // Excluded and included again, it is in the group that did that;
+    // one that only finds things already showing has nothing in it.
+    assert_eq!(
+        nested(&ws, "moved"),
+        ["@group1 'One'", "@group1 > web", "@group1 > @group2 'Two'", "@group2 > api"]
+    );
+    // What is drawn inside an element is in that, not in a group.
+    assert_eq!(nested(&ws, "inside"), ["api", "api > api.core", "@group1 'Parts'", "@group1 > db"]);
+}
+
+#[test]
+fn a_deployment_group_is_inside_the_node_its_members_share() {
+    let ws = load(&[Source { name: "g.c4".into(), text: GROUPED.into() }]);
+    // The instance comes with its node; what is in another node (`mail`)
+    // is left where it is.
+    assert_eq!(
+        nested(&ws, "layers"),
+        [
+            "prod",
+            "prod > @group1 'Layer 1'",
+            "@group1 > prod.web",
+            "@group1 > prod.api",
+            "prod > @group2 'Stores'",
+            "@group2 > prod.cache",
+            "prod.cache > prod.cache.db",
+            "other.mail",
+        ]
+    );
+    let layers = ws.model.compute_view("layers").unwrap();
+    assert!(layers.nodes[0].group);
+}
+
+#[test]
+fn what_is_wrong_with_a_group_is_said() {
+    let ws = load(&[Source {
+        name: "g.c4".into(),
+        text: "specification { element box; deploymentNode node }
+model { a = box }
+deployment { node n { instanceOf a } }
+global { style quiet * { color muted } }
+views {
+  view v {
+    group 'G' {
+      color pink
+      shape queue
+      multiple true
+      include a, nope
+      global style quiet
+      global predicate missing
+    }
+  }
+  deployment view d {
+    group { include n; global predicate missing }
+  }
+}"
+        .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        [
+            "8:Unknown color 'pink'. Use one of primary, secondary, muted, slate, blue, indigo, sky, red, gray, green, amber, or define it: specification { color pink #rrggbb }.",
+            "9:Expected 'include', 'exclude' or 'group', found 'shape'.",
+            "10:'multiple' on a group is not supported yet; its frame is drawn once.",
+            "11:There is no element 'nope'.",
+            "12:A group holds what it includes: use 'global predicate' here, and 'global style' in the view itself.",
+            "13:There is no global predicate group 'missing'. Define it in a 'global { }' block.",
+            "17:Global styles and predicates in a deployment view are not supported yet; this one is ignored.",
+        ]
+    );
+    // The frame is drawn all the same, in its usual color.
+    let view = ws.model.compute_view("v").unwrap();
+    assert_eq!((view.nodes[0].id.as_str(), view.nodes[0].color.as_str()), ("@group1", "gray"));
+    assert_eq!(ws.model.compute_view("d").unwrap().nodes.len(), 2);
 }
