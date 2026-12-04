@@ -43,6 +43,9 @@ pub struct ViewNode {
     pub group: bool,
     /// Another view of this element, to go to from here.
     pub navigate_to: Option<String>,
+    /// Not an element: the frame of a view's `group`, around what the
+    /// group includes. Its id is its own (`@group1`), and `group` is set.
+    pub frame: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -116,12 +119,26 @@ struct Computing<'a> {
     /// In a deployment view, nodes named only for what is inside them
     /// (`prod.**`): shown if that makes a box around more than one thing.
     implicit: Vec<bool>,
+    /// The view's `group`s, outer before inner, and for each element the
+    /// group it was included in.
+    groups: Vec<Frame<'a>>,
+    group_of: Vec<Option<usize>>,
+    /// What the last `include` showed, whether or not it was showing.
+    touched: Vec<usize>,
     overrides: BTreeMap<usize, StyleProps>,
     /// Each with its `where`, if it had one.
     excluded: Vec<(RelFilter, Option<Condition>)>,
     /// From `include a -> b with { }`: which relationships, and what is
     /// said of the lines that draw them, in the order written.
     restyled: Vec<(RelFilter, Option<Condition>, StyleProps)>,
+}
+
+/// A `group` of a view.
+struct Frame<'a> {
+    title: &'a str,
+    style: &'a StyleProps,
+    /// The group it is written in.
+    parent: Option<usize>,
 }
 
 /// What a `where` condition can ask about one thing.
@@ -186,6 +203,180 @@ impl Model {
         }
     }
 
+    /// One rule that says what is in the view, in a group or not.
+    fn apply<'a>(&'a self, c: &mut Computing<'a>, rule: &'a ViewRule, group: Option<usize>) {
+        match rule {
+            ViewRule::Include(predicates) => {
+                for predicate in predicates {
+                    let before = c.visible.clone();
+                    c.touched.clear();
+                    c.include(predicate);
+                    let Some(group) = group else { continue };
+                    // What it brings into the view is in this group; what
+                    // was showing already stays where it was.
+                    for &i in &c.touched {
+                        if !before[i] {
+                            c.group_of[i] = Some(group);
+                        }
+                    }
+                }
+            }
+            ViewRule::Exclude(predicates) => {
+                predicates.iter().for_each(|p| c.exclude(p));
+                // Included again, it is in the group that does so.
+                for i in 0..c.visible.len() {
+                    if !c.visible[i] {
+                        c.group_of[i] = None;
+                    }
+                }
+            }
+            ViewRule::Group { title, style, rules } => {
+                let index = c.groups.len();
+                c.groups.push(Frame { title: title.as_deref().unwrap_or_default(), style, parent: group });
+                for rule in rules {
+                    self.apply(c, rule, Some(index));
+                }
+            }
+            // In a group: the predicates a `global` block named.
+            ViewRule::Global { name, style: false, .. } => {
+                for rule in self.globals.get(&(false, name.clone())).into_iter().flatten() {
+                    self.apply(c, rule, group);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The nodes with the frames of the view's groups among them: each
+    /// around what its group included, as far as that is not already
+    /// inside something else the view shows. In a deployment view a frame
+    /// goes inside the node its members share instead.
+    fn framed(
+        &self,
+        c: &Computing,
+        shown: &[usize],
+        mut nodes: Vec<ViewNode>,
+        deployment: bool,
+    ) -> Vec<ViewNode> {
+        if c.groups.is_empty() {
+            return nodes;
+        }
+        let tree = c.model;
+        let slot = |i: usize| shown.iter().position(|&s| s == i).expect("a shown element has a node");
+        let near = |i: usize| {
+            let mut at = tree.elements[i].parent;
+            while let Some(p) = at {
+                if c.visible[p] {
+                    return Some(p);
+                }
+                at = tree.elements[p].parent;
+            }
+            None
+        };
+        // For each group, what it is directly around, and the node all of
+        // those are in (none, among elements).
+        let count = c.groups.len();
+        let mut members: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut anchor: Vec<Option<usize>> = vec![None; count];
+        for &i in shown {
+            let Some(g) = c.group_of[i] else { continue };
+            let around = near(i);
+            if !deployment && around.is_some() {
+                continue;
+            }
+            // One whose node is in the group too comes with that node.
+            if around.is_some_and(|p| c.group_of[p] == Some(g)) {
+                continue;
+            }
+            if members[g].is_empty() {
+                anchor[g] = around;
+            }
+            if anchor[g] == around {
+                members[g].push(i);
+            }
+        }
+        // A group with nothing in it is not drawn, unless a group in it is;
+        // then it is where that one is.
+        let mut drawn: Vec<bool> = members.iter().map(|m| !m.is_empty()).collect();
+        for g in (0..count).rev() {
+            if let Some(p) = c.groups[g].parent.filter(|_| drawn[g])
+                && !drawn[p]
+            {
+                drawn[p] = true;
+                anchor[p] = anchor[g];
+            }
+        }
+        let id = |g: usize| format!("@group{}", g + 1);
+        let first = nodes.len();
+        for g in (0..count).filter(|&g| drawn[g]) {
+            let frame = &c.groups[g];
+            let mut style =
+                ElementStyle { color: "gray".into(), border: Line::Dashed, ..ElementStyle::default() };
+            apply_style(self, frame.style, &mut style);
+            let parent = match frame.parent {
+                Some(p) if drawn[p] && anchor[p] == anchor[g] => Some(id(p)),
+                _ => anchor[g].map(|a| tree.elements[a].fqn.clone()),
+            };
+            for &i in &members[g] {
+                nodes[slot(i)].parent = Some(id(g));
+            }
+            nodes.push(ViewNode {
+                id: id(g),
+                parent,
+                kind: "group".into(),
+                title: frame.title.trim().to_string(),
+                description: String::new(),
+                technology: String::new(),
+                notation: String::new(),
+                tags: Vec::new(),
+                shape: Shape::Rectangle,
+                color: style.color,
+                border: style.border,
+                opacity: style.opacity,
+                size: Size::Medium,
+                padding: Size::Medium,
+                text_size: Size::Medium,
+                multiple: false,
+                icon: None,
+                icon_size: Size::Medium,
+                icon_position: IconPosition::Left,
+                group: true,
+                navigate_to: None,
+                frame: true,
+            });
+        }
+        // A node that had its own members taken into a frame inside it is
+        // still around them.
+        for g in (0..count).filter(|&g| drawn[g]) {
+            if let Some(a) = anchor[g] {
+                nodes[slot(a)].group = true;
+            }
+        }
+        // Parents before their children again: a frame where the first
+        // thing in it was.
+        let mut key: Vec<usize> = (0..nodes.len()).collect();
+        for n in (0..nodes.len()).rev() {
+            let mut at = nodes[n].parent.clone();
+            while let Some(p) = at {
+                let Some(above) = nodes.iter().position(|x| x.id == p) else { break };
+                key[above] = key[above].min(if n < first { n } else { key[n] });
+                at = nodes[above].parent.clone();
+            }
+        }
+        let mut order: Vec<usize> = Vec::new();
+        fn place(of: Option<&str>, nodes: &[ViewNode], key: &[usize], order: &mut Vec<usize>) {
+            let mut inside: Vec<usize> =
+                (0..nodes.len()).filter(|&n| nodes[n].parent.as_deref() == of).collect();
+            inside.sort_by_key(|&n| (key[n], n));
+            for n in inside {
+                order.push(n);
+                place(Some(&nodes[n].id), nodes, key, order);
+            }
+        }
+        place(None, &nodes, &key, &mut order);
+        order.into_iter().map(|n| nodes[n].clone()).collect()
+    }
+
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
         let view = self.view_def(id)?;
         let tree = if view.deployment { &self.deployment } else { &self.logical };
@@ -195,6 +386,9 @@ impl Model {
             scope: view.of,
             visible: vec![false; tree.elements.len()],
             implicit: vec![false; tree.elements.len()],
+            groups: Vec::new(),
+            group_of: vec![None; tree.elements.len()],
+            touched: Vec::new(),
             overrides: BTreeMap::new(),
             excluded: Vec::new(),
             restyled: Vec::new(),
@@ -205,10 +399,11 @@ impl Model {
         let (mut rank_gap, mut node_gap) = (None, None);
         for rule in &rules {
             match rule {
-                ViewRule::Include(predicates) => predicates.iter().for_each(|p| c.include(p)),
-                ViewRule::Exclude(predicates) => predicates.iter().for_each(|p| c.exclude(p)),
                 ViewRule::AutoLayout { direction: d, rank_gap: r, node_gap: n } => {
                     (direction, rank_gap, node_gap) = (*d, *r, *n);
+                }
+                ViewRule::Include(_) | ViewRule::Exclude(_) | ViewRule::Group { .. } => {
+                    self.apply(&mut c, rule, None)
                 }
                 ViewRule::Style { .. } | ViewRule::Global { .. } | ViewRule::Rank { .. } => {}
             }
@@ -268,6 +463,7 @@ impl Model {
                     .filter(|_| !view.deployment)
                     .find(|v| v.of == Some(i) && v.id != view.id)
                     .map(|v| v.id.clone()),
+                frame: false,
             };
             // Style rules in order, then what `include x with { }` said.
             for rule in &rules {
@@ -312,6 +508,7 @@ impl Model {
         for node in &mut nodes {
             node.group = nodes_have_child(&ids, &shown, tree, &node.id);
         }
+        let nodes = self.framed(&c, &shown, nodes, view.deployment);
 
         // Edges: each relationship, lifted to what is showing.
         let mut edges: Vec<ViewEdge> = Vec::new();
@@ -705,7 +902,7 @@ impl Computing<'_> {
                     {
                         self.implicit[named] = true;
                     }
-                    self.visible[i] = true;
+                    self.mark(i);
                     if !with.0.is_empty() {
                         self.overrides.entry(i).or_default().0.extend(with.0.iter().cloned());
                     }
@@ -736,8 +933,8 @@ impl Computing<'_> {
                                         && cond.is_none_or(|cond| self.relation_holds(cond, r))
                                 });
                                 if related && s != t {
-                                    self.visible[s] = true;
-                                    self.visible[t] = true;
+                                    self.mark(s);
+                                    self.mark(t);
                                 }
                             }
                         }
@@ -747,14 +944,20 @@ impl Computing<'_> {
                 for x in self.elements(expr) {
                     let others = self.neighbours(x, incoming, outgoing, cond);
                     if !others.is_empty() {
-                        self.visible[x] = true;
+                        self.mark(x);
                     }
                     for other in others {
-                        self.visible[other] = true;
+                        self.mark(other);
                     }
                 }
             }
         }
+    }
+
+    /// Shows an element, noting that this `include` did.
+    fn mark(&mut self, i: usize) {
+        self.visible[i] = true;
+        self.touched.push(i);
     }
 
     fn exclude(&mut self, predicate: &Predicate) {

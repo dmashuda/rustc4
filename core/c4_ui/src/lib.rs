@@ -14,6 +14,7 @@
 //! | `view.<view>` | shows that view |
 //! | `node.<element>` | selects the element (in a diagram or a list) |
 //! | `node.<node>` | in a deployment view, selects the deployment node or instance |
+//! | `node.@group<n>` | the frame of a view's `group`: nothing |
 //! | `open.<element>` | goes to the closer view of that element |
 //! | `edge.<source>-><target>` | selects the line between two elements |
 //! | `edge.<source>-><target>#<step>` | selects a step of a dynamic view |
@@ -548,10 +549,20 @@ impl C4Ui {
                     }
                 }
                 // What holds any of them, so a group is not faded over
-                // a member that is not.
+                // a member that is not: what it is in, and the frame of
+                // a view's `group` around that.
+                let parent =
+                    |id: &str| diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref());
                 for node in &diagram.nodes {
                     let around = |id: &&str| {
-                        id.strip_prefix(node.id.as_str()).is_some_and(|rest| rest.starts_with('.'))
+                        let mut at = parent(id);
+                        while let Some(p) = at {
+                            if p == node.id {
+                                return true;
+                            }
+                            at = parent(p);
+                        }
+                        false
                     };
                     if nodes.contains(&node.id.as_str()) || nodes.iter().any(around) {
                         out.push(format!("node.{}", node.id));
@@ -561,10 +572,21 @@ impl C4Ui {
             Some(("edge", id)) => {
                 if let Some(edge) = diagram.edges.iter().find(|e| e.id == id) {
                     out.push(format!("edge.{}", edge.id));
+                    let parent = |id: &str| {
+                        diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref())
+                    };
                     for node in &diagram.nodes {
+                        // An end, or anything around it: a view's
+                        // `group` too.
                         let holds = |end: &str| {
-                            end == node.id
-                                || end.strip_prefix(node.id.as_str()).is_some_and(|r| r.starts_with('.'))
+                            let mut at = Some(end);
+                            while let Some(id) = at {
+                                if id == node.id {
+                                    return true;
+                                }
+                                at = parent(id);
+                            }
+                            false
                         };
                         if holds(&edge.source) || holds(&edge.target) {
                             out.push(format!("node.{}", node.id));

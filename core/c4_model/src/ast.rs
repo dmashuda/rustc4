@@ -230,6 +230,15 @@ pub enum ViewRule {
         rank: Rank,
         targets: Vec<Ref>,
     },
+    /// `group 'Title' { color amber; include a, b; group { } }`: a frame
+    /// drawn around what its rules include. `rules` holds includes,
+    /// excludes, `global predicate`s and further groups.
+    Group {
+        title: Option<String>,
+        /// `color`, `border`, `opacity`, `multiple`: the frame's looks.
+        style: StyleProps,
+        rules: Vec<ViewRule>,
+    },
     /// `global style name` / `global predicate name`: the rules a `global`
     /// block gave that name, here.
     Global {

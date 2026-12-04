@@ -120,6 +120,10 @@ views {
   view index {
     title 'Landscape'
     description 'The shop and everything around it'
+    // A frame around what is not ours: a group is of the view, not the model.
+    group 'Run by others' {
+      include payments, mail
+    }
     include *
   }
 

@@ -163,3 +163,15 @@ fn where_things_are_deployed() {
     );
     assert!(text.contains("- prod.us.k8s.api -> prod.us.replica: reads; reads and writes"), "{text}");
 }
+
+#[test]
+fn a_group_of_a_view_is_said_without_a_name() {
+    let text = "specification { element box }
+        model { a = box; b = box; c = box }
+        views { view index { group 'Pair' { include a; group { include b } }; include c } }";
+    let ws = load(&[Source { name: "m.c4".into(), text: text.into() }]);
+    assert_eq!(
+        view(&ws.model, "index").unwrap(),
+        "index: Landscape\n\n3 elements:\n- group 'Pair':\n  - a (a, box)\n  - group:\n    - b (b, box)\n- c (c, box)"
+    );
+}

@@ -916,6 +916,21 @@ pub fn load(sources: &[Source]) -> Workspace {
     Workspace { model: b.model, diagnostics: b.diagnostics, wanted: b.wanted, references: b.references }
 }
 
+/// Takes every `global` rule out, from groups too, noting where each was.
+fn without_globals(rules: &mut Vec<ViewRule>, found: &mut Vec<Span>) {
+    rules.retain_mut(|rule| match rule {
+        ViewRule::Global { span, .. } => {
+            found.push(*span);
+            false
+        }
+        ViewRule::Group { rules, .. } => {
+            without_globals(rules, found);
+            true
+        }
+        _ => true,
+    });
+}
+
 /// `a` or `an`, before a word.
 fn article(word: &str) -> &'static str {
     if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
@@ -1840,17 +1855,15 @@ impl Builder<'_> {
         let mut shared_styles = shared_styles;
         if def.deployment {
             shared_styles = &[];
-            rules.retain(|rule| match rule {
-                ViewRule::Global { span, .. } => {
-                    self.report(
-                        *span,
-                        Severity::Warning,
-                        "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
-                    );
-                    false
-                }
-                _ => true,
-            });
+            let mut found = Vec::new();
+            without_globals(&mut rules, &mut found);
+            for span in found {
+                self.report(
+                    span,
+                    Severity::Warning,
+                    "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                );
+            }
         }
         let of = match &def.of {
             Some(reference) => match self.find(reference, None) {
@@ -2049,6 +2062,29 @@ impl Builder<'_> {
                 self.element_style(style, &mut scratch);
             }
             ViewRule::AutoLayout { .. } => {}
+            ViewRule::Group { style, rules, .. } => {
+                let mut scratch = ElementStyle::default();
+                self.element_style(style, &mut scratch);
+                if let Some((.., span)) =
+                    style.0.iter().find(|(key, value, _)| key == "multiple" && value == "true")
+                {
+                    self.report(
+                        *span,
+                        Severity::Warning,
+                        "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
+                    );
+                }
+                for inner in rules {
+                    if let ViewRule::Global { style: true, span, .. } = inner {
+                        self.error(
+                            *span,
+                            "A group holds what it includes: use 'global predicate' here, and 'global style' in the view itself.".into(),
+                        );
+                        continue;
+                    }
+                    self.check_rule(inner, scope);
+                }
+            }
             ViewRule::Rank { targets, .. } => {
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.

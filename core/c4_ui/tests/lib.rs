@@ -85,7 +85,8 @@ fn opens_on_the_landscape() {
     assert_eq!(screen.status, "14 elements · 15 relationships · 7 views");
     assert!(screen.back.is_none() && screen.details.is_none() && screen.editor.is_none());
     assert!(screen.problems.is_empty() && screen.problems_title.is_empty() && screen.empty.is_empty());
-    assert_eq!(screen.diagram.as_ref().unwrap().nodes.len(), 5);
+    // Five elements, and the frame of the view's one group.
+    assert_eq!(screen.diagram.as_ref().unwrap().nodes.len(), 6);
     assert_eq!(screen.exports[0].file_name, "index.svg");
     assert_eq!(screen.exports[1].kind, ExportKind::Png);
 }
@@ -419,4 +420,28 @@ fn a_deployment_view_selects_nodes_and_instances() {
     // Back among the elements, a node is nothing.
     assert_eq!(ui.tap("view.shop").selected, "");
     assert!(ui.tap("node.prod.eu.k8s").details.is_none());
+}
+
+#[test]
+fn the_frame_of_a_group_is_not_faded_over_what_is_in_it() {
+    let source = "specification { element box }
+        model { a = box; b = box; c = box; a -> b }
+        views { view index { group 'Pair' { include a; group { include b } }; include c } }";
+    let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
+    let diagram = ui.screen().diagram.expect("a diagram");
+    let frames: Vec<_> =
+        diagram.nodes.iter().filter(|n| n.group).map(|n| (n.id.as_str(), n.title.as_str())).collect();
+    assert_eq!(frames, [("@group1", "Pair"), ("@group2", "")]);
+    // Selecting what is in a frame keeps the frames around it.
+    let mut related = ui.tap("node.b").related;
+    related.sort();
+    assert_eq!(related, ["edge.a->b", "node.@group1", "node.@group2", "node.a", "node.b"]);
+    let mut related = ui.tap("edge.a->b").related;
+    related.sort();
+    assert_eq!(related, ["edge.a->b", "node.@group1", "node.@group2", "node.a", "node.b"]);
+    assert_eq!(ui.tap("node.c").related, ["node.c"]);
+    // A frame is not an element: there is nothing to select.
+    ui.tap("canvas");
+    let screen = ui.tap("node.@group1");
+    assert!(screen.selected.is_empty() && screen.details.is_none());
 }

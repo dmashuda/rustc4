@@ -828,16 +828,11 @@ impl Parser {
                 self.value()?;
                 self.opt_string();
             }
-            // `group 'Title' { color amber; include a, b }`: what it
-            // includes is included; the frame around them is not drawn.
+            // `group 'Title' { color amber; include a, b }`: a frame
+            // around what it includes.
             "group" => {
-                self.errors.push(ParseError {
-                    span,
-                    message:
-                        "'group' is not supported yet; what it includes is shown without a frame around it."
-                            .into(),
-                });
-                self.group(view)?;
+                let group = self.group()?;
+                view.rules.push(group);
             }
             // Where this view comes among the others in its folder.
             "order" if matches!(self.peek(), Tok::Num(_)) => {
@@ -971,29 +966,33 @@ impl Parser {
         self.errors.push(ParseError { span: self.span(), message: message.into() });
     }
 
-    /// The inside of a `group`: its own looks, which are passed over, and
-    /// the rules that say what is in it, which are the view's.
-    fn group(&mut self, view: &mut ViewDef) -> Res<()> {
-        self.opt_string();
+    /// From after the word `group`: its title, then its own looks and
+    /// the rules that say what is in it.
+    fn group(&mut self) -> Res<ViewRule> {
+        let mut title = self.opt_string();
+        let mut style = StyleProps::default();
+        let mut rules = Vec::new();
         self.block(|p| {
             let at = p.span();
             let word = p.ident("'include', 'exclude' or 'group'")?;
             match word.as_str() {
-                "include" => view.rules.push(ViewRule::Include(p.predicates()?)),
-                "exclude" => view.rules.push(ViewRule::Exclude(p.predicates()?)),
-                "group" => p.group(view)?,
-                "global" => {
-                    let rule = p.global_rule()?;
-                    view.rules.push(rule);
-                }
-                "color" | "border" | "opacity" | "multiple" | "title" => {
+                "include" => rules.push(ViewRule::Include(p.predicates()?)),
+                "exclude" => rules.push(ViewRule::Exclude(p.predicates()?)),
+                "group" => rules.push(p.group()?),
+                "global" => rules.push(p.global_rule()?),
+                "title" => {
                     p.eat(&Tok::Colon);
-                    p.value()?;
+                    title = Some(p.string("a string")?);
+                }
+                "color" | "border" | "opacity" | "multiple" => {
+                    p.eat(&Tok::Colon);
+                    style.0.push((word, p.value()?, at));
                 }
                 _ => return p.fail(at, format!("Expected 'include', 'exclude' or 'group', found '{word}'.")),
             }
             Ok(())
-        })
+        })?;
+        Ok(ViewRule::Group { title, style, rules })
     }
 
     /// `opt 'if not cached' { ... }`, `loop`, `alt`, `try`/`catch`: steps

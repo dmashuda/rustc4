@@ -582,6 +582,12 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
             indent += 1;
             parent = view.nodes.iter().find(|n| n.id == p).and_then(|n| n.parent.as_deref());
         }
+        // The frame of a view's `group` is not an element: it has no name.
+        if node.frame {
+            let title = if node.title.is_empty() { String::new() } else { format!(" '{}'", node.title) };
+            lines.push(format!("{}- group{title}:", "  ".repeat(indent)));
+            continue;
+        }
         let mut line = format!("{}- {} ({}, {})", "  ".repeat(indent), node.id, node.title, node.kind);
         if !node.technology.is_empty() {
             line.push_str(&format!(" [{}]", node.technology));
@@ -599,7 +605,8 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     } else {
         ("element", "elements")
     };
-    out.push_str(&format!("\n\n{}:\n{}", plural(view.nodes.len(), one, many), listed(lines)));
+    let named = view.nodes.iter().filter(|n| !n.frame).count();
+    out.push_str(&format!("\n\n{}:\n{}", plural(named, one, many), listed(lines)));
     let lines: Vec<String> = view
         .edges
         .iter()
