@@ -128,3 +128,72 @@ fn the_shop_example_has_an_outline() {
     }
     symbols.iter().for_each(inside);
 }
+
+const NAVIGATE: &str = "specification {
+  element system {
+    notation 'A system of ours'
+  }
+}
+model {
+  shop = system 'The *shop*' 'Sells **things**.' {
+    technology 'Rust'
+    #ours
+    api = system
+  }
+  bank = system
+  shop.api -> bank
+}
+";
+
+#[test]
+fn a_name_leads_to_its_definition() {
+    let ws = workspace(NAVIGATE);
+    let at = |line, col| definition(&ws, "a.c4", (line, col)).map(|l| (l.file, l.range));
+    // `api` in `shop.api`, from its first character to just after it.
+    for col in 8..=11 {
+        assert_eq!(at(13, col), Some(("a.c4".into(), r((10, 5), (10, 8)))), "col {col}");
+    }
+    assert_eq!(at(13, 3), Some(("a.c4".into(), r((7, 3), (7, 7)))));
+    assert_eq!(at(13, 15), Some(("a.c4".into(), r((12, 3), (12, 7)))));
+    // A kind, to the specification.
+    assert_eq!(at(12, 10), Some(("a.c4".into(), r((2, 11), (2, 17)))));
+    // A definition is its own.
+    assert_eq!(at(10, 6), Some(("a.c4".into(), r((10, 5), (10, 8)))));
+    // Nothing: an arrow, a keyword, another file.
+    assert_eq!(at(13, 12), None);
+    assert_eq!(at(8, 5), None);
+    assert!(definition(&ws, "b.c4", (13, 8)).is_none());
+}
+
+#[test]
+fn a_definition_may_be_in_another_file() {
+    let a = "specification { element system }\nmodel {\n  shop = system\n}\n";
+    let b = "model {\n  bank = system\n  bank -> shop\n}\n";
+    let ws = load(&[
+        Source { name: "a.c4".into(), text: a.into() },
+        Source { name: "b.c4".into(), text: b.into() },
+    ]);
+    let found = definition(&ws, "b.c4", (3, 11)).unwrap();
+    assert_eq!((found.file.as_str(), found.range), ("a.c4", r((3, 3), (3, 7))));
+    let kind = definition(&ws, "b.c4", (2, 10)).unwrap();
+    assert_eq!((kind.file.as_str(), kind.range), ("a.c4", r((1, 25), (1, 31))));
+}
+
+#[test]
+fn a_hover_says_what_an_element_is() {
+    let ws = workspace(NAVIGATE);
+    let shop = hover(&ws, "a.c4", (13, 4)).unwrap();
+    assert_eq!(shop.range, r((13, 3), (13, 7)));
+    assert_eq!(
+        shop.markdown,
+        "**The \\*shop\\*** · system\n\n`shop` · Rust\n\nSells **things**.\n\n1 element inside\n\n`#ours`"
+    );
+    let api = hover(&ws, "a.c4", (13, 9)).unwrap().markdown;
+    assert!(api.starts_with("**api** · system\n\n`shop.api`"), "{api}");
+    assert!(api.ends_with("Uses 1 element"), "{api}");
+    let bank = hover(&ws, "a.c4", (12, 3)).unwrap().markdown;
+    assert!(bank.ends_with("Used by 1 element"), "{bank}");
+    let kind = hover(&ws, "a.c4", (12, 10)).unwrap().markdown;
+    assert_eq!(kind, "**system** · element kind\n\nA system of ours\n\n3 elements of this kind");
+    assert!(hover(&ws, "a.c4", (8, 5)).is_none());
+}

@@ -1,7 +1,7 @@
 {
   "name": "rustc4",
   "displayName": "rustc4",
-  "description": "C4 architecture models (the LikeC4 language): highlighting, problems as you type, and an outline, from the rustc4 language server.",
+  "description": "C4 architecture models (the LikeC4 language): highlighting, problems as you type, an outline, hovers and go to definition, from the rustc4 language server.",
   "version": "0.1.0",
   "publisher": "dmashuda",
   "license": "MIT",

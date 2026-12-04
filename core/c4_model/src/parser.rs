@@ -259,6 +259,8 @@ impl Parser {
         let word = self.ident("'element', 'relationship', 'tag' or 'color'")?;
         match word.as_str() {
             "element" | "relationship" => {
+                // Its span is where its name is written.
+                let span = self.span();
                 let mut kind =
                     KindDef { name: self.ident("a name for this kind")?, span, ..Default::default() };
                 if *self.peek() == Tok::LBrace {
@@ -403,15 +405,17 @@ impl Parser {
     fn reference(&mut self) -> Res<Ref> {
         let span = self.span();
         let mut parts = vec![self.ident("an element name")?];
+        let mut spans = vec![span];
         // A dot after a space is not part of the name: `a .uses b`.
         while *self.peek() == Tok::Dot
             && !self.tokens[self.at].spaced
             && matches!(self.peek_at(1), Tok::Ident(_))
         {
             self.next();
+            spans.push(self.span());
             parts.push(self.ident("an element name")?);
         }
-        Ok(Ref { parts, span })
+        Ok(Ref { parts, span, spans })
     }
 
     fn tags(&mut self, tags: &mut Vec<String>) {
@@ -473,15 +477,17 @@ impl Parser {
                         let span = self.span();
                         self.next();
                         self.next();
+                        let kind_span = self.span();
                         let kind = self.ident("an element kind")?;
-                        items.push(ModelItem::Element(self.element(word, kind, span)?));
+                        items.push(ModelItem::Element(self.element(word, kind, span, kind_span)?));
                     }
                     Tok::Ident(_) => {
                         // kind name 'Title'
+                        let kind_span = self.span();
                         self.next();
                         let span = self.span();
                         let name = self.ident("an element name")?;
-                        items.push(ModelItem::Element(self.element(name, word, span)?));
+                        items.push(ModelItem::Element(self.element(name, word, span, kind_span)?));
                     }
                     Tok::Arrow | Tok::ArrowOpen | Tok::BiArrow | Tok::Dot => {
                         let source = self.reference()?;
@@ -506,8 +512,8 @@ impl Parser {
         }
     }
 
-    fn element(&mut self, name: String, kind: String, span: Span) -> Res<ElementDef> {
-        let mut el = ElementDef { name, kind, span, ..Default::default() };
+    fn element(&mut self, name: String, kind: String, span: Span, kind_span: Span) -> Res<ElementDef> {
+        let mut el = ElementDef { name, kind, span, kind_span, ..Default::default() };
         // Up to three strings: title, description, technology.
         el.title = self.opt_string();
         if el.title.is_some() {
@@ -977,7 +983,7 @@ impl Parser {
             if p.starts_step() {
                 let mut steps = Vec::new();
                 let result = p.steps(&mut steps);
-                view.steps.extend(steps.into_iter().map(StepItem::One));
+                view.steps.extend(steps.into_iter().map(|s| StepItem::One(Box::new(s))));
                 return result;
             }
             p.unexpected("a step, like 'a -> b'")
@@ -1003,7 +1009,7 @@ impl Parser {
         if self.starts_step() {
             let mut steps = Vec::new();
             let result = self.steps(&mut steps);
-            view.steps.extend(steps.into_iter().map(StepItem::One));
+            view.steps.extend(steps.into_iter().map(|s| StepItem::One(Box::new(s))));
             return result;
         }
         if (self.is_word("parallel") || self.is_word("par")) && *self.peek_at(1) == Tok::LBrace {
@@ -1418,9 +1424,10 @@ impl Parser {
         }
         // `a._`: lexed as part of the name.
         if reference.parts.len() > 1 && reference.parts.last().is_some_and(|p| p == "_") {
-            let mut parts = reference.parts.clone();
+            let (mut parts, mut spans) = (reference.parts.clone(), reference.spans.clone());
             parts.pop();
-            return Ok(ElementExpr::Expanded(Ref { parts, span: reference.span }));
+            spans.pop();
+            return Ok(ElementExpr::Expanded(Ref { parts, span: reference.span, spans }));
         }
         Ok(ElementExpr::Ref(reference))
     }
