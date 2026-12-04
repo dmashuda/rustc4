@@ -6,7 +6,7 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-exports_files(glob(["*.c4"]))
+exports_files(glob(["**/*.c4"]))
 
 # The same files for JS targets: rules_js copies sources into bazel-bin per
 # package, so another package can only take them through a js_library.

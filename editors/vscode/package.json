@@ -1,24 +1,47 @@
 {
   "name": "rustc4",
   "displayName": "rustc4",
-  "description": "C4 architecture models (the LikeC4 language): problems as you type, outline, hover and go to definition, from rustc4 lsp.",
+  "description": "C4 architecture models (the LikeC4 language): colors, problems as you type, outline, hover and go to definition, from rustc4 lsp.",
   "version": "0.1.0",
   "publisher": "dmashuda",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/dmashuda/rustc4" },
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Programming Languages", "Linters"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dmashuda/rustc4"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
   "main": "./out/extension.js",
-  "activationEvents": ["onLanguage:c4"],
+  "activationEvents": [
+    "onLanguage:c4"
+  ],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "In Restricted Mode, rustc4.path is taken only from your user settings, never from the folder's.",
-      "restrictedConfigurations": ["rustc4.path"]
+      "restrictedConfigurations": [
+        "rustc4.path"
+      ]
     }
   },
   "contributes": {
-    "languages": [{ "id": "c4", "aliases": ["C4"], "extensions": [".c4", ".likec4"] }],
+    "languages": [
+      {
+        "id": "c4",
+        "aliases": [
+          "C4"
+        ],
+        "extensions": [
+          ".c4",
+          ".likec4"
+        ]
+      }
+    ],
     "configuration": {
       "title": "rustc4",
       "properties": {
@@ -27,6 +50,11 @@
           "default": "rustc4",
           "markdownDescription": "The `rustc4` command, if it is not on the `PATH`. It is started as `rustc4 lsp`."
         }
+      }
+    },
+    "configurationDefaults": {
+      "[c4]": {
+        "editor.semanticHighlighting.enabled": true
       }
     }
   }

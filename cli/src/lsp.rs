@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use c4_ide::{Range, SymbolKind};
+use c4_ide::{Range, SymbolKind, TokenKind};
 use c4_model::{Severity, Source, Workspace};
 use serde_json::{Value, json};
 
@@ -185,6 +185,29 @@ impl Server {
         json!({ "uri": self.uri(&found.file), "range": range(&there, found.range) })
     }
 
+    /// The file's colors, as the protocol packs them: five numbers a token,
+    /// its line and start relative to the token before, its length, its
+    /// type (an index into the legend) and its modifiers (bits).
+    fn semantic_tokens(&self, uri: &str) -> Value {
+        let name = uri_name(uri);
+        let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!({ "data": [] }) };
+        let lines: Vec<&str> = source.text.lines().collect();
+        let mut data = Vec::new();
+        let (mut last_line, mut last_start) = (0, 0);
+        for token in c4_ide::tokens(&self.workspace, &name, &source.text) {
+            let text = lines.get(token.line as usize - 1).copied().unwrap_or_default();
+            let units =
+                |chars: u32| -> u32 { text.chars().take(chars as usize).map(|c| c.len_utf16() as u32).sum() };
+            let (line, start) = (token.line - 1, units(token.col - 1));
+            let length = units(token.col - 1 + token.len) - start;
+            let kind = TokenKind::ALL.iter().position(|k| *k == token.kind).expect("every kind is in ALL");
+            let delta_start = if line == last_line { start - last_start } else { start };
+            data.extend([line - last_line, delta_start, length, kind as u32, u32::from(token.declaration)]);
+            (last_line, last_start) = (line, start);
+        }
+        json!({ "data": data })
+    }
+
     fn outline(&self, uri: &str) -> Value {
         let name = uri_name(uri);
         let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
@@ -235,6 +258,13 @@ impl Server {
                         "documentSymbolProvider": true,
                         "hoverProvider": true,
                         "definitionProvider": true,
+                        "semanticTokensProvider": {
+                            "legend": {
+                                "tokenTypes": TokenKind::ALL.map(token_type),
+                                "tokenModifiers": ["declaration"],
+                            },
+                            "full": true,
+                        },
                     },
                     "serverInfo": { "name": "rustc4", "version": "0.1.0" },
                 }))
@@ -279,6 +309,9 @@ impl Server {
             "textDocument/hover" => {
                 Ok(self.hover(document["uri"].as_str().unwrap_or_default(), &params["position"]))
             }
+            "textDocument/semanticTokens/full" => {
+                Ok(self.semantic_tokens(document["uri"].as_str().unwrap_or_default()))
+            }
             "textDocument/definition" => {
                 Ok(self.definition(document["uri"].as_str().unwrap_or_default(), &params["position"]))
             }
@@ -313,6 +346,25 @@ fn position(lines: &[&str], (line, col): (u32, u32)) -> Value {
     let text = lines.get((line as usize).wrapping_sub(1)).copied().unwrap_or_default();
     let character: usize = text.chars().take(col.saturating_sub(1) as usize).map(char::len_utf16).sum();
     json!({ "line": line.saturating_sub(1), "character": character })
+}
+
+/// The protocol's name for a kind of token: the standard ones, so that
+/// every editor's theme has a color for each.
+fn token_type(kind: TokenKind) -> &'static str {
+    match kind {
+        TokenKind::Keyword => "keyword",
+        TokenKind::Property => "property",
+        TokenKind::Value => "enumMember",
+        TokenKind::Element => "class",
+        TokenKind::Kind => "type",
+        TokenKind::View => "namespace",
+        TokenKind::Tag => "decorator",
+        TokenKind::Global => "function",
+        TokenKind::String => "string",
+        TokenKind::Number => "number",
+        TokenKind::Comment => "comment",
+        TokenKind::Operator => "operator",
+    }
 }
 
 /// The other way: the model's line and column of an editor's position.

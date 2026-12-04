@@ -56,3 +56,37 @@ fn positions_and_unclosed_strings() {
     assert_eq!((tokens[1].span.line, tokens[1].span.col), (2, 3));
     assert_eq!(errors.len(), 1);
 }
+
+#[test]
+fn lexemes_say_where_each_piece_starts_and_ends() {
+    let text =
+        "// top\nshop = system 'Shop' {\n  #next\n  description '''\n  two lines'''\n  -> db /* note */\n}\n";
+    let found: Vec<_> = lexemes(text).into_iter().map(|l| (l.start, l.end, l.kind)).collect();
+    use LexemeKind::*;
+    assert_eq!(
+        found,
+        [
+            ((1, 1), (1, 7), Comment),
+            ((2, 1), (2, 5), Word("shop".into())),
+            ((2, 6), (2, 7), Operator),
+            ((2, 8), (2, 14), Word("system".into())),
+            ((2, 15), (2, 21), Str),
+            ((2, 22), (2, 23), Punctuation),
+            ((3, 3), (3, 8), Hash("next".into())),
+            ((4, 3), (4, 14), Word("description".into())),
+            // A string over two lines ends on the second.
+            ((4, 15), (5, 15), Str),
+            ((6, 3), (6, 5), Operator),
+            ((6, 6), (6, 8), Word("db".into())),
+            ((6, 9), (6, 19), Comment),
+            ((7, 1), (7, 2), Punctuation),
+        ]
+    );
+}
+
+#[test]
+fn a_dot_after_a_space_is_spaced() {
+    let found: Vec<_> = lexemes("a .uses b").into_iter().map(|l| (l.kind, l.spaced)).collect();
+    assert_eq!(found[1], (LexemeKind::Dot, true));
+    assert_eq!(found[2], (LexemeKind::Word("uses".into()), false));
+}

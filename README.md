@@ -222,8 +222,9 @@ to the next question. The same questions work at the command line:
 
 ## In an editor
 
-`rustc4 lsp` is a language server on stdio: it reports the problems in
-every file of the model as you type, gives each file's outline, says what
+`rustc4 lsp` is a language server on stdio: it colors the source by what
+each name means, reports the problems in every file of the model as you
+type, gives each file's outline, says what
 an element or a kind is when you point at its name, and goes to where it is
 defined, in whichever file that is. It reads the `.c4` files under the
 editor's folder (or the paths given) as one model, with the editor's unsaved

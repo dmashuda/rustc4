@@ -20,5 +20,10 @@ rust_test(
     name = "c4_ide_test",
     size = "small",
     crate = ":c4_ide",
-    compile_data = ["//examples:shop.c4"],
+    compile_data = [
+        "//examples:bigbank.c4",
+        "//examples:delivery/delivery.c4",
+        "//examples:library/library.c4",
+        "//examples:shop.c4",
+    ],
 )
