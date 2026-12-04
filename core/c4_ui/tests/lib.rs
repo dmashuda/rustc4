@@ -85,7 +85,8 @@ fn opens_on_the_landscape() {
     assert_eq!(screen.status, "14 elements · 15 relationships · 7 views");
     assert!(screen.back.is_none() && screen.details.is_none() && screen.editor.is_none());
     assert!(screen.problems.is_empty() && screen.problems_title.is_empty() && screen.empty.is_empty());
-    assert_eq!(screen.diagram.as_ref().unwrap().nodes.len(), 5);
+    // Five elements, and the frame of the view's one group.
+    assert_eq!(screen.diagram.as_ref().unwrap().nodes.len(), 6);
     assert_eq!(screen.exports[0].file_name, "index.svg");
     assert_eq!(screen.exports[1].kind, ExportKind::Png);
 }
