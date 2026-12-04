@@ -226,8 +226,9 @@ to the next question. The same questions work at the command line:
 each name means, reports the problems in every file of the model as you
 type, gives each file's outline, says what
 an element or a kind is when you point at its name, goes to where it is
-defined, in whichever file that is, finds everywhere it is written, and
-renames an element in every file at once. It reads the `.c4` files under the
+defined, in whichever file that is, finds everywhere it is written,
+renames an element in every file at once, and suggests what could be
+written where the cursor is. It reads the `.c4` files under the
 editor's folder (or the paths given) as one model, with the editor's unsaved
 text in place of what is on disk.
 
@@ -277,7 +278,7 @@ Markdown in a description is shown as it is written.
 - **A bundled font for PNG export**, so the CLI's PNGs do not depend on what
   the machine has installed (they use Helvetica, Arial or the nearest
   sans-serif found).
-- More of the language server: completion, renaming a kind.
+- More of the language server: renaming a kind.
 
 ## Contributing
 

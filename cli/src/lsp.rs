@@ -4,7 +4,8 @@
 //! before each message. What is answered here is the problems in every file
 //! of the model, as the editor has them (unsaved changes count), the
 //! outline of a file, and what a name means: its hover, its definition,
-//! everywhere it is written, and the edits that rename it. What the
+//! everywhere it is written, the edits that rename it, and what could be
+//! written where the cursor is. What the
 //! answers say comes from //core/c4_ide; this only converts positions (an
 //! editor counts lines from 0 and columns in UTF-16 units) and speaks the
 //! protocol.
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use c4_ide::{Range, SymbolKind, TokenKind};
+use c4_ide::{CompletionKind, Range, SymbolKind, TokenKind};
 use c4_model::{Severity, Source, Workspace};
 use serde_json::{Value, json};
 
@@ -187,6 +188,36 @@ impl Server {
         json!({ "uri": self.uri(&found.file), "range": range(&there, found.range) })
     }
 
+    /// What could be written at `at`, for the editor to narrow to what
+    /// has been typed.
+    fn completion(&self, uri: &str, at: &Value) -> Value {
+        let name = uri_name(uri);
+        let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
+        let lines: Vec<&str> = source.text.lines().collect();
+        let found = c4_ide::completions(&self.workspace, &name, &source.text, from_position(&lines, at));
+        let items = found.iter().map(|c| {
+            let mut item = json!({
+                "label": c.label,
+                // What an editor has icons for.
+                "kind": match c.kind {
+                    CompletionKind::Keyword => 14,
+                    CompletionKind::Property => 10,
+                    CompletionKind::Value => 20,
+                    CompletionKind::Element => 7,
+                    CompletionKind::Kind => 22,
+                    CompletionKind::View => 9,
+                    CompletionKind::Tag => 21,
+                    CompletionKind::Global => 3,
+                },
+            });
+            if !c.detail.is_empty() {
+                item["detail"] = json!(c.detail);
+            }
+            item
+        });
+        Value::Array(items.collect())
+    }
+
     /// Places in any file of the model, each counted in its own lines:
     /// (URI, range).
     fn locations(&self, found: &[c4_ide::Location]) -> Vec<(String, Value)> {
@@ -302,6 +333,8 @@ impl Server {
                         "hoverProvider": true,
                         "definitionProvider": true,
                         "referencesProvider": true,
+                        // After a dot, what is inside; after `#`, the tags.
+                        "completionProvider": { "triggerCharacters": [".", "#"] },
                         "renameProvider": { "prepareProvider": true },
                         "semanticTokensProvider": {
                             "legend": {
@@ -359,6 +392,9 @@ impl Server {
             }
             "textDocument/definition" => {
                 Ok(self.definition(document["uri"].as_str().unwrap_or_default(), &params["position"]))
+            }
+            "textDocument/completion" => {
+                Ok(self.completion(document["uri"].as_str().unwrap_or_default(), &params["position"]))
             }
             "textDocument/references" => Ok(self.references(
                 document["uri"].as_str().unwrap_or_default(),

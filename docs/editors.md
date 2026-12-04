@@ -22,6 +22,11 @@ What it gives you:
   technology, description, what it contains, uses and is used by.
 - **Go to definition** from any element name (each part of `shop.api`),
   in any file, and from a kind to the specification.
+- **Completion** as you type: what a statement may start with where the
+  cursor is, a property's values (`shape`, `color`, `head`), an element
+  wherever a name goes, what is inside it after a dot (`shop.`), a kind
+  after `name =`, a relationship kind in `-[ ]->`, a view after
+  `navigateTo`, a tag after `#`.
 - **Find references**: everywhere an element is written, in every file,
   and everything of a kind.
 - **Rename** an element, a deployment node or an instance from any place

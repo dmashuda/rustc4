@@ -52,7 +52,10 @@ One Rust core, thin bindings, renderers that only draw.
   name every element by its full name.
 - **What an editor asks lives in `core/c4_ide`**: a file's problems and
   outline, what a name means (hover), where it is defined, everywhere it
-  is written and what to edit to rename it, and what
+  is written and what to edit to rename it, what could be written at a
+  place (`complete.rs`, from the words before it alone, so the file need
+  not parse; it has its own lists of what each block and property takes,
+  which a test holds to the ones in `tokens.rs`), and what
   each piece is for coloring it (`tokens`: a resolved name by what it
   means, any other word by the lists in `tokens.rs` and where it stands; a
   word the language gains goes in a list there, which a test over the

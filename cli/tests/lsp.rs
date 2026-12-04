@@ -182,7 +182,7 @@ fn messages_are_framed() {
 #[test]
 fn an_unknown_request_is_an_error_and_an_unknown_notification_is_not() {
     let mut server = started();
-    let reply = request(&mut server, 9, "textDocument/completion", json!({}));
+    let reply = request(&mut server, 9, "textDocument/formatting", json!({}));
     assert_eq!(reply["error"]["code"], -32601);
     assert!(note(&mut server, "$/cancelRequest", json!({ "id": 3 })).is_empty());
 }
@@ -340,4 +340,39 @@ fn every_use_is_found_and_renamed_across_files() {
     assert!(reply["error"]["message"].as_str().unwrap().contains("no element's name"));
     // Nothing there: no uses, not an error.
     assert_eq!(request(&mut server, 8, "textDocument/references", at(0, 2))["result"], json!([]));
+}
+
+#[test]
+fn what_could_be_written_is_suggested_as_it_is_typed() {
+    let mut server = started();
+    let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {} }));
+    assert_eq!(
+        reply["result"]["capabilities"]["completionProvider"],
+        json!({ "triggerCharacters": [".", "#"] })
+    );
+    open(
+        &mut server,
+        "file:///w/spec.c4",
+        "specification { element system }\nmodel {\n  shop = system 'Shop' {\n    api = system\n  }\n}\n",
+    );
+    let text = "model {\n  bank = system\n  '😀' bank -> shop.\n}\n";
+    open(&mut server, "file:///w/b.c4", text);
+    let at = |line: u32, character: u32| json!({ "textDocument": { "uri": "file:///w/b.c4" }, "position": { "line": line, "character": character } });
+    // After the dot, past an emoji: what is inside `shop`, from the other file.
+    let reply = request(&mut server, 2, "textDocument/completion", at(2, 20));
+    assert_eq!(reply["result"], json!([{ "label": "api", "kind": 7, "detail": "system" }]));
+    // The unsaved text is what counts.
+    let changed = json!({
+        "textDocument": { "uri": "file:///w/b.c4", "version": 2 },
+        "contentChanges": [{ "text": "model {\n  bank = \n}\n" }],
+    });
+    note(&mut server, "textDocument/didChange", changed);
+    let reply = request(&mut server, 3, "textDocument/completion", at(1, 9));
+    assert_eq!(reply["result"], json!([{ "label": "system", "kind": 22, "detail": "element kind" }]));
+    let reply = request(&mut server, 4, "textDocument/completion", at(3, 0));
+    assert_eq!(reply["result"][0], json!({ "label": "specification", "kind": 14 }));
+    // A file the model does not have: nothing, not an error.
+    let other =
+        json!({ "textDocument": { "uri": "file:///w/none.c4" }, "position": { "line": 0, "character": 0 } });
+    assert_eq!(request(&mut server, 5, "textDocument/completion", other)["result"], json!([]));
 }

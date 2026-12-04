@@ -62,7 +62,7 @@ pub struct Token {
     pub declaration: bool,
 }
 
-const KEYWORDS: &[&str] = &[
+pub(crate) const KEYWORDS: &[&str] = &[
     "specification",
     "model",
     "views",
@@ -106,7 +106,7 @@ const KEYWORDS: &[&str] = &[
     "target",
 ];
 
-const PROPERTIES: &[&str] = &[
+pub(crate) const PROPERTIES: &[&str] = &[
     "title",
     "description",
     "summary",
@@ -137,7 +137,7 @@ const PROPERTIES: &[&str] = &[
     "order",
 ];
 
-const VALUES: &[&str] = &[
+pub(crate) const VALUES: &[&str] = &[
     "rectangle",
     "person",
     "browser",

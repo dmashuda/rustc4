@@ -366,6 +366,8 @@ pub struct Model {
     pub kinds: BTreeMap<String, Kind>,
     /// `specification { deploymentNode name }`
     pub node_kinds: BTreeMap<String, Kind>,
+    /// `specification { relationship name }`, in the order of their names.
+    pub relation_kinds: Vec<String>,
     /// What `global { }` blocks named, by (is it a style, its name).
     pub(crate) globals: BTreeMap<(bool, String), Vec<ViewRule>>,
     /// What each `icon` written in the sources turned out to be, by (the
@@ -441,6 +443,11 @@ pub(crate) const THEME_COLORS: [&str; 11] =
     ["primary", "secondary", "muted", "slate", "blue", "indigo", "sky", "red", "gray", "green", "amber"];
 
 impl Model {
+    /// The names `global { }` blocks give: of styles, or of predicates.
+    pub fn global_names(&self, style: bool) -> impl Iterator<Item = &str> {
+        self.globals.keys().filter(move |(s, _)| *s == style).map(|(_, name)| name.as_str())
+    }
+
     pub fn view_def(&self, id: &str) -> Option<&View> {
         self.views.iter().chain(&self.generated_views).find(|v| v.id == id)
     }
@@ -800,6 +807,8 @@ pub fn load(sources: &[Source]) -> Workspace {
             }
         }
     }
+
+    b.model.relation_kinds = b.rel_kinds.keys().cloned().collect();
 
     // Elements before relationships, so a relationship can name an element
     // written later, or in another file.
