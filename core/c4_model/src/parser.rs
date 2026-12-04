@@ -48,6 +48,11 @@ impl Parser {
         self.tokens[self.at].span
     }
 
+    /// The line of the last token taken.
+    fn last_line(&self) -> u32 {
+        self.tokens[self.at.saturating_sub(1)].span.line
+    }
+
     fn next(&mut self) -> Tok {
         let tok = self.tokens[self.at].tok.clone();
         if self.at < self.tokens.len() - 1 {
@@ -516,6 +521,7 @@ impl Parser {
         if *self.peek() == Tok::LBrace {
             self.block(|p| p.element_item(&mut el))?;
         }
+        el.end = self.last_line();
         Ok(el)
     }
 
@@ -726,6 +732,7 @@ impl Parser {
             of: None,
             extends: None,
             span,
+            end: span.line,
             block: self.out.view_styles.len() - 1,
             title: None,
             description: None,
@@ -738,6 +745,7 @@ impl Parser {
         if dynamic {
             view.id = Some(self.ident("a name for this dynamic view")?);
             self.block(|p| p.dynamic_item(&mut view))?;
+            view.end = self.last_line();
             self.out.views.push(view);
             return Ok(());
         }
@@ -751,6 +759,7 @@ impl Parser {
             view.extends = Some((self.ident("the view to extend")?, at));
         }
         self.block(|p| p.view_item(&mut view))?;
+        view.end = self.last_line();
         self.out.views.push(view);
         Ok(())
     }

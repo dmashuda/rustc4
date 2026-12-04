@@ -1,0 +1,130 @@
+use super::*;
+use c4_model::{Source, load};
+
+const TEXT: &str = "specification {
+  element system
+  element service
+}
+model {
+  shop = system 'Shop' {
+    api = service 'API'
+    web = service {
+      technology 'TypeScript'
+    }
+  }
+  bank = system
+  shop.api -> nowhere
+}
+views {
+  view index {
+    include *
+  }
+}
+";
+
+fn workspace(text: &str) -> Workspace {
+    load(&[Source { name: "a.c4".into(), text: text.into() }])
+}
+
+fn r(start: (u32, u32), end: (u32, u32)) -> Range {
+    Range { start, end }
+}
+
+#[test]
+fn the_outline_nests_as_written() {
+    let ws = workspace(TEXT);
+    let symbols = outline(&ws.model, "a.c4", TEXT);
+    let names: Vec<_> = symbols.iter().map(|s| (s.name.as_str(), s.kind)).collect();
+    assert_eq!(
+        names,
+        [("shop", SymbolKind::Element), ("bank", SymbolKind::Element), ("index", SymbolKind::View)]
+    );
+    let shop = &symbols[0];
+    assert_eq!(shop.detail, "system · Shop");
+    // From its line to its closing brace; its name where it is written.
+    assert_eq!(shop.range, r((6, 1), (11, 4)));
+    assert_eq!(shop.selection, r((6, 3), (6, 7)));
+    let children: Vec<_> = shop.children.iter().map(|s| (s.name.as_str(), s.range)).collect();
+    assert_eq!(children, [("api", r((7, 1), (7, 24))), ("web", r((8, 1), (10, 6)))]);
+    assert_eq!(symbols[1].detail, "system");
+    assert_eq!(symbols[1].range, r((12, 1), (12, 16)));
+    assert_eq!(symbols[2].range, r((16, 1), (18, 4)));
+    assert_eq!(symbols[2].selection, r((16, 8), (16, 13)));
+    // Another file's outline has none of it.
+    assert!(outline(&ws.model, "b.c4", TEXT).is_empty());
+}
+
+#[test]
+fn an_element_extended_elsewhere_is_at_the_top_of_that_file() {
+    let a = "specification { element system }\nmodel {\n  shop = system\n}\n";
+    let b = "model {\n  extend shop {\n    api = system\n  }\n}\n";
+    let ws = load(&[
+        Source { name: "a.c4".into(), text: a.into() },
+        Source { name: "b.c4".into(), text: b.into() },
+    ]);
+    let symbols = outline(&ws.model, "b.c4", b);
+    assert_eq!(symbols.len(), 1);
+    assert_eq!(symbols[0].name, "api");
+    assert_eq!(symbols[0].selection, r((3, 5), (3, 8)));
+}
+
+#[test]
+fn generated_views_are_not_in_the_outline() {
+    let text = "specification { element system }\nmodel {\n  shop = system {\n    api = system\n  }\n}\n";
+    let ws = workspace(text);
+    assert!(!ws.model.generated_views.is_empty());
+    let kinds: Vec<_> = outline(&ws.model, "a.c4", text).iter().map(|s| s.kind).collect();
+    assert_eq!(kinds, [SymbolKind::Element]);
+}
+
+#[test]
+fn a_problem_underlines_its_word() {
+    let ws = workspace(TEXT);
+    let found = problems(&ws, "a.c4", TEXT);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].severity, Severity::Error);
+    assert!(found[0].message.contains("nowhere"), "{}", found[0].message);
+    let line = TEXT.lines().nth(found[0].range.start.0 as usize - 1).unwrap();
+    let (from, to) = (found[0].range.start.1 as usize - 1, found[0].range.end.1 as usize - 1);
+    assert_eq!(&line[from..to], "nowhere");
+    assert!(problems(&ws, "b.c4", TEXT).is_empty());
+}
+
+#[test]
+fn a_problem_at_the_end_of_the_file_is_empty() {
+    let text = "model {\n  a = b";
+    let ws = workspace(text);
+    let found = problems(&ws, "a.c4", text);
+    assert!(!found.is_empty());
+    for p in found {
+        assert!(p.range.end.1 >= p.range.start.1);
+    }
+}
+
+#[test]
+fn words_count_characters_not_bytes() {
+    let lines = ["  é = ünïcode x"];
+    assert_eq!(name_on(&lines, 1, "ünïcode"), r((1, 7), (1, 14)));
+    assert_eq!(word_at(&lines, 1, 7), r((1, 7), (1, 14)));
+    assert_eq!(word_at(&lines, 1, 5), r((1, 5), (1, 6)));
+    assert_eq!(word_at(&lines, 1, 40), r((1, 40), (1, 40)));
+    assert_eq!(word_at(&lines, 9, 1), r((9, 1), (9, 1)));
+}
+
+#[test]
+fn the_shop_example_has_an_outline() {
+    let text = include_str!("../../../examples/shop.c4");
+    let ws = workspace(text);
+    let symbols = outline(&ws.model, "a.c4", text);
+    assert!(symbols.iter().any(|s| s.name == "shop" && !s.children.is_empty()));
+    assert_eq!(symbols.iter().filter(|s| s.kind == SymbolKind::View).count(), ws.model.views.len());
+    // Every child sits inside its parent.
+    fn inside(s: &Symbol) {
+        assert!(s.range.start <= s.selection.start && s.selection.end <= s.range.end, "{s:?}");
+        for c in &s.children {
+            assert!(s.range.start <= c.range.start && c.range.end <= s.range.end, "{c:?} in {s:?}");
+            inside(c);
+        }
+    }
+    symbols.iter().for_each(inside);
+}

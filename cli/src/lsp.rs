@@ -1,0 +1,408 @@
+//! The model, for an editor: a language server on stdio.
+//!
+//! The Language Server Protocol is JSON-RPC with a `Content-Length` header
+//! before each message. What is answered here is the problems in every file
+//! of the model, as the editor has them (unsaved changes count), and the
+//! outline of a file. What the answers say comes from //core/c4_ide; this
+//! only converts positions (an editor counts lines from 0 and columns in
+//! UTF-16 units) and speaks the protocol.
+//!
+//! The model is every `.c4` file under the workspace's folders, or under
+//! the paths given on the command line, and every file open in the editor.
+//! The folders are read again when a file is saved, opened, closed, or
+//! changed outside the editor.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+use c4_ide::{Range, SymbolKind};
+use c4_model::{Severity, Source, Workspace};
+use serde_json::{Value, json};
+
+pub struct Server {
+    /// Where to look for sources; from the command line, or else the
+    /// workspace folders the editor names.
+    roots: Vec<PathBuf>,
+    /// The sources as saved.
+    disk: Vec<Source>,
+    /// Files the editor has open, by name, and the URI it calls each by.
+    open: BTreeMap<String, (String, String)>,
+    /// The files the sources name (icons, descriptions), read once each;
+    /// `None` for one that is not there.
+    assets: BTreeMap<String, Option<Source>>,
+    sources: Vec<Source>,
+    workspace: Workspace,
+    /// What was last published for each URI, so as to send only changes.
+    published: BTreeMap<String, Value>,
+}
+
+impl Server {
+    pub fn new(roots: Vec<PathBuf>) -> Server {
+        Server {
+            roots,
+            disk: Vec::new(),
+            open: BTreeMap::new(),
+            assets: BTreeMap::new(),
+            sources: Vec::new(),
+            workspace: Workspace::default(),
+            published: BTreeMap::new(),
+        }
+    }
+
+    /// Reads the folders again. A file that cannot be read just now is
+    /// left out until the next time.
+    fn read_disk(&mut self) {
+        let mut files = Vec::new();
+        for root in &self.roots {
+            // Absolute, as the editor names files.
+            let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
+            let _ = crate::collect(&root, &mut files);
+        }
+        files.sort();
+        files.dedup();
+        self.disk = files
+            .into_iter()
+            .filter_map(|file| {
+                let text = std::fs::read_to_string(&file).ok()?;
+                let name = crate::slashed(&file.display().to_string(), std::path::MAIN_SEPARATOR);
+                Some(Source { name: drive(name), text })
+            })
+            .collect();
+        self.assets.clear();
+    }
+
+    /// The model again, from what is saved and what is open.
+    fn rebuild(&mut self) {
+        let mut sources: Vec<Source> = self
+            .disk
+            .iter()
+            .map(|s| match self.open.get(&s.name) {
+                Some((_, text)) => Source { name: s.name.clone(), text: text.clone() },
+                None => s.clone(),
+            })
+            .collect();
+        for (name, (_, text)) in &self.open {
+            if !self.disk.iter().any(|s| &s.name == name) {
+                sources.push(Source { name: name.clone(), text: text.clone() });
+            }
+        }
+        let mut workspace = c4_model::load(&sources);
+        // The images and descriptions the sources name, then the model
+        // again with them.
+        let unread: Vec<String> =
+            workspace.wanted.iter().filter(|w| !self.assets.contains_key(*w)).cloned().collect();
+        for name in unread {
+            let found = std::fs::read(&name).ok().and_then(|bytes| Source::from_bytes(name.clone(), &bytes));
+            self.assets.insert(name, found);
+        }
+        let given: Vec<Source> =
+            workspace.wanted.iter().filter_map(|w| self.assets.get(w).cloned().flatten()).collect();
+        if !given.is_empty() {
+            sources.extend(given);
+            workspace = c4_model::load(&sources);
+        }
+        self.sources = sources;
+        self.workspace = workspace;
+    }
+
+    /// `textDocument/publishDiagnostics` for each file whose problems are
+    /// not what the editor was last told.
+    fn diagnostics(&mut self) -> Vec<Value> {
+        let mut now: BTreeMap<String, Value> = BTreeMap::new();
+        for source in &self.sources {
+            if !c4_model_file(&source.name) && !self.open.contains_key(&source.name) {
+                continue;
+            }
+            let problems = c4_ide::problems(&self.workspace, &source.name, &source.text);
+            if problems.is_empty() {
+                continue;
+            }
+            let lines: Vec<&str> = source.text.lines().collect();
+            let list: Vec<Value> = problems
+                .iter()
+                .map(|p| {
+                    json!({
+                        "range": range(&lines, p.range),
+                        "severity": if p.severity == Severity::Error { 1 } else { 2 },
+                        "source": "rustc4",
+                        "message": p.message,
+                    })
+                })
+                .collect();
+            now.insert(self.uri(&source.name), Value::Array(list));
+        }
+        let mut out = Vec::new();
+        // A file that had problems and has none now is told so.
+        for uri in self.published.keys() {
+            if !now.contains_key(uri) {
+                out.push(publish(uri, json!([])));
+            }
+        }
+        for (uri, list) in &now {
+            if self.published.get(uri) != Some(list) {
+                out.push(publish(uri, list.clone()));
+            }
+        }
+        self.published = now;
+        out
+    }
+
+    /// The URI the editor knows a file by.
+    fn uri(&self, name: &str) -> String {
+        match self.open.get(name) {
+            Some((uri, _)) => uri.clone(),
+            None => path_uri(name),
+        }
+    }
+
+    fn outline(&self, uri: &str) -> Value {
+        let name = uri_name(uri);
+        let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
+        let lines: Vec<&str> = source.text.lines().collect();
+        fn symbol(s: &c4_ide::Symbol, lines: &[&str]) -> Value {
+            json!({
+                "name": s.name,
+                "detail": s.detail,
+                // Class and Interface: what an editor has icons for.
+                "kind": match s.kind { SymbolKind::Element => 5, SymbolKind::View => 11 },
+                "range": range(lines, s.range),
+                "selectionRange": range(lines, s.selection),
+                "children": s.children.iter().map(|c| symbol(c, lines)).collect::<Vec<_>>(),
+            })
+        }
+        let symbols = c4_ide::outline(&self.workspace.model, &name, &source.text);
+        Value::Array(symbols.iter().map(|s| symbol(s, &lines)).collect())
+    }
+
+    /// One message in; the messages to send back (a reply, notifications),
+    /// and whether to stop.
+    pub fn handle(&mut self, message: &Value) -> (Vec<Value>, bool) {
+        let params = &message["params"];
+        let method = message["method"].as_str().unwrap_or_default();
+        let id = message.get("id").filter(|id| !id.is_null()).cloned();
+        let document = &params["textDocument"];
+        let mut out = Vec::new();
+        let result = match method {
+            "initialize" => {
+                if self.roots.is_empty() {
+                    let folders = params["workspaceFolders"].as_array().cloned().unwrap_or_default();
+                    let uris: Vec<&str> = if folders.is_empty() {
+                        params["rootUri"].as_str().into_iter().collect()
+                    } else {
+                        folders.iter().filter_map(|f| f["uri"].as_str()).collect()
+                    };
+                    self.roots = uris
+                        .into_iter()
+                        .filter(|u| u.starts_with("file:"))
+                        .map(|u| uri_name(u).into())
+                        .collect();
+                }
+                self.read_disk();
+                self.rebuild();
+                Ok(json!({
+                    "capabilities": {
+                        "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
+                        "documentSymbolProvider": true,
+                    },
+                    "serverInfo": { "name": "rustc4", "version": "0.1.0" },
+                }))
+            }
+            "initialized" => {
+                out.extend(self.diagnostics());
+                return (out, false);
+            }
+            "shutdown" => Ok(Value::Null),
+            "exit" => return (out, true),
+            "textDocument/didOpen" | "textDocument/didChange" => {
+                let uri = document["uri"].as_str().unwrap_or_default().to_string();
+                // A whole document each time: the server asked for that.
+                let text = if method == "textDocument/didOpen" {
+                    document["text"].as_str()
+                } else {
+                    params["contentChanges"]
+                        .as_array()
+                        .and_then(|c| c.last())
+                        .and_then(|c| c["text"].as_str())
+                };
+                if let Some(text) = text {
+                    self.open.insert(uri_name(&uri), (uri, text.to_string()));
+                }
+                if method == "textDocument/didOpen" {
+                    self.read_disk();
+                }
+                self.rebuild();
+                out.extend(self.diagnostics());
+                return (out, false);
+            }
+            "textDocument/didClose" | "textDocument/didSave" | "workspace/didChangeWatchedFiles" => {
+                if method == "textDocument/didClose" {
+                    self.open.remove(&uri_name(document["uri"].as_str().unwrap_or_default()));
+                }
+                self.read_disk();
+                self.rebuild();
+                out.extend(self.diagnostics());
+                return (out, false);
+            }
+            "textDocument/documentSymbol" => Ok(self.outline(document["uri"].as_str().unwrap_or_default())),
+            other => Err(json!({ "code": -32601, "message": format!("no method '{other}'") })),
+        };
+        // A notification is never answered.
+        if let Some(id) = id {
+            out.push(match result {
+                Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+            });
+        }
+        (out, false)
+    }
+}
+
+/// Whether a source is a model file, rather than one a model file names.
+fn c4_model_file(name: &str) -> bool {
+    crate::is_source(std::path::Path::new(name))
+}
+
+fn publish(uri: &str, diagnostics: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": { "uri": uri, "diagnostics": diagnostics },
+    })
+}
+
+/// A position as an editor counts: lines from 0, columns in UTF-16 units.
+fn position(lines: &[&str], (line, col): (u32, u32)) -> Value {
+    let text = lines.get((line as usize).wrapping_sub(1)).copied().unwrap_or_default();
+    let character: usize = text.chars().take(col.saturating_sub(1) as usize).map(char::len_utf16).sum();
+    json!({ "line": line.saturating_sub(1), "character": character })
+}
+
+fn range(lines: &[&str], r: Range) -> Value {
+    json!({ "start": position(lines, r.start), "end": position(lines, r.end) })
+}
+
+/// The name a file has in the model, from the URI an editor gives it: its
+/// path, with `/` between the parts. Anything but a file (an unsaved
+/// buffer) is named by its URI.
+pub fn uri_name(uri: &str) -> String {
+    let Some(path) = uri.strip_prefix("file://") else { return uri.to_string() };
+    // `file://host/share`: a path on another machine, as Windows writes it.
+    let path = if path.starts_with('/') { decode(path) } else { format!("//{}", decode(path)) };
+    // `/c:/x` is the Windows path `c:/x`.
+    let bytes = path.as_bytes();
+    if bytes.len() > 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+        drive(path[1..].to_string())
+    } else {
+        path
+    }
+}
+
+/// A Windows path with its drive letter in lower case, as an editor's URIs
+/// have it, so that one file has one name.
+fn drive(mut name: String) -> String {
+    if name.as_bytes().get(1) == Some(&b':') {
+        name[..1].make_ascii_lowercase();
+    }
+    name
+}
+
+/// The URI of a file the model names by its path.
+pub fn path_uri(name: &str) -> String {
+    if name.contains("://") || name.starts_with("untitled:") {
+        return name.to_string();
+    }
+    let absolute = if name.starts_with('/') { name.to_string() } else { format!("/{name}") };
+    let mut uri = String::from("file://");
+    for byte in absolute.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri
+}
+
+fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(Some(high)), Some(Some(low))) =
+                (bytes.get(i + 1).map(|&b| hex(b)), bytes.get(i + 2).map(|&b| hex(b)))
+        {
+            out.push((high * 16 + low) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// One message, or `None` when the input has ended.
+fn read_message(input: &mut dyn BufRead) -> Option<Result<Value, String>> {
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if input.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let line = line.trim_end();
+        if line.is_empty() {
+            if length.is_some() {
+                break;
+            }
+            continue;
+        }
+        if let Some((key, value)) = line.split_once(':')
+            && key.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length?];
+    input.read_exact(&mut body).ok()?;
+    Some(serde_json::from_slice(&body).map_err(|e| e.to_string()))
+}
+
+fn write_message(output: &mut dyn Write, message: &Value) -> std::io::Result<()> {
+    let body = message.to_string();
+    write!(output, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+    output.flush()
+}
+
+/// Answers messages from `input` on `output` until `input` ends or the
+/// editor says to stop.
+pub fn serve(roots: Vec<PathBuf>, input: &mut dyn BufRead, output: &mut dyn Write) {
+    let mut server = Server::new(roots);
+    while let Some(message) = read_message(input) {
+        let replies = match message {
+            Ok(message) => {
+                let (replies, exit) = server.handle(&message);
+                if exit {
+                    return;
+                }
+                replies
+            }
+            Err(e) => vec![json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": format!("not JSON: {e}") },
+            })],
+        };
+        for reply in replies {
+            if write_message(output, &reply).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/lsp.rs"]
+mod tests;

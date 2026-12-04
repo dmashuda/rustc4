@@ -1,0 +1,262 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "C4",
+  "scopeName": "source.c4",
+  "fileTypes": [
+    "c4",
+    "likec4"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declaration"
+    },
+    {
+      "include": "#color"
+    },
+    {
+      "include": "#raw"
+    },
+    {
+      "include": "#tag"
+    },
+    {
+      "include": "#arrows"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#properties"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#wildcards"
+    },
+    {
+      "include": "#punctuation"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.c4",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.comment.c4"
+            }
+          }
+        },
+        {
+          "name": "comment.line.double-slash.c4",
+          "begin": "//",
+          "end": "$",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.c4"
+            }
+          }
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.triple.c4",
+          "begin": "'''",
+          "end": "'''",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.string.c4"
+            }
+          }
+        },
+        {
+          "name": "string.quoted.single.c4",
+          "begin": "'",
+          "end": "'",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.string.c4"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.c4",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.c4",
+          "begin": "\"",
+          "end": "\"",
+          "captures": {
+            "0": {
+              "name": "punctuation.definition.string.c4"
+            }
+          },
+          "patterns": [
+            {
+              "name": "constant.character.escape.c4",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "declaration": {
+      "comment": "name = kind: an element and what kind it is.",
+      "match": "(?<![\\w.])([\\p{L}_][\\p{L}\\p{N}_]*)\\s*(=)\\s*([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "1": {
+          "name": "entity.name.type.class.c4"
+        },
+        "2": {
+          "name": "keyword.operator.assignment.c4"
+        },
+        "3": {
+          "name": "support.class.c4"
+        }
+      }
+    },
+    "color": {
+      "patterns": [
+        {
+          "match": "#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b",
+          "name": "constant.other.color.rgb-value.hex.c4"
+        },
+        {
+          "match": "\\b(rgba?)(?=\\s*\\()",
+          "name": "support.function.color.c4"
+        }
+      ]
+    },
+    "tag": {
+      "match": "(#)[\\p{L}_][\\p{L}\\p{N}_.-]*",
+      "name": "entity.name.tag.c4",
+      "captures": {
+        "1": {
+          "name": "punctuation.definition.tag.c4"
+        }
+      }
+    },
+    "arrows": {
+      "patterns": [
+        {
+          "match": "<->|<-|->",
+          "name": "keyword.operator.arrow.c4"
+        },
+        {
+          "comment": "-[kind]->: a relationship of a kind.",
+          "match": "(-\\[)\\s*([\\p{L}_][\\p{L}\\p{N}_-]*)\\s*(\\]->)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.arrow.c4"
+            },
+            "2": {
+              "name": "support.class.c4"
+            },
+            "3": {
+              "name": "keyword.operator.arrow.c4"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "match": "\\b(specification|model|views|global|deployment|import|from)\\b",
+          "name": "keyword.control.block.c4"
+        },
+        {
+          "match": "\\b(element|relationship|tag|color|view|dynamic|extend|extends|of|styleGroup|predicateGroup|dynamicPredicateGroup|deploymentNode)\\b(?!\\s*[:=])",
+          "name": "storage.type.c4"
+        },
+        {
+          "match": "\\b(include|exclude|style|autoLayout|rank|where|with|and|or|not|is|group|parallel|par|variant|this|it)\\b",
+          "name": "keyword.control.c4"
+        }
+      ]
+    },
+    "properties": {
+      "comment": "A property at the start of a line, or after '{' or ';'.",
+      "match": "(?:^|(?<=[{;]))\\s*(title|description|summary|technology|notation|notes|metadata|link|icon|iconPosition|iconColor|iconSize|descriptionFile|navigateTo|shape|color|border|opacity|size|textSize|padding|multiple|line|head|tail|kind|tags)\\b",
+      "captures": {
+        "1": {
+          "name": "variable.other.property.c4"
+        }
+      }
+    },
+    "constants": {
+      "patterns": [
+        {
+          "match": "\\b(TopBottom|BottomTop|LeftRight|RightLeft|sequence|diagram|same|min|max|source|sink|ortho|spline)\\b",
+          "name": "support.constant.c4"
+        },
+        {
+          "match": "\\b(rectangle|person|browser|mobile|cylinder|storage|queue|bucket|document|component|solid|dashed|dotted|none|normal|onormal|open|diamond|odiamond|dot|odot|vee|crow|xsmall|small|medium|large|xlarge|xs|sm|md|lg|xl|primary|secondary|muted|slate|blue|indigo|sky|red|gray|green|amber|top|bottom|left|right|true|false)\\b",
+          "name": "constant.language.c4"
+        }
+      ]
+    },
+    "numbers": {
+      "match": "(?<![\\w#])\\d+(?:\\.\\d+)?%?",
+      "name": "constant.numeric.c4"
+    },
+    "wildcards": {
+      "match": "(?<=\\.)(\\*\\*|\\*|_)|(?<![\\w.])\\*(?![\\w])",
+      "name": "keyword.operator.wildcard.c4"
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "match": "[{}]",
+          "name": "punctuation.section.block.c4"
+        },
+        {
+          "match": "[()\\[\\]]",
+          "name": "punctuation.section.brackets.c4"
+        },
+        {
+          "match": "[,;]",
+          "name": "punctuation.separator.c4"
+        },
+        {
+          "match": "\\.",
+          "name": "punctuation.accessor.c4"
+        },
+        {
+          "match": "!=|==|=",
+          "name": "keyword.operator.c4"
+        }
+      ]
+    },
+    "raw": {
+      "comment": "A path or URL written without quotes: `icon ./db.svg`, `link https://...`.",
+      "match": "(?:^|(?<=[{;]))\\s*(icon|descriptionFile|link)\\s+((?:[a-z][a-z0-9+.-]*:|\\.{1,2}/|@/|/)[^\\s;}]*)",
+      "captures": {
+        "1": {
+          "name": "variable.other.property.c4"
+        },
+        "2": {
+          "name": "string.unquoted.path.c4"
+        }
+      }
+    }
+  }
+}

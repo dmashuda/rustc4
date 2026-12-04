@@ -32,6 +32,7 @@ rust_library(
         "VIEWER_DIR": "$${pwd}/$(BINDIR)/cli/viewer",
     },
     deps = [
+        "//core/c4_ide",
         "//core/c4_layout",
         "//core/c4_model",
         "//core/c4_query",
