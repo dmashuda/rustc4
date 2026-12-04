@@ -1,7 +1,7 @@
 /bazel-*
 /rust-project.json
 /.rules_rust_analyzer/
-/.idea/
+.idea/
 /target
 .DS_Store
 user.bazelrc

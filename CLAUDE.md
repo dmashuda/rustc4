@@ -51,8 +51,11 @@ One Rust core, thin bindings, renderers that only draw.
   variant, and an entry in `tools()`. Answers stay short (`MAX_LINES`) and
   name every element by its full name.
 - **What an editor asks lives in `core/c4_ide`**: a file's problems and
-  outline, what a name means (hover) and where it is defined, in the
-  model's lines and columns (from 1, in characters). What each name means
+  outline, what a name means (hover) and where it is defined, and what
+  each piece is for coloring it (`tokens`: a resolved name by what it
+  means, any other word by the lists in `tokens.rs` and where it stands; a
+  word the language gains goes in a list there, which a test over the
+  examples checks), in the model's lines and columns (from 1, in characters). What each name means
   is `Workspace::references`, noted by `load` wherever it resolves one, so
   every name written goes through `Builder::find` or `Builder::resolve`.
   `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
@@ -61,7 +64,8 @@ One Rust core, thin bindings, renderers that only draw.
   of the saved files. Every editor is set up from its own settings, as
   `docs/editors.md` says, except VS Code, which can only start a server from
   an extension: `editors/vscode` is that and nothing more (one setting, the
-  `c4` language, `extension.js` starting `rustc4 lsp`). No other editor
+  `c4` language, semantic highlighting on for it whatever the theme, and
+  `extension.js` starting `rustc4 lsp`). No other editor
   plugin is to be added, nor anything to that one: a feature is the
   server's, one every LSP client can use, with no custom messages or
   initialization options.

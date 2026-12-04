@@ -12,6 +12,7 @@ mod parser;
 mod view;
 
 pub use ast::{Direction, Rank};
+pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use model::{
     Arrow, Diagnostic, Element, ElementStyle, IconPosition, Kind, Line, Model, Origin, Reference, Relation,
     RelationStyle, Severity, Shape, Size, Source, Target, View, Workspace, load,

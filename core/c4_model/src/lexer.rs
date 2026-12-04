@@ -79,8 +79,16 @@ impl Tok {
 pub struct Token {
     pub tok: Tok,
     pub span: Span,
+    /// Just after its last character.
+    pub end: Span,
     /// Whether whitespace (or a comment) came right before it.
     pub spaced: bool,
+}
+
+/// A comment, from its first character to just after its last.
+pub struct Comment {
+    pub span: Span,
+    pub end: Span,
 }
 
 pub struct LexError {
@@ -98,6 +106,13 @@ fn is_ident_char(c: char) -> bool {
 
 /// Never fails: what cannot be read is reported and skipped.
 pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
+    let (tokens, errors, _) = lex_with_comments(file, text);
+    (tokens, errors)
+}
+
+/// The same, and where the comments are: for coloring the source.
+pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>, Vec<Comment>) {
+    let mut comments = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
     let mut errors = Vec::new();
@@ -125,9 +140,11 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
             continue;
         }
         if c == '/' && next == '/' {
+            let start = Span { file, line, col };
             while i < chars.len() && chars[i] != '\n' {
                 advance!();
             }
+            comments.push(Comment { span: start, end: Span { file, line, col } });
             spaced = true;
             continue;
         }
@@ -149,6 +166,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
             if !closed {
                 errors.push(LexError { span: start, message: "This comment is never closed.".into() });
             }
+            comments.push(Comment { span: start, end: Span { file, line, col } });
             // How LikeC4's editor saves a view arranged by hand.
             if chars[from..i].iter().collect::<String>().contains("@likec4-generated") {
                 errors.push(LexError {
@@ -162,10 +180,14 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
         }
 
         let span = Span { file, line, col };
-        let mut push = |tok: Tok, spaced: &mut bool| {
-            tokens.push(Token { tok, span, spaced: *spaced });
-            *spaced = false;
-        };
+        // Called once the token's characters are taken: where it ends is
+        // where the lexer is.
+        macro_rules! push {
+            ($tok:expr) => {{
+                tokens.push(Token { tok: $tok, span, end: Span { file, line, col }, spaced });
+                spaced = false;
+            }};
+        }
 
         // Strings, in either quote, over as many lines as they like.
         if c == '\'' || c == '"' {
@@ -213,7 +235,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
             if !closed {
                 errors.push(LexError { span, message: "This string is never closed.".into() });
             }
-            push(Tok::Str(s), &mut spaced);
+            push!(Tok::Str(s));
             continue;
         }
 
@@ -240,7 +262,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
             while s.ends_with([';', ',']) {
                 s.pop();
             }
-            push(Tok::Raw(s), &mut spaced);
+            push!(Tok::Raw(s));
             continue;
         }
 
@@ -257,7 +279,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
                 s.push(d);
                 advance!();
             }
-            push(Tok::Ident(s), &mut spaced);
+            push!(Tok::Ident(s));
             continue;
         }
 
@@ -268,7 +290,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
                 s.push(chars[i]);
                 advance!();
             }
-            push(Tok::Num(s), &mut spaced);
+            push!(Tok::Num(s));
             continue;
         }
 
@@ -279,7 +301,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
                 s.push(chars[i]);
                 advance!();
             }
-            push(Tok::Hash(s), &mut spaced);
+            push!(Tok::Hash(s));
             continue;
         }
 
@@ -312,10 +334,82 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
         for _ in 0..len {
             advance!();
         }
-        push(tok, &mut spaced);
+        push!(tok);
     }
-    tokens.push(Token { tok: Tok::Eof, span: Span { file, line, col }, spaced: true });
-    (tokens, errors)
+    let end = Span { file, line, col };
+    tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true });
+    (tokens, errors, comments)
+}
+
+/// A piece of source as the lexer reads it: what an editor colors.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lexeme {
+    /// (line, column), from 1, in characters.
+    pub start: (u32, u32),
+    /// Just after its last character; on a later line for a string or a
+    /// comment over several.
+    pub end: (u32, u32),
+    pub kind: LexemeKind,
+    /// Whether whitespace or a comment came right before it.
+    pub spaced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LexemeKind {
+    /// A name or a keyword: which, only what is around it says.
+    Word(String),
+    Str,
+    Number,
+    /// A URL or a path, written without quotes.
+    Path,
+    /// `#name`: a tag, or a hex color.
+    Hash(String),
+    /// `->`, `<->`, `<-`, `-[`, `]->`, `=`, `!=`, `*`
+    Operator,
+    Dot,
+    /// Brackets, `:`, `;`, `,`
+    Punctuation,
+    Comment,
+}
+
+/// Every token and comment of `text`, in order.
+pub fn lexemes(text: &str) -> Vec<Lexeme> {
+    let (tokens, _, comments) = lex_with_comments(0, text);
+    let at = |s: Span| (s.line, s.col);
+    let mut out: Vec<Lexeme> = tokens
+        .into_iter()
+        .filter(|t| t.tok != Tok::Eof)
+        .map(|t| Lexeme {
+            start: at(t.span),
+            end: at(t.end),
+            spaced: t.spaced,
+            kind: match t.tok {
+                Tok::Ident(s) => LexemeKind::Word(s),
+                Tok::Str(_) => LexemeKind::Str,
+                Tok::Num(_) => LexemeKind::Number,
+                Tok::Raw(_) => LexemeKind::Path,
+                Tok::Hash(s) => LexemeKind::Hash(s),
+                Tok::Arrow
+                | Tok::BiArrow
+                | Tok::BackArrow
+                | Tok::ArrowOpen
+                | Tok::ArrowClose
+                | Tok::Eq
+                | Tok::Ne
+                | Tok::Star => LexemeKind::Operator,
+                Tok::Dot => LexemeKind::Dot,
+                _ => LexemeKind::Punctuation,
+            },
+        })
+        .collect();
+    out.extend(comments.into_iter().map(|c| Lexeme {
+        start: at(c.span),
+        end: at(c.end),
+        kind: LexemeKind::Comment,
+        spaced: true,
+    }));
+    out.sort_by_key(|l| l.start);
+    out
 }
 
 #[cfg(test)]

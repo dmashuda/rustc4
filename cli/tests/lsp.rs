@@ -237,3 +237,56 @@ fn editor_positions_become_the_models() {
     assert_eq!(from_position(&lines, &json!({ "line": 0, "character": 99 })), (1, 8));
     assert_eq!(from_position(&lines, &json!({ "line": 5, "character": 2 })), (6, 1));
 }
+
+#[test]
+fn colors_are_semantic_tokens() {
+    let mut server = Server::new(Vec::new());
+    let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {} }));
+    let provider = &reply["result"]["capabilities"]["semanticTokensProvider"];
+    assert_eq!(provider["full"], true);
+    let types: Vec<&str> =
+        provider["legend"]["tokenTypes"].as_array().unwrap().iter().map(|t| t.as_str().unwrap()).collect();
+    assert_eq!(types.len(), TokenKind::ALL.len());
+    assert_eq!(provider["legend"]["tokenModifiers"], json!(["declaration"]));
+
+    // An emoji before a name: two UTF-16 units, one character.
+    open(
+        &mut server,
+        "file:///w/a.c4",
+        "specification { element system }\nmodel {\n  /*😀*/ shop = system\n}\n",
+    );
+    let reply = request(
+        &mut server,
+        2,
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": "file:///w/a.c4" } }),
+    );
+    let data: Vec<u64> =
+        reply["result"]["data"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+    let index = |name: &str| types.iter().position(|t| *t == name).unwrap() as u64;
+    // Five numbers a token: line and start relative to the one before,
+    // length, type, modifiers.
+    let tokens: Vec<&[u64]> = data.chunks(5).collect();
+    assert_eq!(
+        tokens,
+        [
+            &[0, 0, 13, index("keyword"), 0][..],
+            &[0, 16, 7, index("keyword"), 0],
+            &[0, 8, 6, index("type"), 1],
+            &[1, 0, 5, index("keyword"), 0],
+            // `/*😀*/` is six units long, and `shop` starts at unit 9.
+            &[1, 2, 6, index("comment"), 0],
+            &[0, 7, 4, index("class"), 1],
+            &[0, 5, 1, index("operator"), 0],
+            &[0, 2, 6, index("type"), 0],
+        ]
+    );
+    // A file it does not have: no tokens.
+    let reply = request(
+        &mut server,
+        3,
+        "textDocument/semanticTokens/full",
+        json!({ "textDocument": { "uri": "file:///x.c4" } }),
+    );
+    assert_eq!(reply["result"]["data"], json!([]));
+}

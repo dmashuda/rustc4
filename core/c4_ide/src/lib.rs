@@ -5,6 +5,10 @@
 //! to an editor converts at the edge. Every answer takes the text of the
 //! file as the editor has it, which may not be what was saved.
 
+mod tokens;
+
+pub use tokens::{Token, TokenKind, tokens};
+
 use c4_model::{Model, Reference, Severity, Target, Workspace};
 
 /// From `start` up to, not including, `end`. Each is (line, column).

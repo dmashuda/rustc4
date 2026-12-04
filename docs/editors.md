@@ -8,6 +8,11 @@ type can use it. Point it at the command `rustc4 lsp`, for files ending in
 
 What it gives you:
 
+- **Colors**, by what each piece is: an element, an element or relationship
+  kind, a view, a tag, a keyword, a property, a value, a string, a comment.
+  Names are colored by what the model says they are, so `shop` the element
+  and `system` the kind differ, and a name the model does not have is left
+  plain. They come as LSP *semantic tokens*; there is no grammar file.
 - **Problems as you type**, in every file of the model, not only the one
   you are typing in: a name used in one file and defined in another is fine,
   and renaming it in one shows where the others now break.
@@ -24,7 +29,7 @@ is on disk, plus any open file outside it. If the editor names no folder,
 only the open files are read. To read other folders instead, give them:
 `rustc4 lsp ../other-repo ./here`.
 
-`rustc4 lsp` does not color the text. To see the diagrams while you edit, run
+To see the diagrams while you edit, run
 `rustc4 serve <folder>` and open http://localhost:8080 beside the editor; it
 redraws whenever a file is saved.
 
@@ -48,7 +53,7 @@ vim.lsp.enable("rustc4")
 ```
 
 The root found from `root_markers` is the folder the model is read from. Check
-with `:checkhealth vim.lsp`. Hover is `K`, go to definition `<C-]>`, and the
+with `:checkhealth vim.lsp`. Colors come on by themselves. Hover is `K`, go to definition `<C-]>`, and the
 outline is `gO`.
 
 ## Helix
@@ -69,7 +74,9 @@ command = "rustc4"
 args = ["lsp"]
 ```
 
-`hx --health c4` says whether Helix finds the server. Hover is `Space k`, go to
+`hx --health c4` says whether Helix finds the server. Helix colors only from
+tree-sitter grammars, not from a language server, so `.c4` files stay plain
+in it; everything else works. Hover is `Space k`, go to
 definition `g d`, and the outline `Space s`.
 
 ## Emacs (29 or later, with Eglot)
@@ -85,7 +92,8 @@ definition `g d`, and the outline `Space s`.
 ```
 
 Problems show through Flymake, hover through ElDoc, go to definition is
-`M-.`, and the outline is `imenu`.
+`M-.`, and the outline is `imenu`. Colors need a client that asks for
+semantic tokens: `lsp-mode` does; Eglot does only in recent versions.
 
 ## VS Code
 
@@ -103,8 +111,9 @@ chmod -R u+w /tmp/rustc4-vscode
 code --install-extension /tmp/rustc4-vscode/rustc4-0.1.0.vsix
 ```
 
-If `rustc4` is not on the `PATH` VS Code sees, set `rustc4.path` in your
-settings to where it is. In Restricted Mode only your user settings' value
+It turns on semantic highlighting for `.c4` files, so the colors show
+whatever the theme. If `rustc4` is not on the `PATH` VS Code sees, set
+`rustc4.path` in your settings to where it is. In Restricted Mode only your user settings' value
 counts, never a folder's.
 
 Instead of it, any generic LSP client extension works too, set up for the
@@ -119,7 +128,7 @@ Install the free **LSP4IJ** plugin, then *Settings → Languages & Frameworks
 - **Server**: name `rustc4`, command `rustc4 lsp`.
 - **Mappings → File name patterns**: `*.c4` and `*.likec4`, language id `c4`.
 
-The outline is the Structure tool window.
+The outline is the Structure tool window. Colors come on by themselves.
 
 ## Sublime Text
 
@@ -149,6 +158,49 @@ Then *Preferences → Package Settings → LSP → Server Configurations*
   }
 }
 ```
+
+For colors, also set `"semantic_highlighting": true` in the LSP package's own
+settings (*Preferences → Package Settings → LSP → Settings*).
+
+## Claude Code
+
+Claude Code reads a language server from a plugin, which for this is two
+files and no code. Make a folder anywhere, say `~/rustc4-claude`, with
+`.claude-plugin/plugin.json`:
+
+```json
+{
+  "name": "rustc4",
+  "description": "rustc4 language server for C4 architecture models",
+  "version": "0.1.0"
+}
+```
+
+and `.lsp.json` beside `.claude-plugin`:
+
+```json
+{
+  "c4": {
+    "command": "rustc4",
+    "args": ["lsp"],
+    "extensionToLanguage": { ".c4": "c4", ".likec4": "c4" }
+  }
+}
+```
+
+Start Claude Code with `claude --plugin-dir ~/rustc4-claude`. The server
+starts the first time Claude edits a `.c4` file, and from then on every
+edit comes back with the problems it made (`Found N new diagnostic
+issues`, shown with Ctrl+O), in that file and in the others it breaks.
+Claude can also go to a definition, read a hover and list a file's
+symbols; finding references and searching symbols across the workspace
+come back empty, as `rustc4 lsp` does not answer those yet. If nothing
+happens, `/plugin` → *Errors* says why (`Executable not found in $PATH`,
+for one).
+
+For questions about the architecture rather than about a file ("what
+depends on the ledger?"), `rustc4 mcp` is the better tool: see the
+README.
 
 ## Zed
 
