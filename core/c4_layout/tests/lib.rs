@@ -550,3 +550,83 @@ fn crow_and_vee_ends_and_a_box_without_a_border() {
     // The line runs on to the box: it is the foot's middle toe.
     assert_eq!(edge.path.last().unwrap().y, top);
 }
+
+#[test]
+fn a_block_of_steps_has_a_frame_round_it_in_a_sequence() {
+    let source = |variant: &str| {
+        format!(
+            "specification {{ element box }}
+            model {{ a = box; b = box; c = box }}
+            views {{
+              dynamic view index {{
+                {variant}
+                a -> b 'first'
+                alt {{
+                  when 'it is there' {{
+                    b -> c 'asks'
+                    loop {{ c -> c 'tries' }}
+                  }}
+                  else {{ b -> a 'gives up' }}
+                }}
+                a -> c 'last'
+              }}
+            }}"
+        )
+    };
+    let d = drawn(&source("variant sequence"));
+    assert_eq!(d.frames.len(), 2);
+    let (alt, repeat) = (&d.frames[0], &d.frames[1]);
+    let words = |f: &Frame| f.labels.iter().map(|l| l.text.clone()).collect::<Vec<_>>();
+    assert_eq!(words(alt), ["alt", "[it is there]", "else"]);
+    assert_eq!(words(repeat), ["loop"]);
+    assert!(alt.labels[0].bold && !alt.labels[1].bold);
+
+    // Each frame is round the lines of its steps, and their words; the
+    // one inside is inside.
+    let line = |i: usize| (d.edges[i].path[0], d.edges[i].path.last().copied().unwrap());
+    let holds = |f: &Frame, p: Point| f.x < p.x && p.x < f.x + f.width && f.y < p.y && p.y < f.y + f.height;
+    for step in 1..=3 {
+        assert!(holds(alt, line(step).0) && holds(alt, line(step).1), "step {step}");
+    }
+    assert!(holds(repeat, line(2).0) && holds(repeat, line(2).1));
+    for edge in [0, 4] {
+        assert!(!holds(alt, line(edge).0), "step {edge} is outside");
+    }
+    assert!(alt.x < repeat.x && repeat.x + repeat.width < alt.x + alt.width);
+    assert!(alt.y < repeat.y && repeat.y + repeat.height < alt.y + alt.height);
+    for label in &d.edges[2].labels {
+        assert!(repeat.x < label.x && label.x < repeat.x + repeat.width, "a loop's words are in its frame");
+    }
+    // One line across, over the `else`: under the steps before it, over
+    // the step after, from side to side.
+    assert_eq!(alt.dividers.len(), 1);
+    let across = &alt.dividers[0];
+    assert_eq!((across.from.x, across.to.x), (alt.x, alt.x + alt.width));
+    assert!(line(2).0.y < across.from.y && across.from.y < line(3).0.y);
+    assert_eq!(alt.labels[2].x, alt.labels[0].x);
+    assert!(across.from.y < alt.labels[2].y && alt.labels[2].y < line(3).0.y);
+    // In the drawing, and steps below a frame are below it.
+    assert!(alt.x > 0.0 && alt.x + alt.width < d.width);
+    assert!(line(4).0.y > alt.y + alt.height);
+    assert!(repeat.dividers.is_empty());
+
+    // Drawn as a diagram, the steps are all there is.
+    let d = drawn(&source(""));
+    assert_eq!((d.frames.len(), d.edges.len()), (0, 5));
+}
+
+#[test]
+fn frames_move_down_with_everything_under_a_legend() {
+    let source = "specification { element box { notation 'A box' } }
+        model { a = box; b = box }
+        views { dynamic view index { variant sequence; opt 'maybe' { a -> b } } }";
+    let ws = load(&[Source { name: "t.c4".into(), text: source.into() }]);
+    let view = ws.model.compute_view("index").unwrap();
+    let with = layout(&view, &ws.model.colors);
+    let without = layout_with(&view, &ws.model.colors, Options { legend: false });
+    let down = with.edges[0].path[0].y - without.edges[0].path[0].y;
+    assert!(down > 0.0);
+    assert!((with.frames[0].y - without.frames[0].y - down).abs() < 0.01);
+    assert!((with.frames[0].labels[0].y - without.frames[0].labels[0].y - down).abs() < 0.01);
+    assert_eq!(with.frames[0].labels[1].text, "[maybe]");
+}

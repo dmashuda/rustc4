@@ -763,9 +763,6 @@ views {
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
             "22:'navigateTo' on a relationship is not supported yet; it goes nowhere.",
             "25:'metadata' on a step is not supported yet; it is ignored.",
-            "26:Blocks of steps ('opt', 'loop', 'alt', 'try') are not supported yet; their steps are shown as ordinary steps, in order.",
-            "27:Blocks of steps ('opt', 'loop', 'alt', 'try') are not supported yet; their steps are shown as ordinary steps, in order.",
-            "28:Blocks of steps ('opt', 'loop', 'alt', 'try') are not supported yet; their steps are shown as ordinary steps, in order.",
         ]
     );
     // And what could be drawn is: every step of every block, in order.
@@ -1640,5 +1637,112 @@ fn every_shape_likec4_has_is_one_here() {
     assert_eq!(
         shapes("turned"),
         [Agent, Bucket, Browser, Mobile, Cylinder, Storage, Component, Component, Document, Bucket, Document]
+    );
+}
+
+const FLOW: &str = "specification { element box }
+model {
+  a = box
+  b = box
+  c = box
+}
+views {
+  dynamic view flow {
+    a -> b
+    alt {
+      when 'ok' {
+        b -> c
+        opt 'if new' { c -> c }
+      }
+      if 'late' { b -> a }
+      else { b -> b }
+    }
+    try { a -> c } catch 'on failure' { c -> a } finally { a -> a }
+    par 'both' {
+      a -> b
+      loop { a -> c }
+    }
+    c -> a
+  }
+}
+";
+
+#[test]
+fn blocks_of_steps_are_fragments_of_the_view() {
+    let ws = load(&[Source { name: "a.c4".into(), text: FLOW.into() }]);
+    assert_eq!(ws.diagnostics, []);
+    let view = ws.model.compute_view("flow").unwrap();
+    let steps: Vec<&str> = view.edges.iter().map(|e| e.step.as_str()).collect();
+    // Only what is at once shares a number, whatever is inside it.
+    assert_eq!(steps, ["1", "2", "3", "4", "5", "6", "7", "8", "9.1", "9.2", "10"]);
+    type Part = (String, String, usize, usize);
+    let shape: Vec<(String, usize, Vec<Part>)> = view
+        .fragments
+        .iter()
+        .map(|f| {
+            let sections = f.sections.iter().map(|s| (s.word.clone(), s.title.clone(), s.first, s.end));
+            (f.kind.clone(), f.depth, sections.collect())
+        })
+        .collect();
+    let part = |word: &str, title: &str, first, end| (word.to_string(), title.to_string(), first, end);
+    assert_eq!(
+        shape,
+        [
+            // Its branches, one after another; `if` is `when`.
+            (
+                "alt".to_string(),
+                0,
+                vec![part("", "ok", 1, 3), part("", "late", 3, 4), part("else", "", 4, 5)]
+            ),
+            ("opt".to_string(), 1, vec![part("", "if new", 2, 3)]),
+            (
+                "try".to_string(),
+                0,
+                vec![part("", "", 5, 6), part("catch", "on failure", 6, 7), part("finally", "", 7, 8)]
+            ),
+            ("parallel".to_string(), 0, vec![part("", "both", 8, 10)]),
+            ("loop".to_string(), 1, vec![part("", "", 9, 10)]),
+        ]
+    );
+}
+
+#[test]
+fn a_block_of_steps_in_the_wrong_place_is_said_and_still_drawn() {
+    let text = FLOW
+        .replace("    c -> a\n", "    else 'astray' { c -> a }\n    catch { c -> b }\n")
+        .replace("      if 'late' { b -> a }", "      b -> a\n      loop { b -> a }")
+        .replace("      loop { a -> c }", "      parallel { a -> c }\n      opt { nowhere -> c }");
+    let ws = load(&[Source { name: "a.c4".into(), text }]);
+    let messages: Vec<String> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(messages.len(), 6, "{messages:#?}");
+    assert!(messages[0].starts_with("15:Only 'when' and 'else' go in an 'alt'"), "{messages:#?}");
+    assert!(messages[1].starts_with("16:Only 'when' and 'else' go in an 'alt'"));
+    assert!(messages[2].starts_with("22:A 'parallel' block cannot be directly inside another"));
+    assert!(messages[3].starts_with("23:"), "{messages:#?}");
+    assert!(messages[4].starts_with("25:'else' is a branch of 'alt'"));
+    assert!(messages[5].starts_with("26:'catch' carries on a 'try'"));
+
+    let view = ws.model.compute_view("flow").unwrap();
+    assert_eq!(view.edges.len(), 13);
+    // What was astray in the `alt` is a part of it; a block with no step
+    // that could be read is not there; a branch alone is an `opt`.
+    let alt = &view.fragments[0];
+    assert_eq!(
+        alt.sections.iter().map(|s| (s.first, s.end)).collect::<Vec<_>>(),
+        [(1, 3), (3, 4), (4, 5), (5, 6)]
+    );
+    let kinds: Vec<(&str, usize)> = view.fragments.iter().map(|f| (f.kind.as_str(), f.depth)).collect();
+    assert_eq!(
+        kinds,
+        [
+            ("alt", 0),
+            ("opt", 1),
+            ("loop", 1),
+            ("try", 0),
+            ("parallel", 0),
+            ("parallel", 1),
+            ("opt", 0),
+            ("opt", 0)
+        ]
     );
 }

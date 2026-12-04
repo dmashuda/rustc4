@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::ast::{self, ElementDef, ModelItem, Ref, SpecItem, StyleProps, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::parser;
+use crate::view::{ViewFragment, ViewSection};
 
 /// One source file: a name to report problems against, and its text.
 #[derive(Debug, Clone)]
@@ -315,11 +316,45 @@ pub struct View {
     /// one under another.
     pub sequence: bool,
     pub(crate) steps: Vec<Step>,
+    /// The blocks its steps are written in, by their places in `steps`.
+    pub(crate) fragments: Vec<ViewFragment>,
     /// A `deployment view`: it shows the deployment model, and what it
     /// names are deployment nodes and instances.
     pub deployment: bool,
     /// Every node around what it shows is shown too.
     pub(crate) include_ancestors: bool,
+}
+
+/// Which step comes next: `3`, or `3.1`, `3.2` for those at once.
+#[derive(Default)]
+struct Numbers {
+    count: u32,
+    /// In a `parallel`: how many of its steps there have been.
+    part: Option<u32>,
+}
+
+impl Numbers {
+    /// What the next step is called, if it turns out to be one.
+    fn next(&self) -> String {
+        match self.part {
+            Some(0) => format!("{}.1", self.count + 1),
+            Some(part) => format!("{}.{}", self.count, part + 1),
+            None => (self.count + 1).to_string(),
+        }
+    }
+
+    /// It was one.
+    fn taken(&mut self) {
+        match &mut self.part {
+            Some(part) => {
+                if *part == 0 {
+                    self.count += 1;
+                }
+                *part += 1;
+            }
+            None => self.count += 1,
+        }
+    }
 }
 
 /// One step of a dynamic view, resolved.
@@ -889,6 +924,7 @@ pub fn load(sources: &[Source]) -> Workspace {
             dynamic: false,
             sequence: false,
             steps: Vec::new(),
+            fragments: Vec::new(),
             deployment: false,
             include_ancestors: false,
         });
@@ -917,6 +953,7 @@ pub fn load(sources: &[Source]) -> Workspace {
             dynamic: false,
             sequence: false,
             steps: Vec::new(),
+            fragments: Vec::new(),
             deployment: false,
             include_ancestors: false,
         };
@@ -1905,28 +1942,13 @@ impl Builder<'_> {
         }
         self.deploying = false;
         let mut steps = Vec::new();
-        let mut count = 0;
-        for item in &def.steps {
-            count += 1;
-            match item {
-                ast::StepItem::One(step) => match self.step(step, count.to_string()) {
-                    Some(step) => steps.push(step),
-                    None => count -= 1,
-                },
-                ast::StepItem::Parallel(together) => {
-                    let mut part = 0;
-                    for step in together {
-                        if let Some(step) = self.step(step, format!("{count}.{}", part + 1)) {
-                            steps.push(step);
-                            part += 1;
-                        }
-                    }
-                    if part == 0 {
-                        count -= 1;
-                    }
-                }
-            }
+        let mut fragments = Vec::new();
+        self.step_items(&def.steps, &mut steps, &mut fragments, &mut Numbers::default(), None, 0);
+        // A block none of whose steps could be read is not there.
+        for fragment in &mut fragments {
+            fragment.sections.retain(|s| s.first < s.end);
         }
+        fragments.retain(|f| !f.sections.is_empty());
         self.model.views.push(View {
             id,
             title,
@@ -1939,9 +1961,131 @@ impl Builder<'_> {
             dynamic: def.dynamic,
             sequence: def.sequence,
             steps,
+            fragments,
             deployment: def.deployment,
             include_ancestors: def.include_ancestors,
         });
+    }
+
+    /// The steps written in `items`, in order, and the blocks they are in.
+    /// `inside` is the block the items are written in (its kind, and its
+    /// place in `fragments`), `depth` how many blocks that is inside.
+    fn step_items(
+        &mut self,
+        items: &[ast::StepItem],
+        steps: &mut Vec<Step>,
+        fragments: &mut Vec<ViewFragment>,
+        numbers: &mut Numbers,
+        inside: Option<(&str, usize)>,
+        depth: usize,
+    ) {
+        const ONLY_BRANCHES: &str = "Only 'when' and 'else' go in an 'alt': write this inside one of them, as in alt { when 'ok' { a -> b } else { a -> c } }.";
+        let alt = inside.filter(|(kind, _)| *kind == "alt").map(|(_, at)| at);
+        // The `try` a `catch` or `finally` written next carries on.
+        let mut trying: Option<usize> = None;
+        for item in items {
+            let from = steps.len();
+            let block = match item {
+                ast::StepItem::One(def) => {
+                    trying = None;
+                    if let Some(step) = self.step(def, numbers.next()) {
+                        numbers.taken();
+                        steps.push(step);
+                    }
+                    // Still drawn, as a part of the `alt` with no name.
+                    if let Some(alt) = alt {
+                        self.error(def.span, ONLY_BRANCHES.into());
+                        fragments[alt].sections.push(ViewSection {
+                            word: String::new(),
+                            title: String::new(),
+                            first: from,
+                            end: steps.len(),
+                        });
+                    }
+                    continue;
+                }
+                ast::StepItem::Block(block) => block,
+            };
+            let word = block.word.as_str();
+            let title = tidy(block.title.as_deref().unwrap_or_default());
+            let section = |word: &str| ViewSection {
+                word: word.to_string(),
+                title: title.clone(),
+                first: from,
+                end: from,
+            };
+            // Where its steps go: a part of the block it is in or follows,
+            // or a block of its own.
+            let (fragment, own) = match (word, alt, trying) {
+                ("when" | "else", Some(alt), _) => {
+                    fragments[alt].sections.push(section(if word == "else" { "else" } else { "" }));
+                    (alt, false)
+                }
+                ("catch" | "finally", None, Some(tried)) => {
+                    fragments[tried].sections.push(section(word));
+                    (tried, false)
+                }
+                _ => {
+                    match word {
+                        _ if alt.is_some() => self.error(block.span, ONLY_BRANCHES.into()),
+                        "when" | "else" => self.error(
+                            block.span,
+                            format!("'{word}' is a branch of 'alt': write it inside 'alt {{ }}', or use 'opt' for steps that only sometimes happen."),
+                        ),
+                        "catch" | "finally" => self.error(
+                            block.span,
+                            format!("'{word}' carries on a 'try': write it right after the '}}' of a 'try {{ }}'."),
+                        ),
+                        "parallel" if matches!(inside, Some(("parallel", _))) => self.error(
+                            block.span,
+                            "A 'parallel' block cannot be directly inside another: its steps already happen at once. Take the inner 'parallel' away.".into(),
+                        ),
+                        _ => {}
+                    }
+                    // A branch that is astray is drawn as steps that only
+                    // sometimes happen, which is what it means.
+                    let kind = match word {
+                        "when" | "else" | "catch" | "finally" => "opt",
+                        other => other,
+                    };
+                    // An `alt` has only its branches' parts.
+                    let sections = if kind == "alt" { Vec::new() } else { vec![section("")] };
+                    fragments.push(ViewFragment { kind: kind.to_string(), depth, sections });
+                    (fragments.len() - 1, true)
+                }
+            };
+            let kind = fragments[fragment].kind.clone();
+            trying = (kind == "try").then_some(fragment);
+            // The steps of a `parallel` share a number: `3.1`, `3.2`.
+            let together = kind == "parallel" && numbers.part.is_none();
+            if together {
+                numbers.part = Some(0);
+            }
+            // What is in a branch is one block deeper than its `alt`.
+            let deeper = fragments[fragment].depth + 1;
+            // What is written in a branch is in the branch, not in its `alt`.
+            let around = if own { kind.as_str() } else { "" };
+            self.step_items(&block.items, steps, fragments, numbers, Some((around, fragment)), deeper);
+            if together {
+                numbers.part = None;
+            }
+            // The part these steps went to ends here. (An `alt`'s parts
+            // are its branches', which ended as each was read.)
+            if !(own && kind == "alt")
+                && let Some(last) = fragments[fragment].sections.last_mut()
+            {
+                last.end = steps.len();
+            }
+            // Something astray in an `alt` is a part of it all the same.
+            if own && let Some(alt) = alt {
+                fragments[alt].sections.push(ViewSection {
+                    word: String::new(),
+                    title: String::new(),
+                    first: from,
+                    end: steps.len(),
+                });
+            }
+        }
     }
 
     /// A step's ends and looks. Said like the relationship the model has

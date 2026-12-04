@@ -167,13 +167,22 @@ views {
     customer -> shop.web 'presses Buy'
     shop.web -> shop.api.orders 'places the order'
     shop.api.orders -> payments 'charges the card'
-    shop.api.orders <- payments 'approved'
-    parallel {
-      shop.api.orders -> shop.db 'saves the order'
-      shop.api.orders -> shop.events 'publishes "order placed"'
+    // Blocks of steps: a frame round each, in a sequence.
+    alt {
+      when 'the card is good' {
+        shop.api.orders <- payments 'approved'
+        parallel {
+          shop.api.orders -> shop.db 'saves the order'
+          shop.api.orders -> shop.events 'publishes "order placed"'
+        }
+        shop.web <- shop.api.orders 'order number'
+      }
+      else 'the card is refused' {
+        shop.api.orders <- payments 'refused'
+        shop.web <- shop.api.orders 'says why'
+      }
     }
-    shop.web <- shop.api.orders 'order number'
-    customer <- shop.web 'shows the receipt'
+    customer <- shop.web 'shows what happened'
   }
 
   deployment view production {

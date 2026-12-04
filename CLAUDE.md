@@ -101,6 +101,15 @@ One Rust core, thin bindings, renderers that only draw.
   otherwise; one written backwards (`a <- b`) takes nothing. A step an
   element takes alone (`a -> a`) is a loop out of its side, with room
   kept for its words.
+- **A block of steps is a fragment of the view** (`ComputedView::fragments`):
+  `opt`, `loop`, `break`, `parallel`, and `alt` and `try` with a section
+  for each branch (`when`, `else`; `catch`, `finally`), by the places of
+  their steps among the view's edges, each fragment before those inside
+  it. Only a `parallel` changes how its steps are numbered. A sequence
+  draws a `Frame` round each (`Diagram::frames`, laid out by
+  `sequence.rs`: drawn over the lifelines and under the steps, not tapped
+  or faded); a diagram shows the steps alone, and `c4_query` says after
+  each step what it is in.
 - **A box says its `summary`**, or its description if it has none; the
   details panel gives the description (the summary if there is none), and
   `describe` gives both.

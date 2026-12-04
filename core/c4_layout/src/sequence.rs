@@ -20,6 +20,38 @@ const LABEL_PAD: f64 = 18.0;
 const LOOP_W: f64 = 30.0;
 const LOOP_H: f64 = 22.0;
 
+/// Above a frame, and from its last step to its lower edge.
+const FRAME_LEAD: f64 = 14.0;
+const FRAME_TAIL: f64 = 12.0;
+/// The strip at the top of a frame that says what it is, and the one
+/// under the line that starts a further part of it.
+pub(crate) const FRAME_HEAD: f64 = 20.0;
+/// How much of the gap before a step that strip may take.
+const HEAD_OVER: f64 = 10.0;
+/// From the outermost line down in a frame to the frame's side, and how
+/// much further out a frame is for each one inside it.
+const FRAME_PAD: f64 = 18.0;
+const FRAME_STEP: f64 = 10.0;
+
+/// A block of steps to draw a frame around.
+pub(crate) struct InFrame {
+    /// How many frames it is inside.
+    pub depth: usize,
+    /// Its steps: from this edge up to, not including, `end`.
+    pub first: usize,
+    pub end: usize,
+    /// The room the words at its top need.
+    pub head_w: f64,
+    /// Where each further part of it starts, and the room its words need.
+    pub parts: Vec<(usize, f64)>,
+}
+
+/// Where a frame is, and the y of the line over each further part.
+pub(crate) struct Frame {
+    pub rect: Rect,
+    pub parts: Vec<f64>,
+}
+
 /// Where each participant's line runs: its x, and from which y to which.
 pub(crate) struct Lifeline {
     pub x: f64,
@@ -28,7 +60,12 @@ pub(crate) struct Lifeline {
 }
 
 /// `nodes` are the participants, left to right; `edges` the steps, in order.
-pub(crate) fn layout(nodes: &[InNode], edges: &[InEdge]) -> (Output, Vec<Lifeline>) {
+/// `frames` are the blocks the steps are in, each before those inside it.
+pub(crate) fn layout(
+    nodes: &[InNode],
+    edges: &[InEdge],
+    frames: &[InFrame],
+) -> (Output, Vec<Lifeline>, Vec<Frame>) {
     // Each one's middle: far enough from its neighbour for both boxes...
     let mut middle: Vec<f64> = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
@@ -73,7 +110,32 @@ pub(crate) fn layout(nodes: &[InNode], edges: &[InEdge]) -> (Output, Vec<Lifelin
 
     let mut y = floor + LEAD - STEP_GAP;
     let mut routes = Vec::with_capacity(edges.len());
-    for edge in edges {
+    let mut tops = vec![0.0; frames.len()];
+    let mut bottoms = vec![0.0; frames.len()];
+    let mut parts: Vec<Vec<f64>> = vec![Vec::new(); frames.len()];
+    for (i, edge) in edges.iter().enumerate() {
+        // The frames that open before this step, outermost first, and
+        // the further parts that start with it.
+        for (f, frame) in frames.iter().enumerate() {
+            if frame.first == i {
+                y += FRAME_LEAD;
+                tops[f] = y;
+                y += FRAME_HEAD - HEAD_OVER;
+            } else if frame.parts.iter().any(|&(first, _)| first == i) {
+                y += FRAME_LEAD;
+                parts[f].push(y);
+                y += FRAME_HEAD - HEAD_OVER;
+            }
+        }
+        // Those that close after it, innermost first.
+        let close = |y: &mut f64, bottoms: &mut Vec<f64>| {
+            for (f, frame) in frames.iter().enumerate().rev() {
+                if frame.end == i + 1 {
+                    *y += FRAME_TAIL;
+                    bottoms[f] = *y;
+                }
+            }
+        };
         if edge.source == edge.target {
             // Out to the side, down, and back: its words beside it.
             let x = middle[edge.source];
@@ -88,6 +150,7 @@ pub(crate) fn layout(nodes: &[InNode], edges: &[InEdge]) -> (Output, Vec<Lifelin
             let points = vec![(x, top), (x + LOOP_W, top), (x + LOOP_W, top + h), (x, top + h)];
             routes.push(Route { points, label });
             y = top + h;
+            close(&mut y, &mut bottoms);
             continue;
         }
         y += STEP_GAP + edge.label_h + LABEL_GAP;
@@ -99,10 +162,53 @@ pub(crate) fn layout(nodes: &[InNode], edges: &[InEdge]) -> (Output, Vec<Lifelin
             h: edge.label_h,
         });
         routes.push(Route { points: vec![(from, y), (to, y)], label });
+        close(&mut y, &mut bottoms);
     }
     let bottom = y + LEAD;
 
+    // A frame goes round the lines down its steps touch, a little further
+    // out for each frame inside it, and round the words at its top.
+    let mut placed: Vec<Frame> = Vec::with_capacity(frames.len());
+    let mut sides: Vec<(f64, f64)> = vec![(0.0, 0.0); frames.len()];
+    for (f, frame) in frames.iter().enumerate().rev() {
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for edge in &edges[frame.first.min(edges.len())..frame.end.min(edges.len())] {
+            let (a, b) = (middle[edge.source], middle[edge.target]);
+            lo = lo.min(a).min(b);
+            hi = hi.max(a).max(b);
+            if edge.source == edge.target {
+                hi = hi.max(a + looped(edge) - LABEL_PAD);
+            }
+        }
+        // Those inside it were placed first.
+        let inside = |g: &&usize| {
+            frames[**g].depth > frame.depth
+                && frames[**g].first >= frame.first
+                && frames[**g].end <= frame.end
+        };
+        let within: Vec<usize> = (f + 1..frames.len()).collect();
+        let levels = within.iter().filter(inside).map(|&g| frames[g].depth - frame.depth).max().unwrap_or(0);
+        let pad = FRAME_PAD + FRAME_STEP * levels as f64;
+        let left = (lo - pad).max(MARGIN / 4.0);
+        let mut right = (hi + pad).max(left + frame.head_w);
+        for &(_, room) in &frame.parts {
+            right = right.max(left + room);
+        }
+        for &g in within.iter().filter(inside) {
+            right = right.max(sides[g].1 + FRAME_STEP);
+        }
+        sides[f] = (left, right);
+    }
+    for f in 0..frames.len() {
+        let (left, right) = sides[f];
+        placed.push(Frame {
+            rect: Rect { x: left, y: tops[f], w: right - left, h: bottoms[f] - tops[f] },
+            parts: parts[f].clone(),
+        });
+    }
+    let beyond = sides.iter().map(|s| s.1).fold(beyond, f64::max);
+
     let lifelines = middle.iter().map(|&x| Lifeline { x, top: floor, bottom }).collect();
     let width = rects.last().map_or(0.0, |r| r.x + r.w).max(beyond) + MARGIN;
-    (Output { nodes: rects, edges: routes, width, height: bottom + MARGIN }, lifelines)
+    (Output { nodes: rects, edges: routes, width, height: bottom + MARGIN }, lifelines, placed)
 }

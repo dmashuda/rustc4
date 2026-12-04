@@ -995,36 +995,46 @@ impl Parser {
         Ok(ViewRule::Group { title, style, rules })
     }
 
-    /// `opt 'if not cached' { ... }`, `loop`, `alt`, `try`/`catch`: steps
-    /// that happen only sometimes, or more than once. Their steps are
-    /// taken as steps like any other, in the order written.
-    fn flow_block(&mut self, view: &mut ViewDef, outermost: bool) -> Res<()> {
-        // What carries one on (`catch`, `else`) was spoken for by its start.
-        let carries_on = ["catch", "finally", "else"].iter().any(|w| self.is_word(w));
-        if outermost && !carries_on {
-            self.warn_here(
-                "Blocks of steps ('opt', 'loop', 'alt', 'try') are not supported yet; their steps are shown as ordinary steps, in order.",
-            );
+    /// `opt 'if not cached' { ... }`, `loop`, `alt`, `try`/`catch`,
+    /// `parallel`: steps that happen only sometimes, more than once or at
+    /// once, and whatever blocks are written among them. What could be
+    /// read of one that has a mistake in it is kept.
+    fn flow_block(&mut self, out: &mut Vec<StepItem>) -> Res<()> {
+        let span = self.span();
+        let word = match self.next() {
+            Tok::Ident(word) => match word.as_str() {
+                "par" => "parallel".to_string(),
+                "if" => "when".to_string(),
+                _ => word,
+            },
+            _ => unreachable!("a flow block starts with a word"),
+        };
+        let title = self.opt_string();
+        let mut items = Vec::new();
+        let result = self.block(|p| p.step_item(&mut items));
+        out.push(StepItem::Block(StepBlock { word, title, items, span }));
+        result
+    }
+
+    /// A step, a chain of them, or a block of them.
+    fn step_item(&mut self, out: &mut Vec<StepItem>) -> Res<()> {
+        if self.starts_flow_block() {
+            return self.flow_block(out);
         }
-        self.next();
-        self.opt_string();
-        self.block(|p| {
-            if p.starts_flow_block() {
-                return p.flow_block(view, false);
-            }
-            if p.starts_step() {
-                let mut steps = Vec::new();
-                let result = p.steps(&mut steps);
-                view.steps.extend(steps.into_iter().map(|s| StepItem::One(Box::new(s))));
-                return result;
-            }
-            p.unexpected("a step, like 'a -> b'")
-        })
+        if self.starts_step() {
+            let mut steps = Vec::new();
+            let result = self.steps(&mut steps);
+            out.extend(steps.into_iter().map(|s| StepItem::One(Box::new(s))));
+            return result;
+        }
+        self.unexpected("a step, like 'a -> b'")
     }
 
     fn starts_flow_block(&self) -> bool {
-        const WORDS: [&str; 11] =
-            ["opt", "loop", "alt", "break", "try", "catch", "finally", "when", "if", "else", "critical"];
+        const WORDS: [&str; 13] = [
+            "parallel", "par", "opt", "loop", "alt", "break", "try", "catch", "finally", "when", "if",
+            "else", "critical",
+        ];
         matches!(self.peek(), Tok::Ident(w) if WORDS.contains(&w.as_str()))
             && (matches!(self.peek_at(1), Tok::LBrace)
                 || (matches!(self.peek_at(1), Tok::Str(_)) && matches!(self.peek_at(2), Tok::LBrace)))
@@ -1059,23 +1069,8 @@ impl Parser {
     /// What a dynamic view holds: steps, and the same `title`, `include`,
     /// `style` and `autoLayout` as any view.
     fn dynamic_item(&mut self, view: &mut ViewDef) -> Res<()> {
-        if self.starts_step() {
-            let mut steps = Vec::new();
-            let result = self.steps(&mut steps);
-            view.steps.extend(steps.into_iter().map(|s| StepItem::One(Box::new(s))));
-            return result;
-        }
-        if (self.is_word("parallel") || self.is_word("par")) && *self.peek_at(1) == Tok::LBrace {
-            self.next();
-            let mut steps = Vec::new();
-            let result = self.block(|p| {
-                if p.starts_step() { p.steps(&mut steps) } else { p.unexpected("a step, like 'a -> b'") }
-            });
-            view.steps.push(StepItem::Parallel(steps));
-            return result;
-        }
-        if self.starts_flow_block() {
-            return self.flow_block(view, true);
+        if self.starts_step() || self.starts_flow_block() {
+            return self.step_item(&mut view.steps);
         }
         if self.is_word("variant") {
             self.next();
