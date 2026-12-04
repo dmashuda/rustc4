@@ -1,6 +1,7 @@
 // A parcel delivery company: an example of the parts of the language the
 // shop does not use. Icons, sizes and stacks; `where`; `global` rules; how
-// far apart `autoLayout` puts things; `rank`; a legend.
+// far apart `autoLayout` puts things; `rank`; a legend; the shapes the
+// shop has no use for.
 //
 //   bazel run //cli -- export png examples/delivery -o out --background '#fff'
 //   bazel run //cli -- serve examples/delivery
@@ -37,6 +38,23 @@ specification {
       shape queue
       icon ./icons/queue.svg
     }
+  }
+  // The shapes the shop has no use for.
+  element module {
+    notation 'A part others build on'
+    style { shape component }
+  }
+  element paper {
+    notation 'Something printed'
+    style { shape document; color amber }
+  }
+  element files {
+    notation 'Where files are kept'
+    style { shape bucket }
+  }
+  element assistant {
+    notation 'Answers for us'
+    style { shape agent; color indigo }
   }
   element partner {
     notation 'Run by someone else'
@@ -111,6 +129,11 @@ model {
     style { size small }
   }
 
+  helper = assistant 'Parcel assistant' 'Answers "where is my parcel?"'
+  pricing = module 'Pricing' 'What a delivery costs' 'Rust'
+  label = paper 'Label' 'What goes on the box'
+  proofs = files 'Proof of delivery' 'A photo of each parcel at the door' 'S3'
+
   customers = store 'Customers' 'Who sends and who receives' 'PostgreSQL' {
     #pii
   }
@@ -142,6 +165,11 @@ model {
   routing -> parcels 'reads'
   routing -> maps 'asks the way' { technology 'HTTPS' }
   bookings -> post 'hands over to'
+  sender -> helper 'asks'
+  helper -> api 'asks' { technology 'HTTPS' }
+  bookings -> pricing 'prices with'
+  labels -> label 'prints'
+  tracking -> proofs 'keeps'
 }
 
 views {

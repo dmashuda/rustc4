@@ -24,8 +24,8 @@ and clippy must be quiet.
 A layout change cannot be judged from tests alone: export the examples as
 PNG and look at them. (`examples` holds separate models, so that command
 reports what more than one of them defines and exits 1; every view is
-still written. `examples/delivery` is the one with icons, sizes and
-stacks; `examples/library` the one with every kind of line.)
+still written. `examples/delivery` is the one with icons, sizes, stacks
+and every shape; `examples/library` the one with every kind of line.)
 
 ## Architecture rules
 

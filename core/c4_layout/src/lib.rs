@@ -117,6 +117,10 @@ fn shape_of(shape: c4_model::Shape) -> Shape {
         c4_model::Shape::Cylinder => Shape::Cylinder,
         c4_model::Shape::Storage => Shape::Storage,
         c4_model::Shape::Queue => Shape::Queue,
+        c4_model::Shape::Component => Shape::Component,
+        c4_model::Shape::Document => Shape::Document,
+        c4_model::Shape::Bucket => Shape::Bucket,
+        c4_model::Shape::Agent => Shape::Agent,
     }
 }
 
@@ -171,6 +175,14 @@ fn size(node: &ViewNode) -> Sized {
         c4_model::Shape::Cylinder | c4_model::Shape::Storage => [0.0, 0.0, 20.0, 6.0],
         // A cylinder on its side.
         c4_model::Shape::Queue => [6.0, 22.0, 0.0, 0.0],
+        // The two tabs on its left side, half out of it.
+        c4_model::Shape::Component => [24.0, 0.0, 0.0, 0.0],
+        // The wave of its torn edge.
+        c4_model::Shape::Document => [0.0, 0.0, 0.0, 14.0],
+        // The lid, and sides that lean in to a narrower base.
+        c4_model::Shape::Bucket => [14.0, 14.0, 20.0, 6.0],
+        // An ear on each side and an antenna above.
+        c4_model::Shape::Agent => [10.0, 10.0, 16.0, 0.0],
     };
     let icon = if node.icon.is_some() { icon_side(node.icon_size) } else { 0.0 };
     let (content_w, content_h) = match node.icon_position {

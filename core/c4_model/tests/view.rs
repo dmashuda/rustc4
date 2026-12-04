@@ -755,7 +755,6 @@ views {
             "6:A link on a kind is not supported yet; give it to the elements themselves.",
             "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
-            "10:The shape 'document' is not supported yet; it is drawn as a rectangle.",
             "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "12:'navigateTo' on a relationship is not supported yet; it goes nowhere.",
             "14:'diff' blocks are not supported yet; this one is ignored.",
@@ -1603,4 +1602,43 @@ views {
     let view = ws.model.compute_view("v").unwrap();
     assert_eq!((view.nodes[0].id.as_str(), view.nodes[0].color.as_str()), ("@group1", "gray"));
     assert_eq!(ws.model.compute_view("d").unwrap().nodes.len(), 2);
+}
+
+#[test]
+fn every_shape_likec4_has_is_one_here() {
+    let all = [
+        "rectangle",
+        "person",
+        "browser",
+        "mobile",
+        "cylinder",
+        "storage",
+        "queue",
+        "component",
+        "document",
+        "bucket",
+        "agent",
+    ];
+    let kinds: String =
+        all.iter().map(|s| format!("  element k_{s} {{ style {{ shape {s} }} }}\n")).collect();
+    let elements: String = all.iter().map(|s| format!("  e_{s} = k_{s}\n")).collect();
+    // A view's own style says them too.
+    let text = format!(
+        "specification {{\n{kinds}}}\nmodel {{\n{elements}}}\nviews {{\n  view index {{ include * }}\n  view turned {{\n    include *\n    style e_rectangle {{ shape agent }}\n    style e_agent {{ shape document }}\n    style e_person {{ shape bucket }}\n    style e_queue {{ shape component }}\n  }}\n}}\n"
+    );
+    let ws = load(&[Source { name: "a.c4".into(), text }]);
+    assert_eq!(ws.diagnostics, []);
+    use crate::Shape::*;
+    let shapes = |view: &str| -> Vec<crate::Shape> {
+        let view = ws.model.compute_view(view).unwrap();
+        all.iter().map(|s| view.nodes.iter().find(|n| n.id == format!("e_{s}")).unwrap().shape).collect()
+    };
+    assert_eq!(
+        shapes("index"),
+        [Rectangle, Person, Browser, Mobile, Cylinder, Storage, Queue, Component, Document, Bucket, Agent]
+    );
+    assert_eq!(
+        shapes("turned"),
+        [Agent, Bucket, Browser, Mobile, Cylinder, Storage, Component, Component, Document, Bucket, Document]
+    );
 }

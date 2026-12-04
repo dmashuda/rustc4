@@ -64,8 +64,9 @@ fn text(out: &mut String, label: &Label) {
     );
 }
 
-/// The outline of a node's shape, with its top left at `x`, `y`.
-fn shape(out: &mut String, node: &Node, x: f64, y: f64) {
+/// The outline of a node's shape, with its top left at `x`, `y`; `behind`
+/// for one of a stack that another is drawn over.
+fn shape(out: &mut String, node: &Node, x: f64, y: f64, behind: bool) {
     let (w, h) = (node.width, node.height);
     let (fill, stroke) = (esc(&node.fill), esc(&node.stroke));
     let border = dash(node.border);
@@ -153,6 +154,88 @@ fn shape(out: &mut String, node: &Node, x: f64, y: f64) {
                 ry = n(ry),
             );
         }
+        Shape::Component => {
+            // The box, then two tabs across its left edge.
+            let _ = write!(
+                out,
+                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
+                n(x + 10.0),
+                n(y),
+                n(w - 10.0),
+                n(h)
+            );
+            for i in 0..2 {
+                let _ = write!(
+                    out,
+                    r#"<rect x="{}" y="{}" width="20" height="10" rx="2" {paint}/>"#,
+                    n(x),
+                    n(y + 14.0 + 18.0 * i as f64),
+                );
+            }
+        }
+        Shape::Document => {
+            // A page whose lower edge is a wave.
+            let _ = write!(
+                out,
+                r#"<path d="M{x0} {base}V{y1}Q{x0} {y0} {x1} {y0}H{x2}Q{x3} {y0} {x3} {y1}V{base}C{c1} {low} {c2} {high} {x0} {base}Z" {paint}/>"#,
+                x0 = n(x),
+                x1 = n(x + 6.0),
+                x2 = n(x + w - 6.0),
+                x3 = n(x + w),
+                y0 = n(y),
+                y1 = n(y + 6.0),
+                base = n(y + h - 7.0),
+                c1 = n(x + w * 0.75),
+                c2 = n(x + w * 0.5),
+                low = n(y + h + 10.0),
+                high = n(y + h - 24.0),
+            );
+        }
+        Shape::Bucket => {
+            // A cylinder that narrows to its base.
+            let (rx, ry, lean) = (w / 2.0, 10.0, 12.0);
+            let _ = write!(
+                out,
+                r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+                x0 = n(x),
+                x1 = n(x + w),
+                b0 = n(x + lean),
+                b1 = n(x + w - lean),
+                top = n(y + ry),
+                bottom = n(y + h - 8.0),
+                rx = n(rx),
+                ry = n(ry),
+                brx = n(rx - lean),
+                bry = n(8.0),
+            );
+        }
+        Shape::Agent => {
+            // Ears and an antenna first, so the head covers where they
+            // join; one of a stack behind another is only the head.
+            if !behind {
+                let ear = (h - 16.0) * 0.4;
+                let _ = write!(
+                    out,
+                    r#"<g fill="{stroke}"><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{}" width="4" height="10"/><circle cx="{}" cy="{}" r="5"/></g>"#,
+                    n(x),
+                    n(x + w - 12.0),
+                    n(x + w / 2.0 - 2.0),
+                    n(y + 8.0),
+                    n(x + w / 2.0),
+                    n(y + 5.75),
+                    ear_y = n(y + 16.0 + (h - 16.0 - ear) / 2.0),
+                    ear_h = n(ear),
+                );
+            }
+            let _ = write!(
+                out,
+                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
+                n(x + 8.0),
+                n(y + 16.0),
+                n(w - 16.0),
+                n(h - 16.0)
+            );
+        }
         Shape::Queue => {
             let (rx, ry) = (10.0, h / 2.0);
             let _ = write!(
@@ -192,9 +275,9 @@ fn node(out: &mut String, node: &Node) {
     } else {
         // A stack: the ones behind first.
         for corner in &node.behind {
-            shape(out, node, corner.x, corner.y);
+            shape(out, node, corner.x, corner.y, true);
         }
-        shape(out, node, node.x, node.y);
+        shape(out, node, node.x, node.y, false);
     }
     if let Some(icon) = &node.icon {
         let _ = write!(
@@ -256,7 +339,7 @@ fn legend(out: &mut String, legend: &Legend) {
         esc(&legend.stroke),
     );
     for node in &legend.nodes {
-        shape(out, node, node.x, node.y);
+        shape(out, node, node.x, node.y, false);
     }
     for edge in &legend.edges {
         line(out, edge, false);

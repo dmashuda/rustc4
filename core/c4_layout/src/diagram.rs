@@ -24,6 +24,10 @@ pub enum Shape {
     Cylinder,
     Storage,
     Queue,
+    Component,
+    Document,
+    Bucket,
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -684,7 +684,11 @@ fn apply_style(model: &Model, props: &StyleProps, style: &mut ElementStyle) {
                     "cylinder" => Shape::Cylinder,
                     "storage" => Shape::Storage,
                     "queue" => Shape::Queue,
-                    "rectangle" | "component" | "document" | "bucket" => Shape::Rectangle,
+                    "component" => Shape::Component,
+                    "document" => Shape::Document,
+                    "bucket" => Shape::Bucket,
+                    "agent" => Shape::Agent,
+                    "rectangle" => Shape::Rectangle,
                     _ => style.shape,
                 }
             }
