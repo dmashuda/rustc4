@@ -10,7 +10,9 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{Lexeme, LexemeKind, Target, Workspace, lexemes};
+use c4_model::{
+    Arrow, IconPosition, Lexeme, LexemeKind, Line, Shape, Size, THEME_COLORS, Target, Workspace, lexemes,
+};
 
 /// What a token is. The order is the order of [`TokenKind::ALL`], which an
 /// editor is told once and then given indexes into.
@@ -148,56 +150,8 @@ pub(crate) const PROPERTIES: &[&str] = &[
     "order",
 ];
 
-pub(crate) const VALUES: &[&str] = &[
-    "rectangle",
-    "person",
-    "browser",
-    "mobile",
-    "cylinder",
-    "storage",
-    "queue",
-    "bucket",
-    "document",
-    "component",
-    "agent",
-    "solid",
-    "dashed",
-    "dotted",
-    "none",
-    "normal",
-    "onormal",
-    "open",
-    "diamond",
-    "odiamond",
-    "dot",
-    "odot",
-    "vee",
-    "crow",
-    "xsmall",
-    "small",
-    "medium",
-    "large",
-    "xlarge",
-    "xs",
-    "sm",
-    "md",
-    "lg",
-    "xl",
-    "primary",
-    "secondary",
-    "muted",
-    "slate",
-    "blue",
-    "indigo",
-    "sky",
-    "red",
-    "gray",
-    "green",
-    "amber",
-    "top",
-    "bottom",
-    "left",
-    "right",
+/// Values that are not a look: those are the model's own lists.
+const VALUES: &[&str] = &[
     "true",
     "false",
     "TopBottom",
@@ -216,6 +170,18 @@ pub(crate) const VALUES: &[&str] = &[
     "rgba",
     "fixed",
 ];
+
+/// Whether a word is a value a property or a rule takes: a shape, a line,
+/// an arrow, a size, a side, a color of the theme, or one of [`VALUES`].
+pub(crate) fn is_value(word: &str) -> bool {
+    Shape::parse(word).is_some()
+        || Line::parse(word).is_some()
+        || Arrow::parse(word).is_some()
+        || Size::parse(word).is_some()
+        || IconPosition::parse(word).is_some()
+        || THEME_COLORS.contains(&word)
+        || VALUES.contains(&word)
+}
 
 /// Every colored stretch of `file`, in order, one line each.
 pub fn tokens(ws: &Workspace, file: &str, text: &str) -> Vec<Token> {
@@ -310,7 +276,7 @@ pub fn tokens(ws: &Workspace, file: &str, text: &str) -> Vec<Token> {
                     // A property of the language, or a metadata key: one
                     // named in `metadata.key`, or one with its value after it.
                     Some((TokenKind::Property, false))
-                } else if VALUES.contains(&w) || model.colors.contains_key(w) || prev == Some("color") {
+                } else if is_value(w) || model.colors.contains_key(w) || prev == Some("color") {
                     // A value of the language, or a color the specification names.
                     Some((TokenKind::Value, false))
                 } else {

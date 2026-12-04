@@ -85,18 +85,20 @@ fn a_property_is_followed_by_its_values() {
         labels(&format!("specification {{\n  element box {{\n    style {{\n      {more}|\n    }}\n  }}\n}}"))
     };
     assert_eq!(style(""), STYLE);
-    assert_eq!(style("shape "), SHAPES);
-    assert_eq!(style("shape per"), SHAPES);
+    assert_eq!(style("shape "), Shape::NAMES);
+    assert_eq!(style("shape per"), Shape::NAMES);
+    assert!(style("shape ").contains(&"cylinder".to_string()));
     assert_eq!(style("border "), ["solid", "dashed", "dotted", "none"]);
-    assert_eq!(style("size "), SIZES);
+    assert_eq!(style("size "), ["xsmall", "small", "medium", "large", "xlarge"]);
     assert_eq!(style("multiple "), ["true", "false"]);
-    assert_eq!(style("shape person; iconPosition "), SIDES);
+    assert_eq!(style("shape person; iconPosition "), ["left", "right", "top", "bottom"]);
     // The theme's colors, then the specification's.
     let colors = labels(&with("    api", "    style { color | }"));
     assert_eq!(colors.len(), 12);
     assert_eq!(colors.last().unwrap(), "brand");
     assert_eq!(labels(&with("  view index", "  view v { autoLayout | }")), DIRECTIONS);
-    assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { head | }")), ARROWS);
+    assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { head | }")), Arrow::NAMES);
+    assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { line | }")), ["solid", "dashed", "dotted"]);
     let relation = labels(&with("  shop.api", "  shop.api -> bank {\n    |\n  }"));
     assert!(relation.contains(&"technology".into()) && relation.contains(&"line".into()), "{relation:?}");
     assert!(!relation.contains(&"shop".into()));
@@ -158,7 +160,7 @@ fn nothing_is_suggested_in_words_of_ones_own() {
 
 #[test]
 fn every_word_suggested_is_one_the_coloring_knows() {
-    use crate::tokens::{KEYWORDS, PROPERTIES, VALUES};
+    use crate::tokens::{KEYWORDS, PROPERTIES, is_value};
     let places = [
         "|".to_string(),
         "specification {\n  |\n}".into(),
@@ -190,7 +192,7 @@ fn every_word_suggested_is_one_the_coloring_knows() {
                 CompletionKind::Keyword | CompletionKind::Property | CompletionKind::Value => {
                     KEYWORDS.contains(&word)
                         || PROPERTIES.contains(&word)
-                        || VALUES.contains(&word)
+                        || is_value(word)
                         || !c.detail.is_empty()
                 }
                 _ => true,

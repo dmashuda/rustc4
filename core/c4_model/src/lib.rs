@@ -10,14 +10,16 @@ mod ast;
 mod lexer;
 mod model;
 mod parser;
+mod style;
 mod view;
 
 pub use ast::{Direction, Rank};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use model::{
-    Arrow, Diagnostic, Element, ElementStyle, IconPosition, Kind, Line, Model, Origin, Reference, Relation,
-    RelationStyle, Severity, Shape, Size, Source, Target, Tree, View, Workspace, load,
+    Diagnostic, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree, View,
+    Workspace, load,
 };
+pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
 pub use view::{ComputedView, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
 /// `#rrggbb` or `#rgb` as red, green and blue.

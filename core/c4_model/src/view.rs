@@ -8,9 +8,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{Condition, Direction, ElementExpr, Predicate, Rank, RelExpr, StyleProps, ViewRule, Whose};
-use crate::model::{
-    Arrow, ElementStyle, IconPosition, Line, Model, Relation, RelationStyle, Shape, Size, Tree, View,
+use crate::ast::{Condition, Direction, ElementExpr, Rank, Ref, RelExpr, Whose};
+use crate::model::{Model, Relation, Tree, View};
+use crate::style::{
+    Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
 };
 
 #[derive(Debug, Clone)]
@@ -135,6 +136,77 @@ pub struct ViewRank {
     pub nodes: Vec<String>,
 }
 
+/// A rule of a view as the model keeps it: what is written
+/// (`ast::ViewRule`), with what each `style { }` and `with { }` says
+/// already read. The names in it are found when the view is computed.
+#[derive(Debug, Clone)]
+pub(crate) enum Rule {
+    Include(Vec<Predicate>),
+    Exclude(Vec<Predicate>),
+    Style {
+        targets: Vec<ElementExpr>,
+        style: ElementPatch,
+    },
+    AutoLayout {
+        direction: Direction,
+        rank_gap: Option<f64>,
+        node_gap: Option<f64>,
+    },
+    Rank {
+        rank: Rank,
+        targets: Vec<Ref>,
+    },
+    /// A frame around what `rules` include: its looks are `style`.
+    Group {
+        title: Option<String>,
+        style: ElementPatch,
+        rules: Vec<Rule>,
+    },
+    /// The rules a `global` block gave that name, here.
+    Global {
+        name: String,
+        style: bool,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Predicate {
+    Element {
+        expr: ElementExpr,
+        cond: Option<Condition>,
+        /// `with { }`, if it says anything.
+        with: Option<ElementWith>,
+    },
+    Relation {
+        rel: RelExpr,
+        cond: Option<Condition>,
+        with: Option<RelationWith>,
+    },
+}
+
+/// What `include a with { }` says of the boxes it names, in just that view.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ElementWith {
+    pub look: ElementPatch,
+    pub title: Option<String>,
+    /// What the box says under its title: `description`, or `summary`.
+    pub description: Option<String>,
+    pub technology: Option<String>,
+    pub notation: Option<String>,
+    /// As written: there may be no such view.
+    pub navigate_to: Option<String>,
+}
+
+/// What `include a -> b with { }` says of the lines it draws.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RelationWith {
+    pub look: RelationPatch,
+    pub title: Option<String>,
+    pub technology: Option<String>,
+    pub notation: Option<String>,
+    pub navigate_to: Option<String>,
+}
+
 /// One relationship rule from an `exclude`, with its elements resolved.
 enum RelFilter {
     Incoming(Vec<usize>),
@@ -158,18 +230,20 @@ struct Computing<'a> {
     group_of: Vec<Option<usize>>,
     /// What the last `include` showed, whether or not it was showing.
     touched: Vec<usize>,
-    overrides: BTreeMap<usize, StyleProps>,
+    /// What each `include x with { }` said of an element, in the order
+    /// written.
+    overrides: BTreeMap<usize, Vec<&'a ElementWith>>,
     /// Each with its `where`, if it had one.
     excluded: Vec<(RelFilter, Option<Condition>)>,
     /// From `include a -> b with { }`: which relationships, and what is
     /// said of the lines that draw them, in the order written.
-    restyled: Vec<(RelFilter, Option<Condition>, StyleProps)>,
+    restyled: Vec<(RelFilter, Option<Condition>, &'a RelationWith)>,
 }
 
 /// A `group` of a view.
 struct Frame<'a> {
     title: &'a str,
-    style: &'a StyleProps,
+    style: &'a ElementPatch,
     /// The group it is written in.
     parent: Option<usize>,
 }
@@ -205,20 +279,14 @@ impl Model {
 
     /// The rules of a view: what its `views` block says of every view,
     /// then its own, each with those it inherits first.
-    fn rules_of<'a>(&'a self, view: &'a View) -> Vec<&'a ViewRule> {
+    fn rules_of<'a>(&'a self, view: &'a View) -> Vec<&'a Rule> {
         let mut rules = Vec::new();
         self.collect_rules(view, true, 0, &mut rules);
         self.collect_rules(view, false, 0, &mut rules);
         rules
     }
 
-    fn collect_rules<'a>(
-        &'a self,
-        view: &'a View,
-        shared: bool,
-        depth: usize,
-        rules: &mut Vec<&'a ViewRule>,
-    ) {
+    fn collect_rules<'a>(&'a self, view: &'a View, shared: bool, depth: usize, rules: &mut Vec<&'a Rule>) {
         if depth < 16
             && let Some((base, _)) = &view.extends
             && let Some(base) = self.view_def(base)
@@ -228,7 +296,7 @@ impl Model {
         for rule in if shared { &view.shared } else { &view.rules } {
             match rule {
                 // What a `global` block named, in its place.
-                ViewRule::Global { name, style, .. } => {
+                Rule::Global { name, style } => {
                     rules.extend(self.globals.get(&(*style, name.clone())).into_iter().flatten());
                 }
                 _ => rules.push(rule),
@@ -237,9 +305,9 @@ impl Model {
     }
 
     /// One rule that says what is in the view, in a group or not.
-    fn apply<'a>(&'a self, c: &mut Computing<'a>, rule: &'a ViewRule, group: Option<usize>) {
+    fn apply<'a>(&'a self, c: &mut Computing<'a>, rule: &'a Rule, group: Option<usize>) {
         match rule {
-            ViewRule::Include(predicates) => {
+            Rule::Include(predicates) => {
                 for predicate in predicates {
                     let before = c.visible.clone();
                     c.touched.clear();
@@ -254,7 +322,7 @@ impl Model {
                     }
                 }
             }
-            ViewRule::Exclude(predicates) => {
+            Rule::Exclude(predicates) => {
                 predicates.iter().for_each(|p| c.exclude(p));
                 // Included again, it is in the group that does so.
                 for i in 0..c.visible.len() {
@@ -263,7 +331,7 @@ impl Model {
                     }
                 }
             }
-            ViewRule::Group { title, style, rules } => {
+            Rule::Group { title, style, rules } => {
                 let index = c.groups.len();
                 c.groups.push(Frame { title: title.as_deref().unwrap_or_default(), style, parent: group });
                 for rule in rules {
@@ -271,7 +339,7 @@ impl Model {
                 }
             }
             // In a group: the predicates a `global` block named.
-            ViewRule::Global { name, style: false, .. } => {
+            Rule::Global { name, style: false } => {
                 for rule in self.globals.get(&(false, name.clone())).into_iter().flatten() {
                     self.apply(c, rule, group);
                 }
@@ -345,7 +413,7 @@ impl Model {
             let frame = &c.groups[g];
             let mut style =
                 ElementStyle { color: "gray".into(), border: Line::Dashed, ..ElementStyle::default() };
-            apply_style(self, frame.style, &mut style);
+            frame.style.apply(&mut style);
             let parent = match frame.parent {
                 Some(p) if drawn[p] && anchor[p] == anchor[g] => Some(id(p)),
                 _ => anchor[g].map(|a| tree.elements[a].fqn.clone()),
@@ -432,13 +500,11 @@ impl Model {
         let (mut rank_gap, mut node_gap) = (None, None);
         for rule in &rules {
             match rule {
-                ViewRule::AutoLayout { direction: d, rank_gap: r, node_gap: n } => {
+                Rule::AutoLayout { direction: d, rank_gap: r, node_gap: n } => {
                     (direction, rank_gap, node_gap) = (*d, *r, *n);
                 }
-                ViewRule::Include(_) | ViewRule::Exclude(_) | ViewRule::Group { .. } => {
-                    self.apply(&mut c, rule, None)
-                }
-                ViewRule::Style { .. } | ViewRule::Global { .. } | ViewRule::Rank { .. } => {}
+                Rule::Include(_) | Rule::Exclude(_) | Rule::Group { .. } => self.apply(&mut c, rule, None),
+                Rule::Style { .. } | Rule::Global { .. } | Rule::Rank { .. } => {}
             }
         }
 
@@ -500,10 +566,10 @@ impl Model {
             };
             // Style rules in order, then what `include x with { }` said.
             for rule in &rules {
-                if let ViewRule::Style { targets, style: props } = rule
+                if let Rule::Style { targets, style: props } = rule
                     && targets.iter().any(|t| c.matches(t, i))
                 {
-                    apply_style(self, props, &mut style);
+                    props.apply(&mut style);
                 }
             }
             // What a style says it is, over what its kind does; what
@@ -511,19 +577,19 @@ impl Model {
             if let Some(notation) = &style.notation {
                 node.notation = notation.clone();
             }
-            if let Some(props) = c.overrides.get(&i) {
-                apply_style(self, props, &mut style);
-                for (key, value, _) in &props.0 {
-                    match key.as_str() {
-                        "title" => node.title = value.clone(),
-                        "description" | "summary" => node.description = value.clone(),
-                        "technology" => node.technology = value.clone(),
-                        "notation" => node.notation = value.clone(),
-                        "navigateTo" if self.view_def(value).is_some() => {
-                            node.navigate_to = Some(value.clone())
-                        }
-                        _ => {}
+            for with in c.overrides.get(&i).into_iter().flatten() {
+                with.look.apply(&mut style);
+                let said = |words: &Option<String>, had: &mut String| {
+                    if let Some(words) = words {
+                        had.clone_from(words);
                     }
+                };
+                said(&with.title, &mut node.title);
+                said(&with.description, &mut node.description);
+                said(&with.technology, &mut node.technology);
+                said(&with.notation, &mut node.notation);
+                if let Some(to) = with.navigate_to.as_ref().filter(|id| self.view_def(id).is_some()) {
+                    node.navigate_to = Some(to.clone());
                 }
             }
             node.shape = style.shape;
@@ -624,8 +690,7 @@ impl Model {
                 .iter()
                 .find(|r| Some(r.source) == source && Some(r.target) == target)
                 .unwrap_or(&rels[0]);
-            let RelationStyle { color, line, head, tail } = lead.style.clone();
-            (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
+            let mut style = lead.style.clone();
             edge.notation = lead.notation.clone();
             // Where the one drawn goes, or else the first that goes anywhere.
             edge.navigate_to = std::iter::once(lead)
@@ -648,38 +713,31 @@ impl Model {
                 edge.technology = rels[0].technology.clone();
             }
             // Then what the view says of this line: `include a -> b with { }`.
-            for (filter, cond, props) in &c.restyled {
+            for (filter, cond, with) in &c.restyled {
                 if !rels.iter().any(|rel| c.filter_takes(filter, cond.as_ref(), rel)) {
                     continue;
                 }
-                for (key, value, _) in &props.0 {
-                    match key.as_str() {
-                        "title" => edge.label = value.trim().to_string(),
-                        "technology" => edge.technology = value.trim().to_string(),
-                        "notation" => edge.notation = value.trim().to_string(),
-                        "navigateTo" if goes(value) => edge.navigate_to = Some(value.clone()),
-                        "color"
-                            if crate::model::THEME_COLORS.contains(&value.as_str())
-                                || self.colors.contains_key(value) =>
-                        {
-                            edge.color = value.clone();
-                        }
-                        // A relationship always has a line.
-                        "line" => {
-                            edge.line = Line::parse(value).filter(|l| *l != Line::None).unwrap_or(edge.line)
-                        }
-                        "head" => edge.head = Arrow::parse(value).unwrap_or(edge.head),
-                        "tail" => edge.tail = Arrow::parse(value).unwrap_or(edge.tail),
-                        _ => {}
+                with.look.apply(&mut style);
+                let said = |words: &Option<String>, had: &mut String| {
+                    if let Some(words) = words {
+                        had.clone_from(words);
                     }
+                };
+                said(&with.title, &mut edge.label);
+                said(&with.technology, &mut edge.technology);
+                said(&with.notation, &mut edge.notation);
+                if let Some(to) = with.navigate_to.as_ref().filter(|id| goes(id)) {
+                    edge.navigate_to = Some(to.clone());
                 }
             }
+            let RelationStyle { color, line, head, tail } = style;
+            (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
         }
 
         // What `rank` names, as far as it is still in the view.
         let mut ranks: Vec<ViewRank> = Vec::new();
         for rule in &rules {
-            let ViewRule::Rank { rank, targets } = rule else { continue };
+            let Rule::Rank { rank, targets } = rule else { continue };
             let mut named: Vec<String> = Vec::new();
             for target in targets {
                 let Some(i) = c.find(target).filter(|&i| c.visible[i]) else { continue };
@@ -718,60 +776,8 @@ fn nodes_have_child(ids: &[String], shown: &[usize], model: &Tree, id: &str) -> 
     shown.iter().any(|&other| model.is_ancestor(me, other))
 }
 
-/// Style keys only; anything unknown was reported when the model was built.
-fn apply_style(model: &Model, props: &StyleProps, style: &mut ElementStyle) {
-    for (key, value, span) in &props.0 {
-        match key.as_str() {
-            "shape" => {
-                style.shape = match value.as_str() {
-                    "person" => Shape::Person,
-                    "browser" => Shape::Browser,
-                    "mobile" => Shape::Mobile,
-                    "cylinder" => Shape::Cylinder,
-                    "storage" => Shape::Storage,
-                    "queue" => Shape::Queue,
-                    "component" => Shape::Component,
-                    "document" => Shape::Document,
-                    "bucket" => Shape::Bucket,
-                    "agent" => Shape::Agent,
-                    "rectangle" => Shape::Rectangle,
-                    _ => style.shape,
-                }
-            }
-            "color"
-                if crate::model::THEME_COLORS.contains(&value.as_str())
-                    || model.colors.contains_key(value) =>
-            {
-                style.color = value.clone();
-            }
-            "border" => style.border = Line::parse(value).unwrap_or(style.border),
-            "opacity" => {
-                if let Ok(n) = value.trim_end_matches('%').parse::<f64>() {
-                    style.opacity = (n / 100.0).clamp(0.0, 1.0);
-                }
-            }
-            "size" => style.size = Size::parse(value).unwrap_or(style.size),
-            "padding" => style.padding = Size::parse(value).unwrap_or(style.padding),
-            "textSize" => style.text_size = Size::parse(value).unwrap_or(style.text_size),
-            "multiple" => style.multiple = value == "true",
-            // What it is was worked out, and any trouble with it reported,
-            // when the model was built.
-            "icon" if value == "none" => style.icon = None,
-            "icon" => {
-                if let Some(href) = model.icons.get(&(span.file, value.clone())) {
-                    style.icon = Some(href.clone());
-                }
-            }
-            "notation" => style.notation = Some(value.trim().to_string()),
-            "iconSize" => style.icon_size = Size::parse(value).or(style.icon_size),
-            "iconPosition" => style.icon_position = IconPosition::parse(value).unwrap_or(style.icon_position),
-            _ => {}
-        }
-    }
-}
-
-impl Computing<'_> {
-    fn find(&self, reference: &crate::ast::Ref) -> Option<usize> {
+impl<'a> Computing<'a> {
+    fn find(&self, reference: &Ref) -> Option<usize> {
         self.model.resolve(&reference.parts, self.scope)
     }
 
@@ -937,7 +943,7 @@ impl Computing<'_> {
         })
     }
 
-    fn include(&mut self, predicate: &Predicate) {
+    fn include(&mut self, predicate: &'a Predicate) {
         match predicate {
             Predicate::Element { expr, cond, with } => {
                 for i in self.elements(expr) {
@@ -953,15 +959,15 @@ impl Computing<'_> {
                         self.implicit[named] = true;
                     }
                     self.mark(i);
-                    if !with.0.is_empty() {
-                        self.overrides.entry(i).or_default().0.extend(with.0.iter().cloned());
+                    if let Some(with) = with {
+                        self.overrides.entry(i).or_default().push(with);
                     }
                 }
             }
-            Predicate::Relation(rel, cond, with) => {
-                if !with.0.is_empty() {
+            Predicate::Relation { rel, cond, with } => {
+                if let Some(with) = with {
                     let filter = self.rel_filter(rel);
-                    self.restyled.push((filter, cond.clone(), with.clone()));
+                    self.restyled.push((filter, cond.clone(), with));
                 }
                 let cond = cond.as_ref();
                 let (expr, incoming, outgoing) = match rel {
@@ -1022,7 +1028,7 @@ impl Computing<'_> {
                     }
                 }
             }
-            Predicate::Relation(rel, cond, _) => {
+            Predicate::Relation { rel, cond, .. } => {
                 let filter = self.rel_filter(rel);
                 self.excluded.push((filter, cond.clone()));
             }

@@ -1800,3 +1800,41 @@ views {
     assert_eq!(goes("flow"), ["a->b#1 -", "b->a#2 -", "b->c#3 index"]);
     assert_eq!(goes("again"), ["a->b#1 flow"]);
 }
+
+#[test]
+fn what_a_view_says_wrongly_of_a_look_is_reported_and_not_drawn() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box }
+model {
+  a = box { style { opacity 40%; multiple true } }
+  b = box
+  a -> b
+}
+views {
+  view v {
+    include * with { color red }
+    include a -> b with { head crow; line none }
+    style a { opacity 150%; multiple maybe; shape queue }
+    style b { color pink }
+  }
+}"
+        .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        [
+            "10:A relationship always has a line: use solid, dashed or dotted.",
+            "11:'150%' is not an opacity: use 0% to 100%.",
+            "11:'maybe' is not true or false: write 'multiple true'.",
+            "12:Unknown color 'pink'. Use one of primary, secondary, muted, slate, blue, indigo, sky, red, gray, green, amber, or define it: specification { color pink #rrggbb }.",
+        ]
+    );
+    // What was read is drawn; what was not leaves things as they were.
+    let view = ws.model.compute_view("v").unwrap();
+    let a = view.nodes.iter().find(|n| n.id == "a").unwrap();
+    assert_eq!((a.shape, a.opacity, a.multiple, a.color.as_str()), (crate::Shape::Queue, 0.4, true, "red"));
+    assert_eq!(view.nodes.iter().find(|n| n.id == "b").unwrap().color, "red");
+    assert_eq!((view.edges[0].head, view.edges[0].line), (Arrow::Crow, crate::Line::Dashed));
+}
