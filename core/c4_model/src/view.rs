@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::ast::{Condition, Direction, ElementExpr, Predicate, Rank, RelExpr, StyleProps, ViewRule, Whose};
 use crate::model::{
-    Arrow, ElementStyle, IconPosition, Line, Model, Relation, RelationStyle, Shape, Size, View,
+    Arrow, ElementStyle, IconPosition, Line, Model, Relation, RelationStyle, Shape, Size, Tree, View,
 };
 
 #[derive(Debug, Clone)]
@@ -83,6 +83,9 @@ pub struct ComputedView {
     pub dynamic: bool,
     /// To be drawn as a sequence rather than a diagram.
     pub sequence: bool,
+    /// A deployment view: its nodes and the relationships of its lines are
+    /// those of [`Model::deployment`].
+    pub deployment: bool,
     /// Parents before their children.
     pub nodes: Vec<ViewNode>,
     pub edges: Vec<ViewEdge>,
@@ -105,9 +108,14 @@ enum RelFilter {
 }
 
 struct Computing<'a> {
-    model: &'a Model,
+    /// What the view is of: the elements, or the deployment model.
+    model: &'a Tree,
+    deployment: bool,
     scope: Option<usize>,
     visible: Vec<bool>,
+    /// In a deployment view, nodes named only for what is inside them
+    /// (`prod.**`): shown if that makes a box around more than one thing.
+    implicit: Vec<bool>,
     overrides: BTreeMap<usize, StyleProps>,
     /// Each with its `where`, if it had one.
     excluded: Vec<(RelFilter, Option<Condition>)>,
@@ -180,10 +188,13 @@ impl Model {
 
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
         let view = self.view_def(id)?;
+        let tree = if view.deployment { &self.deployment } else { &self.logical };
         let mut c = Computing {
-            model: self,
+            model: tree,
+            deployment: view.deployment,
             scope: view.of,
-            visible: vec![false; self.elements.len()],
+            visible: vec![false; tree.elements.len()],
+            implicit: vec![false; tree.elements.len()],
             overrides: BTreeMap::new(),
             excluded: Vec::new(),
             restyled: Vec::new(),
@@ -203,6 +214,10 @@ impl Model {
             }
         }
 
+        if view.deployment {
+            c.show_implicit(view.include_ancestors);
+        }
+
         // Whatever a step is between is there, whatever else was said.
         for step in &view.steps {
             c.visible[step.source] = true;
@@ -210,23 +225,23 @@ impl Model {
         }
 
         // Nodes, in the model's order (parents first).
-        let shown: Vec<usize> = (0..self.elements.len()).filter(|&i| c.visible[i]).collect();
+        let shown: Vec<usize> = (0..tree.elements.len()).filter(|&i| c.visible[i]).collect();
         let nearest_shown = |mut i: usize| -> Option<usize> {
             loop {
                 if c.visible[i] {
                     return Some(i);
                 }
-                i = self.elements[i].parent?;
+                i = tree.elements[i].parent?;
             }
         };
         let mut nodes: Vec<ViewNode> = Vec::new();
         for &i in &shown {
-            let el = &self.elements[i];
+            let el = &tree.elements[i];
             let parent = el.parent.and_then(nearest_shown);
             let mut style = el.style.clone();
             let mut node = ViewNode {
                 id: el.fqn.clone(),
-                parent: parent.map(|p| self.elements[p].fqn.clone()),
+                parent: parent.map(|p| tree.elements[p].fqn.clone()),
                 kind: el.kind.clone(),
                 title: el.title.clone(),
                 description: el.summary_or_description().to_string(),
@@ -245,10 +260,12 @@ impl Model {
                 icon_size: style.size,
                 icon_position: style.icon_position,
                 group: false,
+                // A view is of an element: nothing is a view of a node.
                 navigate_to: self
                     .views
                     .iter()
                     .chain(&self.generated_views)
+                    .filter(|_| !view.deployment)
                     .find(|v| v.of == Some(i) && v.id != view.id)
                     .map(|v| v.id.clone()),
             };
@@ -293,22 +310,22 @@ impl Model {
         }
         let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
         for node in &mut nodes {
-            node.group = nodes_have_child(&ids, &shown, self, &node.id);
+            node.group = nodes_have_child(&ids, &shown, tree, &node.id);
         }
 
         // Edges: each relationship, lifted to what is showing.
         let mut edges: Vec<ViewEdge> = Vec::new();
         let mut by_ends: BTreeMap<(usize, usize), usize> = BTreeMap::new();
         for step in &view.steps {
-            let (s, t) = (&self.elements[step.source].fqn, &self.elements[step.target].fqn);
-            let relations = (0..self.relations.len())
+            let (s, t) = (&tree.elements[step.source].fqn, &tree.elements[step.target].fqn);
+            let relations = (0..tree.relations.len())
                 .filter(|&r| {
-                    let rel = &self.relations[r];
+                    let rel = &tree.relations[r];
                     if step.source == step.target {
                         return rel.source == step.source && rel.target == step.target;
                     }
-                    self.is_ancestor_or_self(step.source, rel.source)
-                        && self.is_ancestor_or_self(step.target, rel.target)
+                    tree.is_ancestor_or_self(step.source, rel.source)
+                        && tree.is_ancestor_or_self(step.target, rel.target)
                 })
                 .collect();
             let RelationStyle { color, line, head, tail } = step.style.clone();
@@ -332,19 +349,19 @@ impl Model {
                 notation: step.notation.clone(),
             });
         }
-        let lifted = if view.dynamic { &[][..] } else { &self.relations[..] };
+        let lifted = if view.dynamic { &[][..] } else { &tree.relations[..] };
         for (r, rel) in lifted.iter().enumerate() {
             let (Some(source), Some(target)) = (nearest_shown(rel.source), nearest_shown(rel.target)) else {
                 continue;
             };
-            if self.is_ancestor_or_self(source, target) || self.is_ancestor(target, source) {
+            if tree.is_ancestor_or_self(source, target) || tree.is_ancestor(target, source) {
                 continue;
             }
             if c.excluded.iter().any(|(f, cond)| c.filter_takes(f, cond.as_ref(), rel)) {
                 continue;
             }
             let index = *by_ends.entry((source, target)).or_insert_with(|| {
-                let (s, t) = (&self.elements[source].fqn, &self.elements[target].fqn);
+                let (s, t) = (&tree.elements[source].fqn, &tree.elements[target].fqn);
                 edges.push(ViewEdge {
                     id: format!("{s}->{t}"),
                     source: s.clone(),
@@ -365,10 +382,10 @@ impl Model {
             edges[index].relations.push(r);
         }
         for edge in edges.iter_mut().filter(|e| e.step.is_empty()) {
-            let rels: Vec<_> = edge.relations.iter().map(|&r| &self.relations[r]).collect();
+            let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
             // Drawn like the relationship written between exactly these two,
             // if there is one; otherwise like the first.
-            let (source, target) = (self.index_of(&edge.source), self.index_of(&edge.target));
+            let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
             let lead = rels
                 .iter()
                 .find(|r| Some(r.source) == source && Some(r.target) == target)
@@ -425,7 +442,7 @@ impl Model {
             let mut named: Vec<String> = Vec::new();
             for target in targets {
                 let Some(i) = c.find(target).filter(|&i| c.visible[i]) else { continue };
-                let id = &self.elements[i].fqn;
+                let id = &tree.elements[i].fqn;
                 if !named.contains(id) {
                     named.push(id.clone());
                 }
@@ -445,13 +462,14 @@ impl Model {
             ranks,
             dynamic: view.dynamic,
             sequence: view.dynamic && view.sequence,
+            deployment: view.deployment,
             nodes,
             edges,
         })
     }
 }
 
-fn nodes_have_child(ids: &[String], shown: &[usize], model: &Model, id: &str) -> bool {
+fn nodes_have_child(ids: &[String], shown: &[usize], model: &Tree, id: &str) -> bool {
     let Some(me) = model.index_of(id) else { return false };
     debug_assert_eq!(ids.len(), shown.len());
     shown.iter().any(|&other| model.is_ancestor(me, other))
@@ -510,6 +528,37 @@ impl Computing<'_> {
         self.model.resolve(&reference.parts, self.scope)
     }
 
+    /// In a deployment view, where things are is the point: a node named
+    /// only for what is inside it (`include prod.*`) is shown as well if
+    /// it then holds two things that show, or holds one and has another
+    /// beside it; with `includeAncestors true`, every node around anything
+    /// that shows is.
+    fn show_implicit(&mut self, ancestors: bool) {
+        let model = self.model;
+        let before = self.visible.clone();
+        let holds_shown =
+            |i: usize| (0..model.elements.len()).any(|j| before[j] && model.is_ancestor_or_self(i, j));
+        for (i, shown) in before.iter().enumerate() {
+            if *shown {
+                continue;
+            }
+            if ancestors {
+                self.visible[i] = holds_shown(i);
+                continue;
+            }
+            if !self.implicit[i] {
+                continue;
+            }
+            let inside = model.elements[i].children.iter().filter(|&&c| holds_shown(c)).count();
+            let beside = match model.elements[i].parent {
+                Some(p) => model.elements[p].children.iter().any(|&s| s != i && holds_shown(s)),
+                None => (0..model.elements.len())
+                    .any(|s| s != i && model.elements[s].parent.is_none() && holds_shown(s)),
+            };
+            self.visible[i] = inside >= 2 || (inside == 1 && beside);
+        }
+    }
+
     fn descendants(&self, of: usize) -> Vec<usize> {
         (0..self.model.elements.len()).filter(|&i| self.model.is_ancestor(of, i)).collect()
     }
@@ -523,6 +572,20 @@ impl Computing<'_> {
                     let mut out = vec![scope];
                     out.extend(&model.elements[scope].children);
                     out.extend(self.neighbours(scope, true, true, None));
+                    out
+                }
+                // Of a deployment: each node at the top, and what is in it,
+                // unless that is one instance and nothing else.
+                None if self.deployment => {
+                    let mut out = Vec::new();
+                    for (i, el) in model.elements.iter().enumerate().filter(|(_, e)| e.parent.is_none()) {
+                        out.push(i);
+                        let one_instance =
+                            matches!(el.children[..], [c] if model.elements[c].instance_of.is_some());
+                        if !one_instance {
+                            out.extend(&el.children);
+                        }
+                    }
                     out
                 }
                 None => (0..model.elements.len()).filter(|&i| model.elements[i].parent.is_none()).collect(),
@@ -633,6 +696,14 @@ impl Computing<'_> {
                 for i in self.elements(expr) {
                     if cond.as_ref().is_some_and(|cond| !self.element_holds(cond, i)) {
                         continue;
+                    }
+                    // The node named for what is in it may be drawn around
+                    // them: see `show_implicit`.
+                    if self.deployment
+                        && let ElementExpr::Children(r) | ElementExpr::Descendants(r) = expr
+                        && let Some(named) = self.find(r)
+                    {
+                        self.implicit[named] = true;
                     }
                     self.visible[i] = true;
                     if !with.0.is_empty() {

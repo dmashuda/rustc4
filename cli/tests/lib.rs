@@ -52,14 +52,14 @@ pub(crate) fn scratch(name: &str) -> PathBuf {
 fn checks_and_lists() {
     assert_eq!(
         rustc4(&["check", "examples/shop.c4"]),
-        (0, "ok: 14 elements, 15 relationships, 6 views\n".into(), String::new())
+        (0, "ok: 14 elements, 15 relationships, 7 views\n".into(), String::new())
     );
     // The other example: LikeC4's own "Big Bank", as LikeC4 writes it.
     assert_eq!(rustc4(&["check", "examples/bigbank.c4"]).1, "ok: 19 elements, 26 relationships, 9 views\n");
     let (code, out, _) = rustc4(&["views", "examples/shop.c4"]);
     assert_eq!(code, 0);
     assert_eq!(out.lines().next(), Some("index\tLandscape"));
-    assert_eq!(out.lines().count(), 6);
+    assert_eq!(out.lines().count(), 7);
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn exports_every_view_in_each_format() {
     let out_dir = dir.to_str().unwrap();
     let (code, out, err) = rustc4(&["export", "svg", "examples/shop.c4", "-o", out_dir]);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert_eq!(out.lines().count(), 6);
+    assert_eq!(out.lines().count(), 7);
     let svg = std::fs::read_to_string(dir.join("shop.svg")).unwrap();
     assert!(svg.starts_with("<svg ") && svg.contains("Storefront"));
 
@@ -126,7 +126,7 @@ fn builds_a_site() {
     let dir = scratch("site");
     let (code, out, err) = rustc4(&["build", "examples/shop.c4", "-o", dir.to_str().unwrap()]);
     assert_eq!((code, err.as_str()), (0, ""));
-    assert!(out.ends_with(": 11 files, 6 views\n"), "{out}");
+    assert!(out.ends_with(": 12 files, 7 views\n"), "{out}");
     for file in [
         "index.html",
         "style.css",
@@ -158,7 +158,7 @@ fn says_what_is_wrong_with_the_command() {
     assert_eq!(code, 2);
     assert_eq!(
         err,
-        "rustc4: there is no view 'nope' (there are: index, shop, api, orders, checkout, checkoutSequence)\n"
+        "rustc4: there is no view 'nope' (there are: index, shop, api, orders, checkout, checkoutSequence, production)\n"
     );
     assert_eq!(rustc4(&["frobnicate"]).2, "rustc4: unknown command 'frobnicate' (try --help)\n");
 }
@@ -182,7 +182,7 @@ fn bundles_and_answers_questions() {
     assert!(out.ends_with("all.json: 2 files\n"), "{out}");
     // The bundle reads back as the model it was made from.
     let (_, out, _) = rustc4(&["check", bundle.to_str().unwrap()]);
-    assert_eq!(out, "ok: 15 elements, 16 relationships, 6 views\n");
+    assert_eq!(out, "ok: 15 elements, 16 relationships, 7 views\n");
     assert_eq!(
         rustc4(&["bundle", "examples/shop.c4"]).2,
         "rustc4: bundle needs somewhere to write: -o <file.json>\n"

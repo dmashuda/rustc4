@@ -16,6 +16,7 @@ pub fn parse(file: usize, text: &str) -> (File, Vec<ParseError>) {
         at: 0,
         errors: lex_errors.into_iter().map(|e| ParseError { span: e.span, message: e.message }).collect(),
         out: File::default(),
+        deploying: false,
     };
     p.file();
     p.errors.sort_by_key(|e| (e.span.line, e.span.col));
@@ -27,6 +28,8 @@ struct Parser {
     at: usize,
     errors: Vec<ParseError>,
     out: File,
+    /// Inside a `deployment { }` block, where `instanceOf` means something.
+    deploying: bool,
 }
 
 /// An error already recorded; the caller only has to recover.
@@ -201,6 +204,15 @@ impl Parser {
                         self.out.model.append(&mut items);
                         r
                     }
+                    "deployment" => {
+                        self.next();
+                        let mut items = Vec::new();
+                        self.deploying = true;
+                        let r = self.block(|p| p.model_item(&mut items));
+                        self.deploying = false;
+                        self.out.deployment.append(&mut items);
+                        r
+                    }
                     "views" => {
                         self.next();
                         self.opt_string();
@@ -227,7 +239,7 @@ impl Parser {
                         r
                     }
                     // `diff`: a change to the model that is only planned.
-                    "deployment" | "likec4lib" | "diff" => {
+                    "likec4lib" | "diff" => {
                         self.next();
                         self.errors.push(ParseError {
                             span,
@@ -238,9 +250,9 @@ impl Parser {
                         }
                         self.skip_block()
                     }
-                    _ => self.unexpected("'specification', 'model' or 'views'"),
+                    _ => self.unexpected("'specification', 'model', 'deployment' or 'views'"),
                 },
-                _ => self.unexpected("'specification', 'model' or 'views'"),
+                _ => self.unexpected("'specification', 'model', 'deployment' or 'views'"),
             };
             if result.is_err() {
                 let before = self.at;
@@ -256,9 +268,9 @@ impl Parser {
 
     fn spec_item(&mut self) -> Res<()> {
         let span = self.span();
-        let word = self.ident("'element', 'relationship', 'tag' or 'color'")?;
+        let word = self.ident("'element', 'deploymentNode', 'relationship', 'tag' or 'color'")?;
         match word.as_str() {
-            "element" | "relationship" => {
+            "element" | "relationship" | "deploymentNode" => {
                 // Its span is where its name is written.
                 let span = self.span();
                 let mut kind =
@@ -303,23 +315,11 @@ impl Parser {
                         p.style_prop(&mut kind.style)
                     })?;
                 }
-                self.out.specs.push(if word == "element" {
-                    SpecItem::Element(kind)
-                } else {
-                    SpecItem::Relationship(kind)
+                self.out.specs.push(match word.as_str() {
+                    "element" => SpecItem::Element(kind),
+                    "deploymentNode" => SpecItem::Node(kind),
+                    _ => SpecItem::Relationship(kind),
                 });
-                Ok(())
-            }
-            // A kind of deployment node: part of the deployment model.
-            "deploymentNode" => {
-                self.errors.push(ParseError {
-                    span,
-                    message: "'deploymentNode' kinds are not supported yet; this one is ignored.".into(),
-                });
-                self.ident("a name for this kind")?;
-                if *self.peek() == Tok::LBrace {
-                    self.skip_block()?;
-                }
                 Ok(())
             }
             "tag" => {
@@ -358,8 +358,12 @@ impl Parser {
                 self.out.specs.push(SpecItem::Color { name, value, span });
                 Ok(())
             }
-            _ => self
-                .fail(span, format!("Expected 'element', 'relationship', 'tag' or 'color', found '{word}'.")),
+            _ => self.fail(
+                span,
+                format!(
+                    "Expected 'element', 'deploymentNode', 'relationship', 'tag' or 'color', found '{word}'."
+                ),
+            ),
         }
     }
 
@@ -471,6 +475,22 @@ impl Parser {
                     items.push(ModelItem::Extend { target, more });
                     return Ok(());
                 }
+                // `instanceOf a.b`: named after the element, where it is written.
+                if self.deploying && word == "instanceOf" && matches!(self.peek_at(1), Tok::Ident(_)) {
+                    let kind_span = self.span();
+                    self.next();
+                    let of = self.reference()?;
+                    let name = of.parts.last().expect("a reference has a part").clone();
+                    let span = *of.spans.last().expect("a reference has a part");
+                    items.push(ModelItem::Element(self.element(
+                        name,
+                        String::new(),
+                        span,
+                        kind_span,
+                        Some(of),
+                    )?));
+                    return Ok(());
+                }
                 match self.peek_at(1) {
                     Tok::Eq => {
                         // name = kind 'Title'
@@ -479,7 +499,14 @@ impl Parser {
                         self.next();
                         let kind_span = self.span();
                         let kind = self.ident("an element kind")?;
-                        items.push(ModelItem::Element(self.element(word, kind, span, kind_span)?));
+                        // name = instanceOf a.b
+                        if self.deploying && kind == "instanceOf" {
+                            let of = self.reference()?;
+                            let instance = self.element(word, String::new(), span, kind_span, Some(of))?;
+                            items.push(ModelItem::Element(instance));
+                            return Ok(());
+                        }
+                        items.push(ModelItem::Element(self.element(word, kind, span, kind_span, None)?));
                     }
                     Tok::Ident(_) => {
                         // kind name 'Title'
@@ -487,7 +514,7 @@ impl Parser {
                         self.next();
                         let span = self.span();
                         let name = self.ident("an element name")?;
-                        items.push(ModelItem::Element(self.element(name, word, span, kind_span)?));
+                        items.push(ModelItem::Element(self.element(name, word, span, kind_span, None)?));
                     }
                     Tok::Arrow | Tok::ArrowOpen | Tok::BiArrow | Tok::Dot => {
                         let source = self.reference()?;
@@ -512,8 +539,15 @@ impl Parser {
         }
     }
 
-    fn element(&mut self, name: String, kind: String, span: Span, kind_span: Span) -> Res<ElementDef> {
-        let mut el = ElementDef { name, kind, span, kind_span, ..Default::default() };
+    fn element(
+        &mut self,
+        name: String,
+        kind: String,
+        span: Span,
+        kind_span: Span,
+        instance_of: Option<Ref>,
+    ) -> Res<ElementDef> {
+        let mut el = ElementDef { name, kind, span, kind_span, instance_of, ..Default::default() };
         // Up to three strings: title, description, technology.
         el.title = self.opt_string();
         if el.title.is_some() {
@@ -718,18 +752,8 @@ impl Parser {
             self.next();
             return Ok(());
         }
-        if self.is_word("deployment") {
-            self.next();
-            self.errors.push(ParseError {
-                span,
-                message: "deployment views are not supported yet; this one is ignored.".into(),
-            });
-            while !matches!(self.peek(), Tok::LBrace | Tok::Eof) {
-                self.next();
-            }
-            return self.skip_block();
-        }
-        let dynamic = self.eat_word("dynamic");
+        let deployment = self.eat_word("deployment");
+        let dynamic = !deployment && self.eat_word("dynamic");
         if !self.eat_word("view") {
             return self.unexpected("'view'");
         }
@@ -747,7 +771,16 @@ impl Parser {
             dynamic,
             sequence: false,
             steps: Vec::new(),
+            deployment,
+            include_ancestors: false,
         };
+        if deployment {
+            view.id = Some(self.ident("a name for this deployment view")?);
+            self.block(|p| p.deployment_item(&mut view))?;
+            view.end = self.last_line();
+            self.out.views.push(view);
+            return Ok(());
+        }
         if dynamic {
             view.id = Some(self.ident("a name for this dynamic view")?);
             self.block(|p| p.dynamic_item(&mut view))?;
@@ -1001,6 +1034,27 @@ impl Parser {
     fn starts_step(&self) -> bool {
         matches!(self.peek(), Tok::Ident(_))
             && matches!(self.peek_at(1), Tok::Arrow | Tok::BackArrow | Tok::ArrowOpen | Tok::Dot)
+    }
+
+    /// What a deployment view holds: `includeAncestors`, and the same
+    /// rules as any view, about deployment nodes and instances.
+    fn deployment_item(&mut self, view: &mut ViewDef) -> Res<()> {
+        if self.is_word("includeAncestors") {
+            self.next();
+            self.eat(&Tok::Colon);
+            let at = self.span();
+            let value = self.ident("'true' or 'false'")?;
+            view.include_ancestors = match value.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return self
+                        .fail(at, format!("'{value}' is not true or false: write 'includeAncestors true'."));
+                }
+            };
+            return Ok(());
+        }
+        self.view_item(view)
     }
 
     /// What a dynamic view holds: steps, and the same `title`, `include`,

@@ -147,6 +147,16 @@ pub fn overview(model: &Model) -> String {
     if !top.is_empty() {
         out.push_str(&format!("\n\nTop level:\n{}", listed(top)));
     }
+    // Where it runs, if the model says: the deployment views show it.
+    let deployed = &model.deployment.elements;
+    if !deployed.is_empty() {
+        let instances = deployed.iter().filter(|e| e.instance_of.is_some()).count();
+        out.push_str(&format!(
+            "\n\nDeployment: {}, {}.",
+            plural(deployed.len() - instances, "node", "nodes"),
+            plural(instances, "deployed instance", "deployed instances"),
+        ));
+    }
     out
 }
 
@@ -306,9 +316,22 @@ pub fn element(model: &Model, asked: &str) -> Result<String, String> {
             .join(", "),
     );
     line("Metadata", el.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "));
+    // Where the deployment model puts it: each instance, by its full name.
+    line(
+        "Deployed as",
+        model
+            .deployment
+            .elements
+            .iter()
+            .filter(|d| d.instance_of == Some(i))
+            .map(|d| d.fqn.clone())
+            .collect::<Vec<_>>()
+            .join(", "),
+    );
     let views: Vec<String> = model
         .views
         .iter()
+        .filter(|v| !v.deployment)
         .filter(|v| model.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == el.fqn)))
         .map(|v| v.id.clone())
         .collect();
@@ -517,6 +540,9 @@ pub fn views(model: &Model) -> String {
             if v.dynamic {
                 line.push_str(" (dynamic: steps in order)");
             }
+            if v.deployment {
+                line.push_str(" (deployment: where things run)");
+            }
             if let Some(of) = v.of {
                 line.push_str(&format!(" (of {})", model.elements[of].fqn));
             }
@@ -542,6 +568,8 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let Some(view) = model.compute_view(id.trim()) else {
         return Err(format!("There is no view '{id}'. The views are:\n{}", views(model)));
     };
+    // A deployment view's boxes are nodes and instances, not elements.
+    let tree = model.tree_of(&view.id);
     let mut out = format!("{}: {}", view.id, view.title);
     if !view.description.is_empty() {
         out.push_str(&format!("\n{}", view.description.replace('\n', " ")));
@@ -558,12 +586,20 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
         if !node.technology.is_empty() {
             line.push_str(&format!(" [{}]", node.technology));
         }
+        if let Some(of) = tree.element(&node.id).and_then(|el| el.instance_of) {
+            line.push_str(&format!(" (instance of {})", model.elements[of].fqn));
+        }
         if let Some(closer) = &node.navigate_to {
             line.push_str(&format!(" (closer: view {closer})"));
         }
         lines.push(line);
     }
-    out.push_str(&format!("\n\n{}:\n{}", plural(view.nodes.len(), "element", "elements"), listed(lines)));
+    let (one, many) = if view.deployment {
+        ("deployment node or instance", "deployment nodes and instances")
+    } else {
+        ("element", "elements")
+    };
+    out.push_str(&format!("\n\n{}:\n{}", plural(view.nodes.len(), one, many), listed(lines)));
     let lines: Vec<String> = view
         .edges
         .iter()
@@ -586,7 +622,7 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
             let mut line = format!("- {} -> {}", edge.source, edge.target);
             // A line standing for several relationships: say each.
             let said: Vec<String> =
-                edge.relations.iter().map(|&r| says(&model.relations[r])).filter(|s| !s.is_empty()).collect();
+                edge.relations.iter().map(|&r| says(&tree.relations[r])).filter(|s| !s.is_empty()).collect();
             let mut unique = said.clone();
             unique.dedup();
             if !unique.is_empty() {

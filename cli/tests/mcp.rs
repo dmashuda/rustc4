@@ -52,7 +52,7 @@ fn the_handshake_and_the_list() {
 fn tools_answer_in_text() {
     let mut server = Server::new(vec![PathBuf::from("examples/shop.c4")]);
     let (text, failed) = tool(&mut server, "overview", json!({}));
-    assert!(!failed && text.starts_with("14 elements, 15 relationships, 6 views."), "{text}");
+    assert!(!failed && text.starts_with("14 elements, 15 relationships, 7 views."), "{text}");
     let (text, _) = tool(&mut server, "search", json!({ "query": "kafka" }));
     assert!(text.contains("shop.events (Order events, queue) [Kafka]"), "{text}");
     let (text, _) = tool(&mut server, "element", json!({ "name": "shop.events" }));

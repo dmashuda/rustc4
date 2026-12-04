@@ -197,3 +197,53 @@ fn a_hover_says_what_an_element_is() {
     assert_eq!(kind, "**system** · element kind\n\nA system of ours\n\n3 elements of this kind");
     assert!(hover(&ws, "a.c4", (8, 5)).is_none());
 }
+
+const DEPLOYED: &str = "specification {
+  element service
+  deploymentNode zone { notation 'A zone' }
+}
+model {
+  api = service 'API'
+}
+deployment {
+  zone eu 'Europe' {
+    instanceOf api
+    spare = instanceOf api
+  }
+  eu.spare -> eu.api
+}
+views {
+  deployment view where {
+    include eu.*
+  }
+}
+";
+
+#[test]
+fn a_deployment_is_outlined_and_navigated_like_the_model() {
+    let ws = workspace(DEPLOYED);
+    assert_eq!(ws.diagnostics, []);
+    let symbols = outline(&ws.model, "a.c4", DEPLOYED);
+    let names: Vec<_> = symbols.iter().map(|s| (s.name.as_str(), s.detail.as_str())).collect();
+    assert_eq!(names, [("api", "service · API"), ("eu", "zone · Europe"), ("where", "")]);
+    let inside: Vec<_> = symbols[1].children.iter().map(|s| (s.name.as_str(), s.selection)).collect();
+    assert_eq!(inside, [("api", r((10, 16), (10, 19))), ("spare", r((11, 5), (11, 10)))]);
+
+    let at = |line, col| definition(&ws, "a.c4", (line, col)).map(|l| l.range);
+    // A node's kind, to the specification; a node, to where it is written.
+    assert_eq!(at(9, 3), Some(r((3, 18), (3, 22))));
+    assert_eq!(at(13, 3), Some(r((9, 8), (9, 10))));
+    assert_eq!(at(17, 13), Some(r((9, 8), (9, 10))));
+    // A named instance is defined where it is named; what it is an
+    // instance of, in the model.
+    assert_eq!(at(13, 7), Some(r((11, 5), (11, 10))));
+    assert_eq!(at(11, 24), Some(r((6, 3), (6, 6))));
+    assert_eq!(at(10, 16), Some(r((6, 3), (6, 6))));
+
+    let node = hover(&ws, "a.c4", (13, 3)).unwrap().markdown;
+    assert_eq!(node, "**Europe** · zone\n\n`eu`\n\n2 elements inside");
+    let instance = hover(&ws, "a.c4", (13, 7)).unwrap().markdown;
+    assert_eq!(instance, "**API** · service\n\n`eu.spare` · instance of `api`\n\nUses 1 element");
+    let kind = hover(&ws, "a.c4", (9, 3)).unwrap().markdown;
+    assert_eq!(kind, "**zone** · deployment node kind\n\nA zone\n\n1 node of this kind");
+}

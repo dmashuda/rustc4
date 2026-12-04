@@ -6,6 +6,9 @@ pub use crate::lexer::Span;
 pub struct File {
     pub specs: Vec<SpecItem>,
     pub model: Vec<ModelItem>,
+    /// What `deployment { }` blocks hold: nodes, the instances deployed to
+    /// them, and relationships between those.
+    pub deployment: Vec<ModelItem>,
     pub views: Vec<ViewDef>,
     /// For each `views` block, the `style` rules written directly in it:
     /// they apply to every view in that block, and no other.
@@ -34,9 +37,15 @@ pub struct StyleProps(pub Vec<(String, String, Span)>);
 #[derive(Debug)]
 pub enum SpecItem {
     Element(KindDef),
+    /// `deploymentNode name { ... }`: a kind of node of the deployment model.
+    Node(KindDef),
     Relationship(KindDef),
     Tag,
-    Color { name: String, value: String, span: Span },
+    Color {
+        name: String,
+        value: String,
+        span: Span,
+    },
 }
 
 /// `element name { ... }` or `relationship name { ... }` in a
@@ -106,6 +115,9 @@ pub struct ElementDef {
     pub style: StyleProps,
     pub metadata: Vec<(String, String)>,
     pub items: Vec<ModelItem>,
+    /// `instanceOf a.b`, in a deployment: the element of the model this
+    /// is a deployed instance of. Its `kind` is then empty.
+    pub instance_of: Option<Ref>,
 }
 
 #[derive(Debug)]
@@ -168,6 +180,10 @@ pub struct ViewDef {
     /// `variant sequence`
     pub sequence: bool,
     pub steps: Vec<StepItem>,
+    /// `deployment view`: what it names are deployment nodes and instances.
+    pub deployment: bool,
+    /// `includeAncestors true`: every node around what it shows is shown.
+    pub include_ancestors: bool,
 }
 
 #[derive(Debug)]

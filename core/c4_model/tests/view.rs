@@ -333,7 +333,7 @@ fn what_is_not_supported_is_a_warning() {
     let ws = load(&[Source {
         name: "m.c4".into(),
         text: "specification { element box { style { icon tech:rust } } }
-deployment { node n }
+likec4lib { icons { } }
 model {
   a = box { icon aws:lambda; style { iconColor red } }
   b = box { style { sizing fixed; icon @/b.svg } }
@@ -344,7 +344,6 @@ views {
   /** @likec4-generated(v1) abc */
   view v { include *
     autoLayout LeftRight 120 110 ortho }
-  deployment view d { include * }
 }"
         .into(),
     }]);
@@ -354,7 +353,7 @@ views {
         messages,
         [
             "1:Bundled icons ('tech:rust') are not supported yet; use a URL, or the path of an image file like './rust.svg'.",
-            "2:'deployment' blocks are not supported yet; this one is ignored.",
+            "2:'likec4lib' blocks are not supported yet; this one is ignored.",
             "4:Bundled icons ('aws:lambda') are not supported yet; use a URL, or the path of an image file like './lambda.svg'.",
             "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
             "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
@@ -362,7 +361,6 @@ views {
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
             "12:'ortho' routing is not supported yet; lines are drawn as curves.",
-            "13:deployment views are not supported yet; this one is ignored.",
         ]
     );
     assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 1));
@@ -758,7 +756,6 @@ views {
             "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
             "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
             "4:What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
-            "5:'deploymentNode' kinds are not supported yet; this one is ignored.",
             "6:A link on a kind is not supported yet; give it to the elements themselves.",
             "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
@@ -1141,4 +1138,290 @@ model { mine = service 'Mine' { -> api 'calls' } }"
         ["1:There is no element 'ghost' to import: read the files that define it along with these."]
     );
     assert_eq!(ws.model.relations.len(), 5);
+}
+
+// ------------------------------------------------------- deployment --
+
+const DEPLOYED: &str = "specification {
+  element system
+  element component
+  deploymentNode environment
+  deploymentNode zone { notation 'Zone'; style { color green } }
+  deploymentNode vm { technology 'VMware' }
+  relationship streaming { line dotted }
+  tag live
+  tag next
+}
+model {
+  customer = system 'Customer'
+  cloud = system 'Cloud' {
+    ui = component 'UI' 'What is seen' 'React' { #next }
+    api = component 'API' { metadata { owner 'core' } }
+    db = component 'Database' { log = component 'Log' }
+    ui -> api 'calls'
+    api -> db 'reads'
+    api -> db.log 'appends to'
+  }
+  customer -> cloud.ui 'opens'
+}
+deployment {
+  environment prod 'Production' {
+    #live
+    zone eu {
+      zone zone1 {
+        instanceOf cloud.ui
+        instanceOf cloud.api
+      }
+      zone2 = zone 'Zone 2' {
+        ui = instanceOf cloud.ui { #live }
+        api = instanceOf cloud.api 'API, again' {
+          technology 'Rust'
+          metadata { owner 'edge' }
+          style { color red }
+        }
+      }
+      db = instanceOf cloud.db
+    }
+    vm backup {
+      db = instanceOf cloud.db 'Standby'
+    }
+    eu.db -[streaming]-> backup.db 'replicates'
+  }
+}
+views {
+  deployment view all { include prod.** }
+  deployment view top { title 'From the top'; include * }
+  deployment view zones {
+    include prod.eu.zone1.*, zone2.*
+    style zone2.api { color amber }
+  }
+  deployment view around {
+    includeAncestors true
+    include zone1.ui, backup.db
+  }
+  deployment view picked {
+    include prod.** where tag is #live or kind is zone
+    exclude zone1
+  }
+}";
+
+fn deployed() -> crate::Workspace {
+    let ws = load(&[Source { name: "d.c4".into(), text: DEPLOYED.into() }]);
+    assert_eq!(ws.diagnostics, [], "{:#?}", ws.diagnostics);
+    ws
+}
+
+fn deployment_shows(ws: &crate::Workspace, view: &str) -> (Vec<String>, Vec<String>) {
+    let view = ws.model.compute_view(view).expect("the view is there");
+    assert!(view.deployment);
+    (
+        view.nodes.iter().map(|n| n.id.clone()).collect(),
+        view.edges.iter().map(|e| format!("{} {}", e.id, e.label)).collect(),
+    )
+}
+
+#[test]
+fn a_deployment_is_a_tree_of_its_own() {
+    let ws = deployed();
+    let model = &ws.model;
+    // The elements are as they were: nothing deployed is among them.
+    assert_eq!((model.elements.len(), model.relations.len()), (6, 4));
+    let names: Vec<&str> = model.deployment.elements.iter().map(|e| e.fqn.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "prod",
+            "prod.eu",
+            "prod.eu.zone1",
+            "prod.eu.zone1.ui",
+            "prod.eu.zone1.api",
+            "prod.eu.zone2",
+            "prod.eu.zone2.ui",
+            "prod.eu.zone2.api",
+            "prod.eu.db",
+            "prod.backup",
+            "prod.backup.db",
+        ]
+    );
+    let node = |fqn: &str| model.deployment.element(fqn).expect(fqn);
+    let prod = node("prod");
+    assert_eq!(
+        (prod.kind.as_str(), prod.title.as_str(), prod.instance_of),
+        ("environment", "Production", None)
+    );
+    assert_eq!(node("prod.backup").technology, "VMware");
+    assert_eq!(node("prod.eu").style.color, "green");
+    // An instance is what its element is...
+    let ui = node("prod.eu.zone1.ui");
+    assert_eq!(ui.instance_of, model.index_of("cloud.ui"));
+    assert_eq!((ui.kind.as_str(), ui.title.as_str(), ui.technology.as_str()), ("component", "UI", "React"));
+    assert_eq!(ui.summary_or_description(), "What is seen");
+    assert_eq!(ui.tags, ["next"]);
+    // ...except where it says otherwise: tags are both, metadata its own.
+    assert_eq!(node("prod.eu.zone2.ui").tags, ["next", "live"]);
+    let api = node("prod.eu.zone2.api");
+    assert_eq!((api.title.as_str(), api.technology.as_str()), ("API, again", "Rust"));
+    assert_eq!(api.style.color, "red");
+    assert_eq!(api.metadata, [("owner".to_string(), "edge".to_string())]);
+    assert_eq!(node("prod.eu.zone1.api").metadata, [("owner".to_string(), "core".to_string())]);
+}
+
+#[test]
+fn instances_are_related_as_their_elements_are() {
+    let ws = deployed();
+    let tree = &ws.model.deployment;
+    let said: Vec<String> = tree
+        .relations
+        .iter()
+        .map(|r| format!("{} -> {} {}", tree.elements[r.source].fqn, tree.elements[r.target].fqn, r.title))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            // Written in the deployment, of its kind.
+            "prod.eu.db -> prod.backup.db replicates",
+            // Each UI calls the API beside it, not the one in the other zone.
+            "prod.eu.zone1.ui -> prod.eu.zone1.api calls",
+            "prod.eu.zone2.ui -> prod.eu.zone2.api calls",
+            // Both read the database in their region, not the standby;
+            // nothing reaches that but what the deployment says.
+            "prod.eu.zone1.api -> prod.eu.db reads",
+            "prod.eu.zone2.api -> prod.eu.db reads",
+            // What is inside an element comes with its instance.
+            "prod.eu.zone1.api -> prod.eu.db appends to",
+            "prod.eu.zone2.api -> prod.eu.db appends to",
+        ]
+    );
+    assert_eq!(tree.relations[0].style.line, crate::Line::Dotted);
+    // Nobody deployed the customer: nothing comes from it.
+}
+
+#[test]
+fn a_deployment_view_shows_nodes_and_instances() {
+    let ws = deployed();
+    // Everything in `prod`, and `prod` around it: it holds two things.
+    let (nodes, edges) = deployment_shows(&ws, "all");
+    assert_eq!(nodes.len(), 11);
+    assert_eq!(nodes[0], "prod");
+    assert_eq!(
+        edges,
+        [
+            "prod.eu.db->prod.backup.db replicates",
+            "prod.eu.zone1.ui->prod.eu.zone1.api calls",
+            "prod.eu.zone2.ui->prod.eu.zone2.api calls",
+            "prod.eu.zone1.api->prod.eu.db [...]",
+            "prod.eu.zone2.api->prod.eu.db [...]",
+        ]
+    );
+    let all = ws.model.compute_view("all").unwrap();
+    let node = |id: &str| all.nodes.iter().find(|n| n.id == id).expect(id);
+    assert!(node("prod.eu.zone1").group && !node("prod.eu.zone1.ui").group);
+    assert_eq!(node("prod.eu.zone1").parent.as_deref(), Some("prod.eu"));
+    assert_eq!(
+        (node("prod.eu").notation.as_str(), node("prod.eu.zone2.api").color.as_str()),
+        ("Zone", "red")
+    );
+    // Nothing is a view *of* a node: there is nowhere to go from one.
+    assert!(all.nodes.iter().all(|n| n.navigate_to.is_none()));
+
+    // `*`: the nodes at the top and what is in them; lines are lifted.
+    let (nodes, edges) = deployment_shows(&ws, "top");
+    assert_eq!(nodes, ["prod", "prod.eu", "prod.backup"]);
+    assert_eq!(edges, ["prod.eu->prod.backup replicates"]);
+    assert_eq!(ws.model.compute_view("top").unwrap().title, "From the top");
+
+    // A node named for what is in it is drawn around them when another
+    // is beside it; a part of a name may skip a level (`zone2.*`).
+    let (nodes, edges) = deployment_shows(&ws, "zones");
+    assert_eq!(
+        nodes,
+        [
+            "prod.eu.zone1",
+            "prod.eu.zone1.ui",
+            "prod.eu.zone1.api",
+            "prod.eu.zone2",
+            "prod.eu.zone2.ui",
+            "prod.eu.zone2.api"
+        ]
+    );
+    assert_eq!(edges.len(), 2);
+    let zones = ws.model.compute_view("zones").unwrap();
+    assert_eq!(zones.nodes.iter().find(|n| n.id == "prod.eu.zone2.api").unwrap().color, "amber");
+
+    let (nodes, _) = deployment_shows(&ws, "around");
+    assert_eq!(
+        nodes,
+        ["prod", "prod.eu", "prod.eu.zone1", "prod.eu.zone1.ui", "prod.backup", "prod.backup.db"]
+    );
+
+    // `where` asks an instance for its element's kind, and both their tags.
+    let (nodes, _) = deployment_shows(&ws, "picked");
+    assert_eq!(nodes, ["prod.eu", "prod.eu.zone2", "prod.eu.zone2.ui"]);
+
+    // The other views know nothing of it, nor it of them.
+    assert_eq!(ws.model.generated_views.len(), 2);
+    assert!(!ws.model.compute_view("cloud").unwrap().deployment);
+}
+
+#[test]
+fn what_is_wrong_with_a_deployment_is_said() {
+    let ws = load(&[Source {
+        name: "d.c4".into(),
+        text: "specification { element box; deploymentNode vm }
+model { a = box { part = box }; b = box; a -> b }
+deployment {
+  rack r1
+  instanceOf a
+  vm one {
+    instanceOf a
+    instanceOf a
+    instanceOf missing
+    x = instanceOf b { inner = vm }
+  }
+  vm two { b = instanceOf b }
+  one.a.part -> two.b 'tells'
+  one -> nowhere
+  extend three { vm four }
+}
+views {
+  deployment view d {
+    include one.*, a
+    global style quiet
+    rank same { one.a, b }
+  }
+  view v { include one }
+}"
+        .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        [
+            "4:Unknown deployment node kind 'rack'. The kinds specified are: vm.",
+            "5:An instance is deployed to a node: write 'instanceOf a' inside a deployment node.",
+            "8:There is already a deployment node 'one.a'. Give this instance a name of its own: a2 = instanceOf a.",
+            "9:There is no element 'missing'.",
+            "10:A deployed instance has nothing inside it: what is inside the element comes with it. Deploy a part on its own with its own 'instanceOf'.",
+            "13:Naming something inside a deployed instance ('part') is not supported yet; the instance 'one.a' as a whole is meant.",
+            "14:There is no deployment node 'nowhere'.",
+            "15:There is no deployment node 'three' to extend.",
+            "20:Global styles and predicates in a deployment view are not supported yet; this one is ignored.",
+            "23:There is no element 'one'.",
+        ]
+    );
+    let warnings: Vec<u32> =
+        ws.diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.line).collect();
+    assert_eq!(warnings, [13, 20]);
+    // What could be understood is there, and drawn.
+    let tree = &ws.model.deployment;
+    assert_eq!(tree.elements.len(), 6);
+    let said: Vec<String> = tree
+        .relations
+        .iter()
+        .map(|r| format!("{} -> {} {}", tree.elements[r.source].fqn, tree.elements[r.target].fqn, r.title))
+        .collect();
+    // `a -> b` joins `a` to the `b` on its own node, not the one on `two`.
+    assert_eq!(said, ["one.a -> two.b tells", "one.a -> one.x "]);
+    let view = ws.model.compute_view("d").unwrap();
+    assert_eq!(view.nodes.len(), 3);
 }

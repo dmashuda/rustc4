@@ -39,6 +39,8 @@ fn references(text: &str) -> Vec<(u32, u32, String, String)> {
             let meaning = match &r.to {
                 Target::Element(i) => ws.model.elements[*i].fqn.clone(),
                 Target::Kind(k) => format!("kind {k}"),
+                Target::Node(i) => format!("node {}", ws.model.deployment.elements[*i].fqn),
+                Target::NodeKind(k) => format!("node kind {k}"),
             };
             (r.line, r.col, written, meaning)
         })
