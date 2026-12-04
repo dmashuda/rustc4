@@ -59,7 +59,10 @@ One Rust core, thin bindings, renderers that only draw.
   around it and only converts (lines from 0, columns in UTF-16). Its model
   is every `.c4` under the editor's folders with the open buffers in place
   of the saved files. `editors/vscode` starts the server and carries the
-  TextMate grammar (which IntelliJ reads too); it decides nothing.
+  TextMate grammar (which IntelliJ reads too); it decides nothing. Its
+  diagrams are `//apps/web:viewer` in a webview, given the server's sources
+  (`rustc4/sources`, after `rustc4/sourcesChanged`) by `postMessage`
+  instead of reading `model.json`.
 - **A model may come from many repositories.** Nothing may assume one file
   or one specification: names and view ids are global, identical kind
   specifications may repeat, and every element and relationship keeps its
@@ -127,11 +130,13 @@ One Rust core, thin bindings, renderers that only draw.
   `apps/web/src/main.ts`; one on `Diagram`, the struct and its drawing in
   `core/c4_render` (SVG). The web gets the screen as JSON, so
   `bindings/wasm` does not change.
-- Only the playground draws `Screen::editor`: a published or served model
-  is shown, not edited.
+- Only the playground draws `Screen::editor`: a published, served or
+  editor-hosted model is shown, not edited.
 - The CLI embeds `//apps/web:viewer` (`cli/BUILD.bazel`); `rustc4 build`
   writes it beside `model.json`. The viewer decides between showing a
-  published model and being the playground by whether `model.json` is there.
+  published model and being the playground by whether `model.json` is there;
+  inside an editor (`acquireVsCodeApi` defined) it takes the model from the
+  editor instead, and hands exports to it to save.
 - `rustc4 serve` (`cli/src/serve.rs`) is that site from memory, std only:
   it looks at the files four times a second, and `model.json` comes with an
   `x-rustc4-changes` header naming an event stream; the viewer listens there

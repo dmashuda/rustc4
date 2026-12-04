@@ -35,6 +35,9 @@ pub struct Server {
     workspace: Workspace,
     /// What was last published for each URI, so as to send only changes.
     published: BTreeMap<String, Value>,
+    /// The editor asked (`initializationOptions: { "sources": true }`) to be
+    /// told when the sources change, to show the model as it is drawn.
+    watching: bool,
 }
 
 impl Server {
@@ -47,6 +50,7 @@ impl Server {
             sources: Vec::new(),
             workspace: Workspace::default(),
             published: BTreeMap::new(),
+            watching: false,
         }
     }
 
@@ -72,8 +76,18 @@ impl Server {
         self.assets.clear();
     }
 
-    /// The model again, from what is saved and what is open.
-    fn rebuild(&mut self) {
+    /// The model again, from what is saved and what is open; and a
+    /// `rustc4/sourcesChanged` notification if they changed and the editor
+    /// is watching. It then asks for them with `rustc4/sources`.
+    fn rebuild(&mut self) -> Option<Value> {
+        let before = std::mem::take(&mut self.sources);
+        self.load();
+        let same = before.len() == self.sources.len()
+            && before.iter().zip(&self.sources).all(|(a, b)| a.name == b.name && a.text == b.text);
+        (self.watching && !same).then(|| json!({ "jsonrpc": "2.0", "method": "rustc4/sourcesChanged" }))
+    }
+
+    fn load(&mut self) {
         let mut sources: Vec<Source> = self
             .disk
             .iter()
@@ -227,6 +241,7 @@ impl Server {
                         .map(|u| uri_name(u).into())
                         .collect();
                 }
+                self.watching = params["initializationOptions"]["sources"].as_bool() == Some(true);
                 self.read_disk();
                 self.rebuild();
                 Ok(json!({
@@ -262,7 +277,7 @@ impl Server {
                 if method == "textDocument/didOpen" {
                     self.read_disk();
                 }
-                self.rebuild();
+                out.extend(self.rebuild());
                 out.extend(self.diagnostics());
                 return (out, false);
             }
@@ -271,10 +286,13 @@ impl Server {
                     self.open.remove(&uri_name(document["uri"].as_str().unwrap_or_default()));
                 }
                 self.read_disk();
-                self.rebuild();
+                out.extend(self.rebuild());
                 out.extend(self.diagnostics());
                 return (out, false);
             }
+            // Every source of the model as the editor has it, named as
+            // `rustc4 build` names them: what the viewer takes.
+            "rustc4/sources" => Ok(crate::site::bundled(&self.sources)),
             "textDocument/documentSymbol" => Ok(self.outline(document["uri"].as_str().unwrap_or_default())),
             "textDocument/hover" => {
                 Ok(self.hover(document["uri"].as_str().unwrap_or_default(), &params["position"]))

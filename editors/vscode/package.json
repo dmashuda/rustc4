@@ -1,21 +1,36 @@
 {
   "name": "rustc4",
   "displayName": "rustc4",
-  "description": "C4 architecture models (the LikeC4 language): highlighting, problems as you type, an outline, hovers and go to definition, from the rustc4 language server.",
+  "description": "C4 architecture models (the LikeC4 language): highlighting, problems as you type, an outline, hovers, go to definition, and the diagrams beside the source, live, from the rustc4 language server.",
   "version": "0.1.0",
   "publisher": "dmashuda",
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/dmashuda/rustc4" },
-  "engines": { "vscode": "^1.90.0" },
-  "categories": ["Programming Languages", "Linters", "Visualization"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dmashuda/rustc4"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Visualization"
+  ],
   "main": "./extension.js",
   "activationEvents": [],
   "contributes": {
     "languages": [
       {
         "id": "c4",
-        "aliases": ["C4 (rustc4)", "c4"],
-        "extensions": [".c4", ".likec4"],
+        "aliases": [
+          "C4 (rustc4)",
+          "c4"
+        ],
+        "extensions": [
+          ".c4",
+          ".likec4"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -35,6 +50,37 @@
           "markdownDescription": "The `rustc4` command, if it is not on the `PATH`. It is started as `rustc4 lsp`."
         }
       }
-    }
+    },
+    "commands": [
+      {
+        "command": "rustc4.preview",
+        "title": "Open Diagrams to the Side",
+        "category": "rustc4",
+        "icon": "$(open-preview)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "rustc4.preview",
+          "when": "editorLangId == c4",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "rustc4.preview",
+          "when": "editorLangId == c4"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "rustc4.preview",
+        "key": "ctrl+k v",
+        "mac": "cmd+k v",
+        "when": "editorLangId == c4"
+      }
+    ]
   }
 }

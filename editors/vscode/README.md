@@ -8,7 +8,12 @@ C4 architecture models in the LikeC4 language (`.c4`, `.likec4`), with:
 - what an element or an element kind is, when you point at its name: its
   title, kind, technology, description, and what it uses and is used by;
 - go to definition (F12, or ⌘/Ctrl-click) from any name, in any file of
-  the model, to where it is defined; from a kind, to the specification.
+  the model, to where it is defined; from a kind, to the specification;
+- the diagrams beside the source, redrawn as you type: *rustc4: Open
+  Diagrams to the Side* (the preview button over a `.c4` file, or
+  ⌘K V / Ctrl+K V). It is the same viewer `rustc4 build` publishes: the
+  views, going into an element, its details, the legend, and SVG or PNG
+  export to a file you choose.
 
 Everything but the colors comes from `rustc4 lsp`, which this extension
 starts. Install `rustc4` (see the repository's README) and put it on the
