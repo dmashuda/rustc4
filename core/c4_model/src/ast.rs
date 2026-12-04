@@ -189,8 +189,19 @@ pub struct ViewDef {
 #[derive(Debug)]
 pub enum StepItem {
     One(Box<StepDef>),
-    /// `parallel { ... }`: steps that happen at once.
-    Parallel(Vec<StepDef>),
+    Block(StepBlock),
+}
+
+/// `opt 'if not cached' { ... }`: steps that happen at once (`parallel`),
+/// only sometimes (`opt`, a branch of `alt`, `catch`) or more than once
+/// (`loop`), with whatever is written inside, blocks too.
+#[derive(Debug)]
+pub struct StepBlock {
+    /// As LikeC4 names it in full: `parallel` for `par`, `when` for `if`.
+    pub word: String,
+    pub title: Option<String>,
+    pub items: Vec<StepItem>,
+    pub span: Span,
 }
 
 /// One step of a dynamic view: `a -> b 'title'`, or `a <- b` for an answer

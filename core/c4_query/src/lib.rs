@@ -610,7 +610,8 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let lines: Vec<String> = view
         .edges
         .iter()
-        .map(|edge| {
+        .enumerate()
+        .map(|(at, edge)| {
             if !edge.step.is_empty() {
                 // A step says for itself what happens.
                 let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
@@ -623,6 +624,24 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
                 }
                 if !edge.notes.is_empty() {
                     line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
+                }
+                // The blocks it is written in, outermost first.
+                let within: Vec<String> = view
+                    .fragments
+                    .iter()
+                    .filter_map(|f| {
+                        let part = f.sections.iter().find(|s| s.first <= at && at < s.end)?;
+                        let mut said = f.kind.clone();
+                        for more in [part.word.clone(), part.title.clone()] {
+                            if !more.is_empty() {
+                                said.push_str(&format!(" {more}"));
+                            }
+                        }
+                        Some(said)
+                    })
+                    .collect();
+                if !within.is_empty() {
+                    line.push_str(&format!(" {{{}}}", within.join(" > ")));
                 }
                 return line;
             }

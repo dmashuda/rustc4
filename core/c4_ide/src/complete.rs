@@ -300,8 +300,9 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
             }
             Some(Block::DynamicBody) => {
                 out.words(&["title", "description", "link"], CompletionKind::Property);
+                out.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
                 out.words(
-                    &["include", "style", "autoLayout", "variant", "parallel", "global"],
+                    &["parallel", "opt", "loop", "alt", "when", "else", "break", "try", "catch", "finally"],
                     CompletionKind::Keyword,
                 );
                 out.elements(tree);
@@ -416,7 +417,11 @@ fn block(parent: Option<Block>, words: &[&str], arrow: bool) -> Block {
         {
             Block::With
         }
-        (Some(Block::DynamicBody), "parallel" | "par") => Block::DynamicBody,
+        (
+            Some(Block::DynamicBody),
+            "parallel" | "par" | "opt" | "loop" | "alt" | "when" | "if" | "else" | "break" | "try" | "catch"
+            | "finally" | "critical",
+        ) => Block::DynamicBody,
         (
             Some(
                 Block::DynamicBody | Block::Model | Block::ElementBody | Block::Deployment | Block::NodeBody,

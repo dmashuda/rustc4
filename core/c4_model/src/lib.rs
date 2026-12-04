@@ -18,7 +18,7 @@ pub use model::{
     Arrow, Diagnostic, Element, ElementStyle, IconPosition, Kind, Line, Model, Origin, Reference, Relation,
     RelationStyle, Severity, Shape, Size, Source, Target, Tree, View, Workspace, load,
 };
-pub use view::{ComputedView, ViewEdge, ViewNode, ViewRank};
+pub use view::{ComputedView, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
 /// `#rrggbb` or `#rgb` as red, green and blue.
 pub fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {

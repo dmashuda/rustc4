@@ -70,6 +70,33 @@ pub struct ViewEdge {
     pub notation: String,
 }
 
+/// Steps of a dynamic view that are written in a block: `opt`, `loop`,
+/// `parallel`, `break`, `critical`, or the several parts of `alt` (its
+/// `when`s and `else`) and of `try` (with its `catch` and `finally`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewFragment {
+    /// `opt`, `loop`, `parallel`, `break`, `critical`, `alt` or `try`.
+    pub kind: String,
+    /// How many fragments it is inside.
+    pub depth: usize,
+    /// In order, one after another; at least one, none of them empty.
+    pub sections: Vec<ViewSection>,
+}
+
+/// A run of steps in a fragment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewSection {
+    /// What part of its fragment it is: `else`, `catch`, `finally`, or
+    /// nothing for the first or only one, and for a `when`.
+    pub word: String,
+    /// When it happens, as written: `if not cached`.
+    pub title: String,
+    /// Its steps: from this one of [`ComputedView::edges`]...
+    pub first: usize,
+    /// ...up to, not including, this one.
+    pub end: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct ComputedView {
     pub id: String,
@@ -92,6 +119,9 @@ pub struct ComputedView {
     /// Parents before their children.
     pub nodes: Vec<ViewNode>,
     pub edges: Vec<ViewEdge>,
+    /// The blocks a dynamic view's steps are written in, each before
+    /// those inside it.
+    pub fragments: Vec<ViewFragment>,
 }
 
 /// `rank same { a, b }`, with the names resolved to nodes of the view.
@@ -662,6 +692,8 @@ impl Model {
             deployment: view.deployment,
             nodes,
             edges,
+            // A step is an edge, in the same order.
+            fragments: view.fragments.clone(),
         })
     }
 }

@@ -183,3 +183,31 @@ fn each_shape_is_drawn_inside_its_box() {
     assert_eq!(stack.matches(r#"<g fill=""#).count(), 1);
     assert!(stack.matches("<rect").count() > agent.matches("<rect").count());
 }
+
+#[test]
+fn a_frame_is_drawn_over_the_lines_down_and_under_the_steps() {
+    let out = render(
+        "specification { element box }
+         model { a = box; b = box }
+         views {
+           dynamic view index {
+             variant sequence
+             alt { when 'a < b' { a -> b } else { b -> a } }
+           }
+         }",
+        &SvgOptions::default(),
+    );
+    let frame = out.find(r#"<g class="frame">"#).expect("a frame");
+    assert!(out.rfind(r#"class="lifeline""#).unwrap() < frame);
+    assert!(frame < out.find(r#"<g class="edge""#).unwrap());
+    let drawn = &out[frame..frame + out[frame..].find("</g>").unwrap()];
+    // Its outline, its tab, one line across; what it says, escaped.
+    assert_eq!(drawn.matches("<rect").count(), 1);
+    assert_eq!(drawn.matches("<path").count(), 2);
+    assert_eq!(drawn.matches("stroke-dasharray").count(), 1);
+    assert!(
+        drawn.contains(">alt</text>")
+            && drawn.contains(">[a &lt; b]</text>")
+            && drawn.contains(">else</text>")
+    );
+}

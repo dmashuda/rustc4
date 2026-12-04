@@ -175,3 +175,12 @@ fn a_group_of_a_view_is_said_without_a_name() {
         "index: Landscape\n\n3 elements:\n- group 'Pair':\n  - a (a, box)\n  - group:\n    - b (b, box)\n- c (c, box)"
     );
 }
+
+#[test]
+fn a_step_says_which_blocks_it_is_in() {
+    let text = view(&shop(), "checkoutSequence").unwrap();
+    assert!(text.contains("\n- 3. shop.api.orders -> payments: charges the card [HTTPS]\n"), "{text}");
+    assert!(text.contains("\n- 4. payments -> shop.api.orders: approved {alt the card is good}\n"), "{text}");
+    assert!(text.contains(": saves the order {alt the card is good > parallel}\n"), "{text}");
+    assert!(text.contains(": refused {alt else the card is refused}\n"), "{text}");
+}

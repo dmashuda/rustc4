@@ -13,7 +13,8 @@ use std::collections::BTreeMap;
 use c4_model::{Arrow, ComputedView, Direction, IconPosition, Line, Size, ViewNode};
 
 pub use diagram::{
-    Anchor, Diagram, Edge, Icon, Label, Legend, Lifeline, LineStyle, Marker, Node, Point, Shape, TextRole,
+    Anchor, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Marker, Node, Point,
+    Shape, TextRole,
 };
 pub use text::FONT_FAMILY;
 
@@ -33,6 +34,11 @@ const GROUP_TITLE_SIZE: f64 = 13.0;
 const EDGE_LABEL_SIZE: f64 = 12.0;
 const EDGE_LABEL_LINE: f64 = 15.0;
 const EDGE_TECH_SIZE: f64 = 10.5;
+/// What a frame round a block of steps says: its size, the room on
+/// either side of it, and how long it may be.
+const FRAME_TEXT_SIZE: f64 = 11.0;
+const FRAME_TEXT_PAD: f64 = 8.0;
+const FRAME_TEXT_MAX: f64 = 260.0;
 const EDGE_LABEL_MAX: f64 = 150.0;
 
 /// How far behind and to the side each further one of a stack shows.
@@ -311,8 +317,39 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         edge_text.push(EdgeText { lines, technology, w: w.ceil(), h });
     }
 
-    let (placed, lines_down) = if view.sequence {
-        sequence::layout(&in_nodes, &in_edges)
+    // What a frame says: its kind in the tab, then when each part happens.
+    let part_text = |section: &c4_model::ViewSection| {
+        let when = if section.title.is_empty() { String::new() } else { format!("[{}]", section.title) };
+        let words = [section.word.as_str(), when.as_str()]
+            .iter()
+            .filter(|w| !w.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join(" ");
+        text::fit(&words, FRAME_TEXT_MAX, FRAME_TEXT_SIZE, false)
+    };
+    let tab_width = |kind: &str| (text::width(kind, FRAME_TEXT_SIZE, true) + 2.0 * FRAME_TEXT_PAD).ceil();
+    let part_room = |words: &str| match words {
+        "" => 0.0,
+        _ => text::width(words, FRAME_TEXT_SIZE, false).ceil() + 2.0 * FRAME_TEXT_PAD,
+    };
+    let in_frames: Vec<sequence::InFrame> = view
+        .fragments
+        .iter()
+        .filter(|_| view.sequence)
+        .map(|fragment| {
+            let sections = &fragment.sections;
+            sequence::InFrame {
+                depth: fragment.depth,
+                first: sections.first().map_or(0, |s| s.first),
+                end: sections.last().map_or(0, |s| s.end),
+                head_w: tab_width(&fragment.kind) + part_room(&part_text(&sections[0])),
+                parts: sections[1..].iter().map(|s| (s.first, part_room(&part_text(s)))).collect(),
+            }
+        })
+        .collect();
+    let (placed, lines_down, framed) = if view.sequence {
+        sequence::layout(&in_nodes, &in_edges, &in_frames)
     } else {
         let ranks: Vec<graph::InRank> = view
             .ranks
@@ -325,8 +362,57 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         (
             graph::layout_spaced(&in_nodes, &in_edges, view.direction, view.rank_gap, view.node_gap, &ranks),
             Vec::new(),
+            Vec::new(),
         )
     };
+    let frame_label = |x: f64, top: f64, text: String, bold: bool| Label {
+        x: round(x),
+        y: round(top + sequence::FRAME_HEAD / 2.0 + FRAME_TEXT_SIZE * 0.35),
+        text,
+        size: FRAME_TEXT_SIZE,
+        bold,
+        color: theme::LABEL_GRAY.to_string(),
+        anchor: Anchor::Start,
+        role: TextRole::EdgeLabel,
+    };
+    let mut frames: Vec<Frame> = view
+        .fragments
+        .iter()
+        .zip(&framed)
+        .map(|(fragment, at)| {
+            let graph::Rect { x, y, w, h } = at.rect;
+            let tab = tab_width(&fragment.kind);
+            let mut labels = vec![frame_label(x + FRAME_TEXT_PAD, y, fragment.kind.clone(), true)];
+            let first = part_text(&fragment.sections[0]);
+            if !first.is_empty() {
+                labels.push(frame_label(x + tab + FRAME_TEXT_PAD, y, first, false));
+            }
+            for (section, &top) in fragment.sections[1..].iter().zip(&at.parts) {
+                let words = part_text(section);
+                if !words.is_empty() {
+                    labels.push(frame_label(x + FRAME_TEXT_PAD, top, words, false));
+                }
+            }
+            Frame {
+                x: round(x),
+                y: round(y),
+                width: round(w),
+                height: round(h),
+                color: theme::LINE_GRAY.to_string(),
+                tab_width: tab,
+                tab_height: sequence::FRAME_HEAD,
+                dividers: at
+                    .parts
+                    .iter()
+                    .map(|&top| Divider {
+                        from: Point { x: round(x), y: round(top) },
+                        to: Point { x: round(x + w), y: round(top) },
+                    })
+                    .collect(),
+                labels,
+            }
+        })
+        .collect();
     let mut lifelines: Vec<Lifeline> = view
         .nodes
         .iter()
@@ -589,6 +675,14 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
             point(&mut lifeline.from);
             point(&mut lifeline.to);
         }
+        for frame in &mut frames {
+            frame.y = round(frame.y + down);
+            frame.labels.iter_mut().for_each(label);
+            for divider in &mut frame.dividers {
+                point(&mut divider.from);
+                point(&mut divider.to);
+            }
+        }
         width = width.max(legend.x + legend.width + LEGEND_MARGIN);
         height += down;
     }
@@ -602,6 +696,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         nodes,
         edges,
         lifelines,
+        frames,
         legend,
     }
 }

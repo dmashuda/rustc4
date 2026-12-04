@@ -429,6 +429,45 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             dash(line.line)
         );
     }
+    // The frames round blocks of its steps, over those.
+    for frame in &diagram.frames {
+        let (x, y, color) = (frame.x, frame.y, esc(&frame.color));
+        let _ = write!(
+            out,
+            r#"<g class="frame"><rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="none" stroke="{color}" stroke-width="1.2"/>"#,
+            n(x),
+            n(y),
+            n(frame.width),
+            n(frame.height),
+        );
+        // The tab: its lower right corner cut off.
+        let cut = 6.0;
+        let _ = write!(
+            out,
+            r#"<path d="M{} {}H{}V{}L{} {}H{}Z" fill="{color}" fill-opacity="0.16" stroke="{color}" stroke-width="1.2" stroke-linejoin="round"/>"#,
+            n(x),
+            n(y),
+            n(x + frame.tab_width),
+            n(y + frame.tab_height - cut),
+            n(x + frame.tab_width - cut),
+            n(y + frame.tab_height),
+            n(x),
+        );
+        for divider in &frame.dividers {
+            let _ = write!(
+                out,
+                r#"<path d="M{} {}L{} {}" fill="none" stroke="{color}" stroke-width="1.2" stroke-dasharray="6 4"/>"#,
+                n(divider.from.x),
+                n(divider.from.y),
+                n(divider.to.x),
+                n(divider.to.y),
+            );
+        }
+        for label in &frame.labels {
+            text(&mut out, label);
+        }
+        out.push_str("</g>");
+    }
     // Groups at the back, then lines, then boxes, then the words on lines.
     for item in diagram.nodes.iter().filter(|x| x.group) {
         node(&mut out, item);

@@ -159,6 +159,34 @@ pub struct Lifeline {
     pub line: LineStyle,
 }
 
+/// In a sequence: a frame round the steps of a block (`opt`, `loop`,
+/// `alt` and the like), with a tab at its top left that says which, and
+/// a line across over each further part (an `else`, a `catch`). Drawn
+/// over the lines down and under the steps, and not something to tap.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub color: String,
+    /// The tab, from the frame's top left corner: its lower right corner
+    /// is cut off.
+    pub tab_width: f64,
+    pub tab_height: f64,
+    /// The lines across, each from the left side to the right.
+    pub dividers: Vec<Divider>,
+    /// What the tab says, and when each part happens.
+    pub labels: Vec<Label>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Divider {
+    pub from: Point,
+    pub to: Point,
+}
+
 /// What the looks in the diagram mean: a sample of each, with the words
 /// its kind's `notation` gives it. Inside the diagram's own width and
 /// height, above everything else.
@@ -195,6 +223,8 @@ pub struct Diagram {
     pub edges: Vec<Edge>,
     /// Empty unless this is a sequence.
     pub lifelines: Vec<Lifeline>,
+    /// Empty unless this is a sequence with blocks of steps.
+    pub frames: Vec<Frame>,
     /// There when it was asked for and the view has something to explain.
     pub legend: Option<Legend>,
 }
