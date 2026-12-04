@@ -15,6 +15,7 @@ bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
 bazel run //apps/web:serve             # the playground on :8080
 bazel run //cli -- serve examples/shop.c4   # a model on :8080, redrawn on save
 bazel run //cli -- export png examples -o /tmp/out --background '#fff'
+bazel build //editors/vscode:extension # the VS Code extension, unpacked
 ```
 
 After every change, `bazel test //...` must pass, Rust must be rustfmt-clean,
@@ -49,6 +50,13 @@ One Rust core, thin bindings, renderers that only draw.
   asking the same ones. A new MCP tool is a function there, a `Question`
   variant, and an entry in `tools()`. Answers stay short (`MAX_LINES`) and
   name every element by its full name.
+- **What an editor asks lives in `core/c4_ide`**: a file's problems and
+  outline, in the model's lines and columns (from 1, in characters).
+  `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
+  around it and only converts (lines from 0, columns in UTF-16). Its model
+  is every `.c4` under the editor's folders with the open buffers in place
+  of the saved files. `editors/vscode` starts the server and carries the
+  TextMate grammar (which IntelliJ reads too); it decides nothing.
 - **A model may come from many repositories.** Nothing may assume one file
   or one specification: names and view ids are global, identical kind
   specifications may repeat, and every element and relationship keeps its

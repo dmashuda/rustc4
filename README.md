@@ -220,6 +220,17 @@ Answers are short text that names every element in full, so one answer leads
 to the next question. The same questions work at the command line:
 `rustc4 query org.json -- used-by ledger.api 3`.
 
+## In an editor
+
+`rustc4 lsp` is a language server on stdio: it reports the problems in
+every file of the model as you type, and gives each file's outline. It reads
+the `.c4` files under the editor's folders (or the paths given) as one
+model, with the editor's unsaved text in place of what is on disk.
+
+[`editors/vscode`](editors/vscode) is the extension for VS Code, with a
+TextMate grammar for colors; its README says how to build it and how to use
+the server and the grammar from IntelliJ.
+
 ## The language
 
 The LikeC4 dialect, most of it:
@@ -259,7 +270,8 @@ Markdown in a description is shown as it is written.
 - **A bundled font for PNG export**, so the CLI's PNGs do not depend on what
   the machine has installed (they use Helvetica, Arial or the nearest
   sans-serif found).
-- A language server.
+- More of the language server: completion, go to definition, hover,
+  renaming an element everywhere it is used.
 
 ## Contributing
 

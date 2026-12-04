@@ -87,6 +87,8 @@ pub struct ElementDef {
     pub name: String,
     pub kind: String,
     pub span: Span,
+    /// The line it ends on: its closing `}`, or its last word.
+    pub end: u32,
     pub title: Option<String>,
     pub description: Option<String>,
     pub summary: Option<String>,
@@ -149,6 +151,8 @@ pub struct ViewDef {
     pub of: Option<Ref>,
     pub extends: Option<(String, Span)>,
     pub span: Span,
+    /// The line of its closing `}`.
+    pub end: u32,
     /// Which `views` block of the file it is in: see [`File::view_styles`].
     pub block: usize,
     pub title: Option<String>,

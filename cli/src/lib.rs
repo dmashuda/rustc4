@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use c4_model::{Severity, Source, Workspace};
 use c4_render::SvgOptions;
 
+mod lsp;
 mod mcp;
 mod png;
 mod serve;
@@ -29,6 +30,9 @@ Usage:
   rustc4 query  <path>... -- <question>         Ask about a model (see below)
   rustc4 mcp    <path>...                       Serve the same questions to a
                                                 language model, over MCP on stdio
+  rustc4 lsp    [<path>...]                     Problems and outlines for an editor,
+                                                over the Language Server Protocol on
+                                                stdio (default: the editor's folders)
 
 A <path> is a .c4 (or .likec4) file, a directory searched for them, or a
 bundle. Give several, one per repository, to read them as one model.
@@ -373,6 +377,14 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
             // Fail now, in words, rather than serve nothing.
             read_sources(&o.paths)?;
             mcp::serve(o.paths, &mut std::io::stdin().lock(), out);
+            Ok(0)
+        }
+        "lsp" => {
+            // The editor says which folders are open; paths given here are
+            // read instead. `--stdio` is how some editors ask for what is
+            // done anyway.
+            let paths = args[1..].iter().filter(|a| *a != "--stdio").map(PathBuf::from).collect();
+            lsp::serve(paths, &mut std::io::stdin().lock(), out);
             Ok(0)
         }
         other => Err(format!("unknown command '{other}' (try --help)")),

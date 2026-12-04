@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# What an editor asks about a source file: its problems and its outline, in
+# lines and columns. Nothing here speaks a protocol: `rustc4 lsp` turns it
+# into the Language Server Protocol.
+rust_library(
+    name = "c4_ide",
+    # tests/ holds each file's unit tests, compiled only into the test below.
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    visibility = [
+        "//bindings:__subpackages__",
+        "//cli:__subpackages__",
+        "//core:__subpackages__",
+    ],
+    deps = ["//core/c4_model"],
+)
+
+rust_test(
+    name = "c4_ide_test",
+    size = "small",
+    crate = ":c4_ide",
+    compile_data = ["//examples:shop.c4"],
+)

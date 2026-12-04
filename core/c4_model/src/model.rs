@@ -249,6 +249,9 @@ pub struct Origin {
     /// The source's name, as it was given to [`load`].
     pub file: String,
     pub line: u32,
+    /// The last line it is written on: where its `{ }` closes, if it has
+    /// one. An editor's outline spans the two.
+    pub end: u32,
 }
 
 impl std::fmt::Display for Origin {
@@ -287,6 +290,9 @@ pub struct View {
     pub description: String,
     /// The element this is a view *of*, if any.
     pub of: Option<usize>,
+    /// Where it is written; `None` for a view nobody wrote (an element's
+    /// generated view, or the landscape of a model with no views).
+    pub origin: Option<Origin>,
     /// What the `views` block it is in says of all its views.
     pub(crate) shared: Vec<ViewRule>,
     pub(crate) rules: Vec<ViewRule>,
@@ -716,6 +722,7 @@ pub fn load(sources: &[Source]) -> Workspace {
             title: "Landscape".into(),
             description: String::new(),
             of: None,
+            origin: None,
             shared: Vec::new(),
             rules: everything(),
             extends: None,
@@ -741,6 +748,7 @@ pub fn load(sources: &[Source]) -> Workspace {
             title: el.title.clone(),
             description: String::new(),
             of: Some(i),
+            origin: None,
             shared: Vec::new(),
             rules: everything(),
             extends: None,
@@ -808,10 +816,11 @@ impl Builder<'_> {
         self.diagnostics.push(Diagnostic { file, line: span.line, col: span.col, severity, message });
     }
 
-    fn origin(&self, span: Span) -> Origin {
+    fn origin(&self, span: Span, end: u32) -> Origin {
         Origin {
             file: self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default(),
             line: span.line,
+            end: end.max(span.line),
         }
     }
 
@@ -1189,7 +1198,7 @@ impl Builder<'_> {
             parent,
             children: Vec::new(),
             style,
-            origin: self.origin(def.span),
+            origin: self.origin(def.span, def.end),
         });
         self.model.by_fqn.insert(fqn, index);
         if let Some(p) = parent {
@@ -1313,7 +1322,7 @@ impl Builder<'_> {
                             .collect(),
                         both: def.both,
                         style,
-                        origin: self.origin(def.span),
+                        origin: self.origin(def.span, def.span.line),
                     });
                 }
             }
@@ -1436,6 +1445,7 @@ impl Builder<'_> {
             title,
             description: tidy(def.description.as_deref().unwrap_or_default()),
             of,
+            origin: Some(self.origin(def.span, def.end)),
             shared: shared_styles.to_vec(),
             rules: def.rules.clone(),
             extends: def.extends.clone(),
