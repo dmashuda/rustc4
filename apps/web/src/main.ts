@@ -2,8 +2,7 @@
 // Which view is showing, what a click on a box does, what the panels say
 // and how the diagram looks all come from //core. What is here besides
 // drawing: panning and zooming, where the source comes from and is kept,
-// the address bar, and turning a diagram into a downloaded file (or, in an
-// editor, a file the editor saves).
+// the address bar, and turning a diagram into a downloaded file.
 import init, { C4Ui } from "../../../bindings/wasm/rustc4_wasm_bindgen/rustc4.js";
 
 // The .wasm is copied next to main.js by //apps/web:site.
@@ -50,34 +49,11 @@ type Screen = {
 type Source = { name: string; text: string };
 
 // ---------------------------------------------------------------- sources --
-// Inside an editor (VS Code's webview), the editor gives the model and gives
-// it again as it is typed; the page only shows it. A published site has its
-// model beside the page (model.json, written by `rustc4 build`) and only
-// shows it. `rustc4 serve` says with the model where to listen for its files
-// changing (`changes`), and the page then reads it again. Without either
-// this is the playground: the source is edited here and kept in the browser.
-
-// The editor's messages: to it `ready` and `save`; from it `sources`.
-type HostApi = { postMessage(message: unknown): void };
-declare const acquireVsCodeApi: (() => HostApi) | undefined;
-const host: HostApi | null = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : null;
-
-function onHostSources(listen: (sources: Source[]) => void, once = false) {
-  const handler = (event: MessageEvent) => {
-    if (event.data?.type !== "sources" || !Array.isArray(event.data.sources)) return;
-    if (once) window.removeEventListener("message", handler);
-    listen(event.data.sources);
-  };
-  window.addEventListener("message", handler);
-}
-
-/// The model the editor gives, the first time.
-function fromHost(host: HostApi): Promise<Source[]> {
-  return new Promise((resolve) => {
-    onHostSources(resolve, true);
-    host.postMessage({ type: "ready" });
-  });
-}
+// A published site has its model beside the page (model.json, written by
+// `rustc4 build`) and only shows it. `rustc4 serve` says with the model
+// where to listen for its files changing (`changes`), and the page then
+// reads it again. Without one this is the playground:
+// the source is edited here and kept in the browser.
 
 const STORE_KEY = "rustc4.playground.v1";
 
@@ -118,7 +94,6 @@ async function published(): Promise<{ sources: Source[]; changes: string | null 
 }
 
 async function loadSources(): Promise<{ sources: Source[]; editable: boolean; changes: string | null }> {
-  if (host) return { sources: await fromHost(host), editable: false, changes: null };
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
@@ -275,11 +250,7 @@ for (const type of ["wheel", "pointermove"] as const) {
 
 // ----------------------------------------------------------------- export --
 
-async function download(blob: Blob, name: string) {
-  if (host) {
-    host.postMessage({ type: "save", name, bytes: new Uint8Array(await blob.arrayBuffer()) });
-    return;
-  }
+function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = el("a", { href: url, download: name });
   document.body.append(link);
@@ -464,11 +435,9 @@ function draw(screen: Screen) {
   drawEditor(screen.editor, screen);
   drawDiagram(screen);
   drawDetails(screen.details);
-  // The address says which view is showing, so a link opens on it. An
-  // editor's panel has no address, and its page is not where its files are
-  // (its <base>), so the browser refuses one there.
+  // The address says which view is showing, so a link opens on it.
   const hash = screen.view ? `#${encodeURIComponent(screen.view)}` : "";
-  if (!host && location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
+  if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
 }
 
 /// Tells Rust what has been typed, if it has not heard yet.
@@ -517,9 +486,6 @@ window.addEventListener("hashchange", () => {
 
 if (fromAddress()) tap(`view.${fromAddress()}`);
 else draw(JSON.parse(ui.screen()));
-
-// The editor's model, as it is typed.
-if (host) onHostSources((sources) => draw(JSON.parse(ui.setSources(JSON.stringify(sources), false))));
 
 // The files changed where the model is served from: show them as they are
 // now. The browser listens again by itself if the server goes and returns.

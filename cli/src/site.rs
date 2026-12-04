@@ -39,19 +39,15 @@ fn relative_names(sources: &[Source]) -> Vec<String> {
 /// The sources as one file: what the viewer loads, and what every command
 /// here reads back in place of the files it was made from.
 pub fn bundle(sources: &[Source]) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&bundled(sources)).map_err(|e| e.to_string())
-}
-
-/// The same, as JSON to send on.
-pub fn bundled(sources: &[Source]) -> serde_json::Value {
     let names = relative_names(sources);
-    serde_json::json!({
+    let model = serde_json::json!({
         "sources": sources
             .iter()
             .zip(&names)
             .map(|(s, name)| serde_json::json!({ "name": name, "text": s.text }))
             .collect::<Vec<_>>(),
-    })
+    });
+    serde_json::to_vec(&model).map_err(|e| e.to_string())
 }
 
 /// The sources in a bundle.

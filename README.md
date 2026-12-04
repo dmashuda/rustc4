@@ -225,15 +225,13 @@ to the next question. The same questions work at the command line:
 `rustc4 lsp` is a language server on stdio: it reports the problems in
 every file of the model as you type, gives each file's outline, says what
 an element or a kind is when you point at its name, and goes to where it is
-defined, in whichever file that is. An editor that asks is also told when
-the model changes and given its files (`rustc4/sources`), which is how the
-VS Code extension draws the diagrams beside the source as you type. It reads
-the `.c4` files under the editor's folders (or the paths given) as one
-model, with the editor's unsaved text in place of what is on disk.
+defined, in whichever file that is. It reads the `.c4` files under the
+editor's folder (or the paths given) as one model, with the editor's unsaved
+text in place of what is on disk.
 
-[`editors/vscode`](editors/vscode) is the extension for VS Code, with a
-TextMate grammar for colors; its README says how to build it and how to use
-the server and the grammar from IntelliJ.
+[docs/editors.md](docs/editors.md) says how to set it up in Neovim, Helix,
+Emacs, VS Code, IntelliJ and Sublime Text: no plugin of ours, only each
+editor's own settings.
 
 ## The language
 
