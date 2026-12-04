@@ -243,7 +243,8 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     // A sequence has only who takes part, side by side in the order they
     // come into it: no groups, and nobody who only stands by.
     let participants;
-    let view = if view.sequence {
+    let sequence = view.kind.is_sequence();
+    let view = if sequence {
         let mut nodes: Vec<ViewNode> = Vec::new();
         for end in view.edges.iter().flat_map(|e| [&e.source, &e.target]) {
             if !nodes.iter().any(|n| n.id == *end)
@@ -258,7 +259,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         view
     };
     // Words go over a step's line, centered, as under a line going across.
-    let horizontal = view.sequence || matches!(view.direction, Direction::LeftRight | Direction::RightLeft);
+    let horizontal = sequence || matches!(view.direction, Direction::LeftRight | Direction::RightLeft);
     let index: BTreeMap<&str, usize> =
         view.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
 
@@ -336,19 +337,19 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     let in_frames: Vec<sequence::InFrame> = view
         .fragments
         .iter()
-        .filter(|_| view.sequence)
+        .filter(|_| sequence)
         .map(|fragment| {
             let sections = &fragment.sections;
             sequence::InFrame {
                 depth: fragment.depth,
                 first: sections.first().map_or(0, |s| s.first),
                 end: sections.last().map_or(0, |s| s.end),
-                head_w: tab_width(&fragment.kind) + part_room(&part_text(&sections[0])),
+                head_w: tab_width(fragment.kind.name()) + part_room(&part_text(&sections[0])),
                 parts: sections[1..].iter().map(|s| (s.first, part_room(&part_text(s)))).collect(),
             }
         })
         .collect();
-    let (placed, lines_down, framed) = if view.sequence {
+    let (placed, lines_down, framed) = if sequence {
         sequence::layout(&in_nodes, &in_edges, &in_frames)
     } else {
         let ranks: Vec<graph::InRank> = view
@@ -381,8 +382,8 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         .zip(&framed)
         .map(|(fragment, at)| {
             let graph::Rect { x, y, w, h } = at.rect;
-            let tab = tab_width(&fragment.kind);
-            let mut labels = vec![frame_label(x + FRAME_TEXT_PAD, y, fragment.kind.clone(), true)];
+            let tab = tab_width(fragment.kind.name());
+            let mut labels = vec![frame_label(x + FRAME_TEXT_PAD, y, fragment.kind.name().to_string(), true)];
             let first = part_text(&fragment.sections[0]);
             if !first.is_empty() {
                 labels.push(frame_label(x + tab + FRAME_TEXT_PAD, y, first, false));

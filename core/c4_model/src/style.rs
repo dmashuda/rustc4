@@ -18,6 +18,8 @@ macro_rules! words {
 
         impl $name {
             /// Each, as it is written in full.
+            // Not every list of words is one somebody is offered.
+            #[allow(dead_code)]
             pub const NAMES: &'static [&'static str] = &[$($word),*];
 
             pub fn parse(value: &str) -> Option<$name> {
@@ -26,9 +28,17 @@ macro_rules! words {
                     _ => None,
                 }
             }
+
+            /// As it is written in full.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $($name::$variant => $word,)*
+                }
+            }
         }
     };
 }
+pub(crate) use words;
 
 words! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

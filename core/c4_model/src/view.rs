@@ -8,8 +8,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{Condition, Direction, ElementExpr, Rank, Ref, RelExpr, Whose};
+use crate::ast::{
+    Condition, Direction, ElementExpr, GlobalKind, Rank, Ref, RelExpr, StepWord, ViewKind, Whose,
+};
 use crate::model::{Model, Relation, Tree, View};
+use crate::style::words;
 use crate::style::{
     Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
 };
@@ -74,13 +77,45 @@ pub struct ViewEdge {
     pub navigate_to: Option<String>,
 }
 
+words! {
+    /// What a block of steps is: its name is what its frame says.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    FragmentKind {
+        Opt = "opt",
+        Loop = "loop",
+        Parallel = "parallel",
+        Break = "break",
+        Critical = "critical",
+        /// With a section for each `when`, and for its `else`.
+        Alt = "alt",
+        /// With a section for each `catch`, and for its `finally`.
+        Try = "try",
+    }
+}
+
+impl FragmentKind {
+    /// The block a word starts; none for one that carries another on
+    /// (`when`, `else`, `catch`, `finally`).
+    pub(crate) fn of(word: StepWord) -> Option<FragmentKind> {
+        Some(match word {
+            StepWord::Opt => FragmentKind::Opt,
+            StepWord::Loop => FragmentKind::Loop,
+            StepWord::Parallel => FragmentKind::Parallel,
+            StepWord::Break => FragmentKind::Break,
+            StepWord::Critical => FragmentKind::Critical,
+            StepWord::Alt => FragmentKind::Alt,
+            StepWord::Try => FragmentKind::Try,
+            StepWord::When | StepWord::Else | StepWord::Catch | StepWord::Finally => return None,
+        })
+    }
+}
+
 /// Steps of a dynamic view that are written in a block: `opt`, `loop`,
 /// `parallel`, `break`, `critical`, or the several parts of `alt` (its
 /// `when`s and `else`) and of `try` (with its `catch` and `finally`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewFragment {
-    /// `opt`, `loop`, `parallel`, `break`, `critical`, `alt` or `try`.
-    pub kind: String,
+    pub kind: FragmentKind,
     /// How many fragments it is inside.
     pub depth: usize,
     /// In order, one after another; at least one, none of them empty.
@@ -113,13 +148,8 @@ pub struct ComputedView {
     pub node_gap: Option<f64>,
     /// What the view's `rank` blocks ask, in the order written.
     pub ranks: Vec<ViewRank>,
-    /// A dynamic view: its lines are steps, in the order they happen.
-    pub dynamic: bool,
-    /// To be drawn as a sequence rather than a diagram.
-    pub sequence: bool,
-    /// A deployment view: its nodes and the relationships of its lines are
-    /// those of [`Model::deployment`].
-    pub deployment: bool,
+    /// Whether it shows elements, steps, or the deployment model.
+    pub kind: ViewKind,
     /// Parents before their children.
     pub nodes: Vec<ViewNode>,
     pub edges: Vec<ViewEdge>,
@@ -165,7 +195,7 @@ pub(crate) enum Rule {
     /// The rules a `global` block gave that name, here.
     Global {
         name: String,
-        style: bool,
+        kind: GlobalKind,
     },
 }
 
@@ -296,8 +326,8 @@ impl Model {
         for rule in if shared { &view.shared } else { &view.rules } {
             match rule {
                 // What a `global` block named, in its place.
-                Rule::Global { name, style } => {
-                    rules.extend(self.globals.get(&(*style, name.clone())).into_iter().flatten());
+                Rule::Global { name, kind } => {
+                    rules.extend(self.globals.get(&(*kind, name.clone())).into_iter().flatten());
                 }
                 _ => rules.push(rule),
             }
@@ -339,8 +369,8 @@ impl Model {
                 }
             }
             // In a group: the predicates a `global` block named.
-            Rule::Global { name, style: false } => {
-                for rule in self.globals.get(&(false, name.clone())).into_iter().flatten() {
+            Rule::Global { name, kind: GlobalKind::Predicate } => {
+                for rule in self.globals.get(&(GlobalKind::Predicate, name.clone())).into_iter().flatten() {
                     self.apply(c, rule, group);
                 }
             }
@@ -480,10 +510,10 @@ impl Model {
 
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
         let view = self.view_def(id)?;
-        let tree = if view.deployment { &self.deployment } else { &self.logical };
+        let tree = if view.kind.is_deployment() { &self.deployment } else { &self.logical };
         let mut c = Computing {
             model: tree,
-            deployment: view.deployment,
+            deployment: view.kind.is_deployment(),
             scope: view.of,
             visible: vec![false; tree.elements.len()],
             implicit: vec![false; tree.elements.len()],
@@ -496,7 +526,7 @@ impl Model {
         };
         let rules = self.rules_of(view);
         // A sequence reads across, unless the view says otherwise.
-        let mut direction = if view.dynamic { Direction::LeftRight } else { Direction::TopBottom };
+        let mut direction = if view.kind.is_dynamic() { Direction::LeftRight } else { Direction::TopBottom };
         let (mut rank_gap, mut node_gap) = (None, None);
         for rule in &rules {
             match rule {
@@ -508,7 +538,7 @@ impl Model {
             }
         }
 
-        if view.deployment {
+        if view.kind.is_deployment() {
             c.show_implicit(view.include_ancestors);
         }
 
@@ -559,7 +589,7 @@ impl Model {
                     .views
                     .iter()
                     .chain(&self.generated_views)
-                    .filter(|_| !view.deployment)
+                    .filter(|_| !view.kind.is_deployment())
                     .find(|v| v.of == Some(i) && v.id != view.id)
                     .map(|v| v.id.clone()),
                 frame: false,
@@ -607,7 +637,7 @@ impl Model {
         for node in &mut nodes {
             node.group = nodes_have_child(&ids, &shown, tree, &node.id);
         }
-        let nodes = self.framed(&c, &shown, nodes, view.deployment);
+        let nodes = self.framed(&c, &shown, nodes, view.kind.is_deployment());
 
         // Edges: each relationship, lifted to what is showing.
         // A line goes to a view there is, other than the one it is in.
@@ -648,7 +678,7 @@ impl Model {
                 navigate_to: step.navigate_to.clone().filter(|id| goes(id)),
             });
         }
-        let lifted = if view.dynamic { &[][..] } else { &tree.relations[..] };
+        let lifted = if view.kind.is_dynamic() { &[][..] } else { &tree.relations[..] };
         for (r, rel) in lifted.iter().enumerate() {
             let (Some(source), Some(target)) = (nearest_shown(rel.source), nearest_shown(rel.target)) else {
                 continue;
@@ -759,9 +789,7 @@ impl Model {
             rank_gap,
             node_gap,
             ranks,
-            dynamic: view.dynamic,
-            sequence: view.dynamic && view.sequence,
-            deployment: view.deployment,
+            kind: view.kind,
             nodes,
             edges,
             // A step is an edge, in the same order.

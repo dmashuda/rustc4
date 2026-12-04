@@ -768,10 +768,12 @@ impl Parser {
             description: None,
             tags: Vec::new(),
             rules: Vec::new(),
-            dynamic,
-            sequence: false,
+            kind: match (deployment, dynamic) {
+                (true, _) => ViewKind::Deployment,
+                (_, true) => ViewKind::Dynamic { sequence: false },
+                _ => ViewKind::Element,
+            },
             steps: Vec::new(),
-            deployment,
             include_ancestors: false,
         };
         if deployment {
@@ -1002,13 +1004,10 @@ impl Parser {
     fn flow_block(&mut self, out: &mut Vec<StepItem>) -> Res<()> {
         let span = self.span();
         let word = match self.next() {
-            Tok::Ident(word) => match word.as_str() {
-                "par" => "parallel".to_string(),
-                "if" => "when".to_string(),
-                _ => word,
-            },
-            _ => unreachable!("a flow block starts with a word"),
-        };
+            Tok::Ident(word) => StepWord::parse(&word),
+            _ => None,
+        }
+        .expect("a flow block starts with its word");
         let title = self.opt_string();
         let mut items = Vec::new();
         let result = self.block(|p| p.step_item(&mut items));
@@ -1031,11 +1030,7 @@ impl Parser {
     }
 
     fn starts_flow_block(&self) -> bool {
-        const WORDS: [&str; 13] = [
-            "parallel", "par", "opt", "loop", "alt", "break", "try", "catch", "finally", "when", "if",
-            "else", "critical",
-        ];
-        matches!(self.peek(), Tok::Ident(w) if WORDS.contains(&w.as_str()))
+        matches!(self.peek(), Tok::Ident(w) if StepWord::parse(w).is_some())
             && (matches!(self.peek_at(1), Tok::LBrace)
                 || (matches!(self.peek_at(1), Tok::Str(_)) && matches!(self.peek_at(2), Tok::LBrace)))
     }
@@ -1076,11 +1071,12 @@ impl Parser {
             self.next();
             let at = self.span();
             let variant = self.ident("'diagram' or 'sequence'")?;
-            view.sequence = match variant.as_str() {
+            let sequence = match variant.as_str() {
                 "sequence" => true,
                 "diagram" => false,
                 _ => return self.fail(at, format!("Unknown variant '{variant}': use diagram or sequence.")),
             };
+            view.kind = ViewKind::Dynamic { sequence };
             return Ok(());
         }
         self.view_item(view)
@@ -1376,11 +1372,11 @@ impl Parser {
         let span = self.span();
         let word = self.ident("'style', 'styleGroup' or 'predicateGroup'")?;
         let mut rules = Vec::new();
-        let (name, style) = match word.as_str() {
+        let (name, kind) = match word.as_str() {
             "style" => {
                 let name = self.ident("a name for this style")?;
                 rules.push(self.style_rule()?);
-                (name, true)
+                (name, GlobalKind::Style)
             }
             "styleGroup" => {
                 let name = self.ident("a name for this group of styles")?;
@@ -1391,7 +1387,7 @@ impl Parser {
                     rules.push(p.style_rule()?);
                     Ok(())
                 })?;
-                (name, true)
+                (name, GlobalKind::Style)
             }
             "predicateGroup" | "dynamicPredicateGroup" => {
                 let name = self.ident("a name for this group of predicates")?;
@@ -1405,7 +1401,7 @@ impl Parser {
                     }
                     Ok(())
                 })?;
-                (name, false)
+                (name, GlobalKind::Predicate)
             }
             _ => {
                 return self.fail(
@@ -1414,7 +1410,7 @@ impl Parser {
                 );
             }
         };
-        self.out.globals.push(GlobalDef { name, span, style, rules });
+        self.out.globals.push(GlobalDef { name, span, kind, rules });
         Ok(())
     }
 
@@ -1427,7 +1423,8 @@ impl Parser {
         }
         let span = self.span();
         let name = self.ident("the name a 'global' block gave it")?;
-        Ok(ViewRule::Global { name, style: what == "style", span })
+        let kind = if what == "style" { GlobalKind::Style } else { GlobalKind::Predicate };
+        Ok(ViewRule::Global { name, kind, span })
     }
 
     fn element_expr(&mut self) -> Res<ElementExpr> {

@@ -1,6 +1,7 @@
 //! What the parser produces: the source, structured, with nothing resolved.
 
 pub use crate::lexer::Span;
+use crate::style::words;
 
 #[derive(Debug, Default)]
 pub struct File {
@@ -25,9 +26,27 @@ pub struct File {
 pub struct GlobalDef {
     pub name: String,
     pub span: Span,
-    /// Asked for with `global style`; otherwise with `global predicate`.
-    pub style: bool,
+    pub kind: GlobalKind,
     pub rules: Vec<ViewRule>,
+}
+
+/// What a `global { }` block names: styles, asked for with `global style`,
+/// or what to include and exclude, asked for with `global predicate`. The
+/// two have names of their own: there may be one of each called the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GlobalKind {
+    Style,
+    Predicate,
+}
+
+impl GlobalKind {
+    /// What one is called, to whoever wrote it.
+    pub(crate) fn noun(self) -> &'static str {
+        match self {
+            GlobalKind::Style => "style",
+            GlobalKind::Predicate => "predicate group",
+        }
+    }
 }
 
 /// `key value` pairs from a `style { ... }` block, in order.
@@ -175,15 +194,41 @@ pub struct ViewDef {
     pub description: Option<String>,
     pub tags: Vec<String>,
     pub rules: Vec<ViewRule>,
-    /// `dynamic view`: the steps below are what it shows.
-    pub dynamic: bool,
-    /// `variant sequence`
-    pub sequence: bool,
+    pub kind: ViewKind,
+    /// Of a dynamic view: what it shows.
     pub steps: Vec<StepItem>,
-    /// `deployment view`: what it names are deployment nodes and instances.
-    pub deployment: bool,
-    /// `includeAncestors true`: every node around what it shows is shown.
+    /// Of a deployment view, `includeAncestors true`: every node around
+    /// what it shows is shown.
     pub include_ancestors: bool,
+}
+
+/// What a view shows, which is also how it is written: `view`, `dynamic
+/// view` or `deployment view`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewKind {
+    /// Elements, and the relationships the model has between them.
+    #[default]
+    Element,
+    /// Its steps, in order, rather than the model's relationships.
+    /// `sequence` (`variant sequence`): drawn with a line down from each
+    /// participant, the steps one under another.
+    Dynamic { sequence: bool },
+    /// The deployment model: what it names are nodes and instances.
+    Deployment,
+}
+
+impl ViewKind {
+    pub fn is_dynamic(self) -> bool {
+        matches!(self, ViewKind::Dynamic { .. })
+    }
+
+    pub fn is_sequence(self) -> bool {
+        self == ViewKind::Dynamic { sequence: true }
+    }
+
+    pub fn is_deployment(self) -> bool {
+        self == ViewKind::Deployment
+    }
 }
 
 #[derive(Debug)]
@@ -197,11 +242,31 @@ pub enum StepItem {
 /// (`loop`), with whatever is written inside, blocks too.
 #[derive(Debug)]
 pub struct StepBlock {
-    /// As LikeC4 names it in full: `parallel` for `par`, `when` for `if`.
-    pub word: String,
+    pub word: StepWord,
     pub title: Option<String>,
     pub items: Vec<StepItem>,
     pub span: Span,
+}
+
+words! {
+    /// The word a block of steps starts with. `par` and `if` are LikeC4's
+    /// shorter ways of writing two of them.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    StepWord {
+        Parallel = "parallel" | "par",
+        Opt = "opt",
+        Loop = "loop",
+        Alt = "alt",
+        Break = "break",
+        Try = "try",
+        Critical = "critical",
+        /// A branch of an `alt`.
+        When = "when" | "if",
+        Else = "else",
+        /// What carries on a `try`.
+        Catch = "catch",
+        Finally = "finally",
+    }
 }
 
 /// One step of a dynamic view: `a -> b 'title'`, or `a <- b` for an answer
@@ -254,7 +319,7 @@ pub enum ViewRule {
     /// block gave that name, here.
     Global {
         name: String,
-        style: bool,
+        kind: GlobalKind,
         span: Span,
     },
 }
