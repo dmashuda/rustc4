@@ -5,8 +5,10 @@
 //! to an editor converts at the edge. Every answer takes the text of the
 //! file as the editor has it, which may not be what was saved.
 
+mod complete;
 mod tokens;
 
+pub use complete::{Completion, CompletionKind, completions};
 pub use tokens::{Token, TokenKind, tokens};
 
 use c4_model::{Model, Reference, Severity, Target, Tree, Workspace};
