@@ -125,6 +125,10 @@ fn views_as_text() {
         "index: Landscape\nThe shop and everything around it\n\n5 elements:\n- customer (Customer, actor)"
     ));
     assert!(text.contains("- shop (Shop, system) (closer: view shop)"));
+    assert!(
+        text.contains("- shop -> payments: charges cards through [HTTPS] (more: view checkout)"),
+        "{text}"
+    );
     assert!(text.contains("\n\n5 relationships:\n- customer -> shop: shops with"), "{text}");
     let text = view(&model, "shop").unwrap();
     assert!(
@@ -179,7 +183,10 @@ fn a_group_of_a_view_is_said_without_a_name() {
 #[test]
 fn a_step_says_which_blocks_it_is_in() {
     let text = view(&shop(), "checkoutSequence").unwrap();
-    assert!(text.contains("\n- 3. shop.api.orders -> payments: charges the card [HTTPS]\n"), "{text}");
+    assert!(
+        text.contains("\n- 3. shop.api.orders -> payments: charges the card [HTTPS] (more: view checkout)\n"),
+        "{text}"
+    );
     assert!(text.contains("\n- 4. payments -> shop.api.orders: approved {alt the card is good}\n"), "{text}");
     assert!(text.contains(": saves the order {alt the card is good > parallel}\n"), "{text}");
     assert!(text.contains(": refused {alt else the card is refused}\n"), "{text}");

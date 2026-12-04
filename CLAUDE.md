@@ -133,7 +133,8 @@ One Rust core, thin bindings, renderers that only draw.
   (`c4_layout::Options`, `--no-legend`, the `legend` tap). Its samples are ordinary `Node`s
   and `Edge`s with empty ids, drawn by the same code as the diagram's and
   never tapped, selected or faded.
-- **Ids are API.** `view.<id>`, `node.<fqn>`, `open.<fqn>`,
+- **Ids are API.** `view.<id>`, `node.<fqn>`, `open.<fqn>` (the view a
+  line's `navigateTo` names: `open.` and the rest of the line's id),
   `edge.<source>-><target>` (a step of a dynamic view:
   `edge.<source>-><target>#<step>`), `back`, `legend`, `canvas`, `details.close`, `file.<n>`,
   `file.add`, `file.remove`.

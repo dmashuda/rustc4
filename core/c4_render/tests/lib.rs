@@ -25,7 +25,7 @@ const SOURCE: &str = "
             w = web 'Web'
             p = phone 'Phone'
             user -> app.inner 'uses' { tail odiamond; line dotted }
-            app.inner -> db
+            app.inner -> db { navigateTo inner }
             app.inner -> q { head dot }
             w -> app 'calls'
             p -> w { head open }
@@ -48,6 +48,10 @@ fn well_formed_and_addressable() {
         r#"<g class="edge" data-id="user-&gt;app.inner" data-source="user" data-target="app.inner">"#
     ));
     assert!(out.contains(r#"<g class="edge-label" data-id="w-&gt;app">"#));
+    // A line that goes to a view says which.
+    assert!(out.contains(
+        r#"<g class="edge" data-id="app.inner-&gt;db" data-source="app.inner" data-target="db" data-view="inner">"#
+    ));
     // Every tag opened is closed, in order.
     let mut open: Vec<&str> = Vec::new();
     for tag in out.split('<').skip(1) {

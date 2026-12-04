@@ -645,6 +645,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
             markers,
             labels,
             title: edge.label.clone(),
+            navigate_to: edge.navigate_to.clone(),
         });
     }
 
@@ -835,6 +836,7 @@ fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) ->
                     markers,
                     labels: Vec::new(),
                     title: notation.to_string(),
+                    navigate_to: None,
                 });
             }
         }

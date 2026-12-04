@@ -245,7 +245,8 @@ fn selecting_picks_out_what_is_connected() {
 #[test]
 fn everything_with_something_inside_can_be_gone_into() {
     // No view of `shop.api` is written here, only of the landscape.
-    let text = SHOP.split("views {").next().unwrap().to_string() + "views { view index { include * } }";
+    let text = SHOP.split("views {").next().unwrap().replace("navigateTo checkout", "")
+        + "views { view index { include * } }";
     let mut ui = C4Ui::new(vec![Source { name: "shop.c4".into(), text }], false);
     let screen = ui.screen();
     assert_eq!(texts(&screen.views), ["Landscape"], "generated views are not listed");
@@ -444,4 +445,28 @@ fn the_frame_of_a_group_is_not_faded_over_what_is_in_it() {
     ui.tap("canvas");
     let screen = ui.tap("node.@group1");
     assert!(screen.selected.is_empty() && screen.details.is_none());
+}
+
+#[test]
+fn a_line_opens_the_view_its_relationship_names() {
+    let mut ui = shop(false);
+    // What the shop does with the payment provider is a view of its own.
+    let screen = ui.tap("edge.shop->payments");
+    let details = screen.details.expect("details");
+    assert_eq!(texts(&details.actions), ["Open “Placing an order”"]);
+    assert_eq!(details.actions[0].id, "open.shop->payments");
+    let diagram = ui.diagram().expect("a diagram");
+    let line = diagram.edges.iter().find(|e| e.id == "shop->payments").unwrap();
+    assert_eq!(line.navigate_to.as_deref(), Some("checkout"));
+    let screen = ui.tap("open.shop->payments");
+    assert_eq!(screen.view, "checkout");
+    assert_eq!(screen.back.expect("a way back").hint, "Back to Landscape");
+    // There, the step that is that relationship goes nowhere: it is here.
+    let details = ui.tap("edge.shop.api.orders->payments#4").details.expect("details");
+    assert!(details.actions.is_empty());
+    assert_eq!(ui.tap("open.shop.api.orders->payments#4").view, "checkout");
+    // A line that names no view opens nothing.
+    ui.tap("back");
+    assert!(ui.tap("edge.customer->shop").details.expect("details").actions.is_empty());
+    assert_eq!(ui.tap("open.customer->shop").view, "index");
 }

@@ -625,6 +625,9 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
                 if !edge.notes.is_empty() {
                     line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
                 }
+                if let Some(more) = &edge.navigate_to {
+                    line.push_str(&format!(" (more: view {more})"));
+                }
                 // The blocks it is written in, outermost first.
                 let within: Vec<String> = view
                     .fragments
@@ -653,6 +656,9 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
             unique.dedup();
             if !unique.is_empty() {
                 line.push_str(&format!(": {}", unique.join("; ")));
+            }
+            if let Some(more) = &edge.navigate_to {
+                line.push_str(&format!(" (more: view {more})"));
             }
             line
         })

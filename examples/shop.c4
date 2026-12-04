@@ -79,7 +79,11 @@ model {
 
   customer -> shop.web 'shops with'
   customer -> shop.mobile 'shops with'
-  shop.api.orders -> payments 'charges cards through' { technology 'HTTPS' }
+  // From this line, wherever it is drawn, to the view that says how.
+  shop.api.orders -> payments 'charges cards through' {
+    technology 'HTTPS'
+    navigateTo checkout
+  }
   shop.fulfilment -> mail 'sends updates through'
   shop.fulfilment -> staff 'sends pick lists to'
   mail -> customer 'emails'
