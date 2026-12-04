@@ -25,6 +25,7 @@ assert.deepEqual(
     ["view.orders", "An order, end to end", false],
     ["view.checkout", "Placing an order", false],
     ["view.checkoutSequence", "Placing an order, as a sequence", false],
+    ["view.production", "Production", false],
   ],
 );
 assert.equal(screen.diagram, undefined, "the diagram does not cross as JSON");

@@ -13,6 +13,7 @@
 //! | --- | --- |
 //! | `view.<view>` | shows that view |
 //! | `node.<element>` | selects the element (in a diagram or a list) |
+//! | `node.<node>` | in a deployment view, selects the deployment node or instance |
 //! | `open.<element>` | goes to the closer view of that element |
 //! | `edge.<source>-><target>` | selects the line between two elements |
 //! | `edge.<source>-><target>#<step>` | selects a step of a dynamic view |
@@ -254,7 +255,7 @@ impl C4Ui {
     }
 
     fn drop_stale_selection(&mut self) {
-        let model = &self.workspace.model;
+        let model = self.workspace.model.tree_of(&self.view);
         let still_there = match self.selected.split_once('.') {
             Some(("node", fqn)) => model.element(fqn).is_some(),
             Some(("edge", id)) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == id)),
@@ -316,7 +317,7 @@ impl C4Ui {
         match id.split_once('.') {
             Some(("view", view)) => self.show(view),
             Some(("node", fqn)) => {
-                if self.workspace.model.element(fqn).is_some() {
+                if self.workspace.model.tree_of(&self.view).element(fqn).is_some() {
                     self.selected = id.to_string();
                 }
             }
@@ -579,6 +580,11 @@ impl C4Ui {
     fn details(&self) -> Option<Details> {
         let model = &self.workspace.model;
         let close = Item::new("details.close", "Close");
+        // What is showing is of the deployment model in a deployment
+        // view, of the elements in any other.
+        let whole = model;
+        let deployment = model.view_def(&self.view).is_some_and(|v| v.deployment);
+        let model = model.tree_of(&self.view);
         match self.selected.split_once('.')? {
             ("node", fqn) => {
                 let index = model.index_of(fqn)?;
@@ -586,7 +592,7 @@ impl C4Ui {
                 let mut actions = Vec::new();
                 let here = self.diagram.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == fqn));
                 if let Some(view) =
-                    here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| model.view_def(id))
+                    here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| whole.view_def(id))
                 {
                     actions.push(
                         Item::new(format!("open.{fqn}"), format!("Open “{}”", view.title))
@@ -643,12 +649,12 @@ impl C4Ui {
                         .collect();
                     sections.push(Section { title: "Contains".into(), rows });
                 }
-                let in_views: Vec<Item> = model
+                let in_views: Vec<Item> = whole
                     .views
                     .iter()
-                    .filter(|v| v.id != self.view)
+                    .filter(|v| v.id != self.view && v.deployment == deployment)
                     .filter(|v| {
-                        model.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn))
+                        whole.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn))
                     })
                     .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(&v.description))
                     .collect();
@@ -661,7 +667,12 @@ impl C4Ui {
                 }
                 Some(Details {
                     title: el.title.clone(),
-                    subtitle: format!("{} · {}", el.kind, el.fqn),
+                    subtitle: match el.instance_of {
+                        Some(of) => {
+                            format!("{} · {} · instance of {}", el.kind, el.fqn, whole.elements[of].fqn)
+                        }
+                        None => format!("{} · {}", el.kind, el.fqn),
+                    },
                     technology: el.technology.clone(),
                     description: if el.description.is_empty() { &el.summary } else { &el.description }
                         .clone(),
@@ -680,7 +691,7 @@ impl C4Ui {
                 })
             }
             ("edge", id) => {
-                let view = model.compute_view(&self.view)?;
+                let view = whole.compute_view(&self.view)?;
                 let edge = view.edges.iter().find(|e| e.id == id)?;
                 let (source, target) = (model.element(&edge.source)?, model.element(&edge.target)?);
                 let rows = edge

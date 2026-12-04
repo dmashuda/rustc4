@@ -74,6 +74,17 @@ One Rust core, thin bindings, renderers that only draw.
   specifications may repeat, and every element and relationship keeps its
   `Origin`. `Model::views` are the written views; `generated_views` (one per
   element with children and no written view) are reachable but not listed.
+- **The deployment model is a second `Tree`** beside the elements
+  (`Model::logical`, which the model derefs to, and `Model::deployment`):
+  nodes, and instances that are `Element`s with `instance_of` set, built
+  by the same `Builder` code with `deploying` on. Its relationships are
+  those written in `deployment { }`, then those `Builder::derive` makes
+  from the model's between instances (each instance to the nearest of the
+  other's). A `deployment view` is computed by the same `view.rs` over
+  that tree; whoever reads a view's nodes or its lines' `relations` asks
+  `Model::tree_of(view)` which tree they are from, and never assumes a
+  node id is an element's. Names resolve in the tree they are written
+  for: `Target::Node` / `NodeKind` beside `Element` / `Kind`.
 - **A dynamic view shows its steps**, not the model's relationships: each
   step is its own line, numbered in its label (`3`, `3.1` inside
   `parallel`), drawn by the same layout. A step takes its words and looks

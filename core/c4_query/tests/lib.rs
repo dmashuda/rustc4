@@ -11,7 +11,7 @@ fn shop() -> Model {
 #[test]
 fn an_overview_to_start_from() {
     let text = overview(&shop());
-    assert!(text.starts_with("14 elements, 15 relationships, 6 views.\nKinds: service 5, "), "{text}");
+    assert!(text.starts_with("14 elements, 15 relationships, 7 views.\nKinds: service 5, "), "{text}");
     assert!(text.contains("\n- shop (Shop, system), 9 inside: Sells things online"), "{text}");
     assert!(text.contains("\n- customer (Customer, actor): Browses the catalogue and places orders"));
 }
@@ -135,4 +135,31 @@ fn views_as_text() {
     assert!(
         view(&model, "nope").unwrap_err().starts_with("There is no view 'nope'. The views are:\n- index")
     );
+}
+
+#[test]
+fn where_things_are_deployed() {
+    let model = shop();
+    assert!(overview(&model).ends_with("\n\nDeployment: 7 nodes, 7 deployed instances."));
+    assert!(
+        views(&model)
+            .contains("- production: Production (deployment: where things run). Where the shop runs")
+    );
+    let text = element(&model, "shop.db").unwrap();
+    assert!(
+        text.contains("\nDeployed as: prod.eu.primary, prod.us.replica\nIn views: shop, api, orders"),
+        "{text}"
+    );
+    let text = view(&model, "production").unwrap();
+    assert!(
+        text.starts_with(
+            "production: Production\nWhere the shop runs\n\n14 deployment nodes and instances:\n- prod (Production, environment)\n  - prod.edge (CDN, host)\n    - prod.edge.web (Storefront, app) [TypeScript, React] (instance of shop.web)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("\n\n7 relationships:\n- prod.eu.primary -> prod.us.replica: replicates to"),
+        "{text}"
+    );
+    assert!(text.contains("- prod.us.k8s.api -> prod.us.replica: reads; reads and writes"), "{text}");
 }

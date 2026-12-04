@@ -9,7 +9,7 @@ mod tokens;
 
 pub use tokens::{Token, TokenKind, tokens};
 
-use c4_model::{Model, Reference, Severity, Target, Workspace};
+use c4_model::{Model, Reference, Severity, Target, Tree, Workspace};
 
 /// From `start` up to, not including, `end`. Each is (line, column).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,16 +64,23 @@ pub fn problems(ws: &Workspace, file: &str, text: &str) -> Vec<Problem> {
 }
 
 /// What `file` defines, nested as it is written: elements inside the
-/// elements they are written in, and the views.
+/// elements they are written in, deployment nodes and the instances in
+/// them the same way, and the views.
 pub fn outline(model: &Model, file: &str, text: &str) -> Vec<Symbol> {
     let lines: Vec<&str> = text.lines().collect();
-    let here = |i: usize| model.elements[i].origin.file == file;
-    // An element at the top of this file: written here, with its parent (if
-    // any) written somewhere else, as by `extend`.
-    let mut symbols: Vec<Symbol> = (0..model.elements.len())
-        .filter(|&i| here(i) && model.elements[i].parent.is_none_or(|p| !here(p)))
-        .map(|i| element(model, i, file, &lines))
-        .collect();
+    let mut symbols = Vec::new();
+    for tree in [&model.logical, &model.deployment] {
+        let here = |i: usize| tree.elements[i].origin.file == file;
+        // An element at the top of this file: written here, with its parent
+        // (if any) written somewhere else, as by `extend`.
+        symbols.extend(
+            (0..tree.elements.len())
+                .filter(|&i| here(i) && tree.elements[i].parent.is_none_or(|p| !here(p)))
+                .map(|i| element(tree, i, file, &lines)),
+        );
+    }
+    // In the order written, whichever block came first.
+    symbols.sort_by_key(|s| s.range.start);
     for view in &model.views {
         let Some(origin) = view.origin.as_ref().filter(|o| o.file == file) else { continue };
         symbols.push(Symbol {
@@ -88,7 +95,7 @@ pub fn outline(model: &Model, file: &str, text: &str) -> Vec<Symbol> {
     symbols
 }
 
-fn element(model: &Model, i: usize, file: &str, lines: &[&str]) -> Symbol {
+fn element(model: &Tree, i: usize, file: &str, lines: &[&str]) -> Symbol {
     let el = &model.elements[i];
     let detail = if el.title.is_empty() || el.title == el.name {
         el.kind.clone()
@@ -193,12 +200,15 @@ fn range_of(r: &Reference) -> Range {
 }
 
 /// Where what is named at `at` is defined: an element's name in its
-/// definition, a kind's in the specification.
+/// definition (a deployment node's or a named instance's likewise), a
+/// kind's in the specification.
 pub fn definition(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Location> {
     let model = &ws.model;
     let (origin, name) = match &reference_at(ws, file, at)?.to {
         Target::Element(i) => (&model.elements[*i].origin, &model.elements[*i].name),
         Target::Kind(k) => (&model.kinds.get(k)?.origin, k),
+        Target::Node(i) => (&model.deployment.elements[*i].origin, &model.deployment.elements[*i].name),
+        Target::NodeKind(k) => (&model.node_kinds.get(k)?.origin, k),
     };
     let length = name.chars().count() as u32;
     Some(Location {
@@ -212,18 +222,24 @@ pub fn hover(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Hover> {
     let reference = reference_at(ws, file, at)?;
     let model = &ws.model;
     let markdown = match &reference.to {
-        Target::Element(i) => element_card(model, *i),
-        Target::Kind(k) => kind_card(model, k)?,
+        Target::Element(i) => element_card(model, &model.logical, *i),
+        Target::Kind(k) => kind_card(model, k, false)?,
+        Target::Node(i) => element_card(model, &model.deployment, *i),
+        Target::NodeKind(k) => kind_card(model, k, true)?,
     };
     Some(Hover { range: range_of(reference), markdown })
 }
 
-fn element_card(model: &Model, i: usize) -> String {
+/// An element of the model, or a node or an instance of its deployment.
+fn element_card(whole: &Model, model: &Tree, i: usize) -> String {
     let el = &model.elements[i];
     let mut parts = Vec::new();
     let title = if el.title.is_empty() { &el.name } else { &el.title };
     parts.push(format!("**{}** · {}", escape(title), escape(&el.kind)));
     let mut line = format!("`{}`", el.fqn);
+    if let Some(of) = el.instance_of {
+        line.push_str(&format!(" · instance of `{}`", whole.elements[of].fqn));
+    }
     if !el.technology.is_empty() {
         line.push_str(&format!(" · {}", escape(&el.technology)));
     }
@@ -256,17 +272,24 @@ fn element_card(model: &Model, i: usize) -> String {
     parts.join("\n\n")
 }
 
-fn kind_card(model: &Model, name: &str) -> Option<String> {
-    let kind = model.kinds.get(name)?;
-    let mut parts = vec![format!("**{}** · element kind", escape(name))];
+fn kind_card(model: &Model, name: &str, node: bool) -> Option<String> {
+    let (kinds, tree, what) = if node {
+        (&model.node_kinds, &model.deployment, "deployment node")
+    } else {
+        (&model.kinds, &model.logical, "element")
+    };
+    let kind = kinds.get(name)?;
+    let mut parts = vec![format!("**{}** · {what} kind", escape(name))];
     if !kind.notation.is_empty() {
         parts.push(escape(&kind.notation));
     }
     if !kind.technology.is_empty() {
         parts.push(format!("Technology: {}", escape(&kind.technology)));
     }
-    let n = model.elements.iter().filter(|e| e.kind == name).count();
-    parts.push(format!("{} of this kind", count(n, "element", "")).trim().to_string());
+    let n = tree.elements.iter().filter(|e| e.kind == name && (!node || e.instance_of.is_none())).count();
+    parts.push(
+        format!("{} of this kind", count(n, if node { "node" } else { "element" }, "")).trim().to_string(),
+    );
     if !kind.tags.is_empty() {
         parts.push(kind.tags.iter().map(|t| format!("`#{t}`")).collect::<Vec<_>>().join(" "));
     }

@@ -76,12 +76,13 @@ fn opens_on_the_landscape() {
             "Inside the API",
             "An order, end to end",
             "Placing an order",
-            "Placing an order, as a sequence"
+            "Placing an order, as a sequence",
+            "Production"
         ]
     );
     assert_eq!(screen.views.iter().filter(|v| v.selected).count(), 1);
     assert!(screen.views[0].selected && screen.views[0].id == "view.index");
-    assert_eq!(screen.status, "14 elements · 15 relationships · 6 views");
+    assert_eq!(screen.status, "14 elements · 15 relationships · 7 views");
     assert!(screen.back.is_none() && screen.details.is_none() && screen.editor.is_none());
     assert!(screen.problems.is_empty() && screen.problems_title.is_empty() && screen.empty.is_empty());
     assert_eq!(screen.diagram.as_ref().unwrap().nodes.len(), 5);
@@ -351,7 +352,10 @@ fn the_screen_is_json_without_the_diagram() {
     assert_eq!(value["exports"][0]["fileName"], "index.svg");
     assert_eq!(value["exports"][0]["kind"], "Svg");
     assert_eq!(value["details"]["close"]["id"], "details.close");
-    assert_eq!(ui.view_ids(), ["index", "shop", "api", "orders", "checkout", "checkoutSequence"]);
+    assert_eq!(
+        ui.view_ids(),
+        ["index", "shop", "api", "orders", "checkout", "checkoutSequence", "production"]
+    );
 }
 
 #[test]
@@ -377,4 +381,42 @@ fn a_step_of_a_dynamic_view_says_which_it_is() {
     // Nothing in the model goes from the provider back to the shop.
     let details = ui.tap("edge.payments->shop.api.orders#5").details.expect("details");
     assert_eq!(details.sections.len(), 1);
+}
+
+#[test]
+fn a_deployment_view_selects_nodes_and_instances() {
+    let mut ui = shop(false);
+    ui.tap("view.production");
+    // The same name as an element's means nothing here...
+    assert!(ui.tap("node.shop.db").details.is_none());
+    // ...and an instance says what it is an instance of.
+    let screen = ui.tap("node.prod.us.replica");
+    assert_eq!(screen.selected, "node.prod.us.replica");
+    let details = screen.details.expect("details");
+    assert_eq!(details.title, "Read replica");
+    assert_eq!(details.subtitle, "database · prod.us.replica · instance of shop.db");
+    assert_eq!(details.description, "A copy to read from, a moment behind");
+    assert!(details.actions.is_empty());
+    let titles: Vec<_> = details.sections.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles, ["Used by"]);
+    // What the deployment says, then what the model does, between instances.
+    let rows = &details.sections[0].rows;
+    assert_eq!(texts(rows), ["← Primary database", "← API", "← API", "← API"]);
+    assert_eq!((rows[0].detail.as_str(), rows[0].id.as_str()), ("replicates to", "node.prod.eu.primary"));
+    assert_eq!(rows[1].hint, "prod.us.k8s.api");
+
+    let node = ui.tap("node.prod.eu.k8s").details.expect("details");
+    assert_eq!((node.subtitle.as_str(), node.technology.as_str()), ("cluster · prod.eu.k8s", "Kubernetes"));
+    assert_eq!(texts(&node.sections.last().unwrap().rows), ["API", "Fulfilment"]);
+
+    let line = ui.tap("edge.prod.eu.primary->prod.us.replica").details.expect("details");
+    assert_eq!(
+        (line.title.as_str(), line.subtitle.as_str()),
+        ("Primary database → Read replica", "1 relationship")
+    );
+    assert_eq!(texts(&line.sections[0].rows), ["replicates to"]);
+
+    // Back among the elements, a node is nothing.
+    assert_eq!(ui.tap("view.shop").selected, "");
+    assert!(ui.tap("node.prod.eu.k8s").details.is_none());
 }

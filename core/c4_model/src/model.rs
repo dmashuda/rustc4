@@ -233,6 +233,10 @@ pub struct Element {
     pub children: Vec<usize>,
     pub style: ElementStyle,
     pub origin: Origin,
+    /// For a deployed instance, the element of the model it is one of: an
+    /// index into the model's own elements. Its kind, and whatever it does
+    /// not say itself, are that element's.
+    pub instance_of: Option<usize>,
 }
 
 impl Element {
@@ -307,6 +311,11 @@ pub struct View {
     /// one under another.
     pub sequence: bool,
     pub(crate) steps: Vec<Step>,
+    /// A `deployment view`: it shows the deployment model, and what it
+    /// names are deployment nodes and instances.
+    pub deployment: bool,
+    /// Every node around what it shows is shown too.
+    pub(crate) include_ancestors: bool,
 }
 
 /// One step of a dynamic view, resolved.
@@ -323,11 +332,26 @@ pub(crate) struct Step {
     pub style: RelationStyle,
 }
 
+/// Things inside one another, and the relationships between them. A model
+/// has two: its elements, and what its `deployment` blocks hold.
 #[derive(Debug, Default)]
-pub struct Model {
+pub struct Tree {
     /// In the order written, parents before their children.
     pub elements: Vec<Element>,
     pub relations: Vec<Relation>,
+    pub(crate) by_fqn: BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Default)]
+pub struct Model {
+    /// The elements and their relationships: what `model { }` blocks hold.
+    /// The model reads as this (`model.elements`, `model.relations`).
+    pub logical: Tree,
+    /// The deployment model: nodes, and in them instances of the elements
+    /// (`Element::instance_of`). Its relationships are those written
+    /// between them, then those the elements' relationships make between
+    /// their instances.
+    pub deployment: Tree,
     pub views: Vec<View>,
     /// A view of each element that has children and no written view of it.
     /// Reached by going into the element, and by id; not listed.
@@ -336,12 +360,21 @@ pub struct Model {
     pub colors: BTreeMap<String, String>,
     /// `specification { element name }`
     pub kinds: BTreeMap<String, Kind>,
+    /// `specification { deploymentNode name }`
+    pub node_kinds: BTreeMap<String, Kind>,
     /// What `global { }` blocks named, by (is it a style, its name).
     pub(crate) globals: BTreeMap<(bool, String), Vec<ViewRule>>,
     /// What each `icon` written in the sources turned out to be, by (the
     /// file it is written in, what is written).
     pub(crate) icons: BTreeMap<(usize, String), String>,
-    pub(crate) by_fqn: BTreeMap<String, usize>,
+}
+
+impl std::ops::Deref for Model {
+    type Target = Tree;
+
+    fn deref(&self) -> &Tree {
+        &self.logical
+    }
 }
 
 /// A parsed set of files. Always usable: whatever could not be understood is
@@ -354,8 +387,9 @@ pub struct Workspace {
     /// each by the name it would have beside the source that asks for it.
     /// Read them, give them to [`load`] with the rest, and they are found.
     pub wanted: Vec<String>,
-    /// Every name written in the sources that means an element or an
-    /// element kind, by file and position; definitions included.
+    /// Every name written in the sources that means an element, a
+    /// deployment node or a kind of either, by file and position;
+    /// definitions included.
     pub references: Vec<Reference>,
 }
 
@@ -376,9 +410,14 @@ pub enum Target {
     Element(usize),
     /// A key of [`Model::kinds`].
     Kind(String),
+    /// An index into the elements of [`Model::deployment`]: a node, or an
+    /// instance.
+    Node(usize),
+    /// A key of [`Model::node_kinds`].
+    NodeKind(String),
 }
 
-/// An element kind, as the specification gives it.
+/// A kind of element, or of deployment node, as the specification gives it.
 #[derive(Debug, Clone)]
 pub struct Kind {
     pub notation: String,
@@ -398,6 +437,21 @@ pub(crate) const THEME_COLORS: [&str; 11] =
     ["primary", "secondary", "muted", "slate", "blue", "indigo", "sky", "red", "gray", "green", "amber"];
 
 impl Model {
+    pub fn view_def(&self, id: &str) -> Option<&View> {
+        self.views.iter().chain(&self.generated_views).find(|v| v.id == id)
+    }
+
+    /// What a view's nodes and relationships are from: the deployment
+    /// model for a deployment view, the elements for any other.
+    pub fn tree_of(&self, view: &str) -> &Tree {
+        match self.view_def(view) {
+            Some(v) if v.deployment => &self.deployment,
+            _ => &self.logical,
+        }
+    }
+}
+
+impl Tree {
     pub fn element(&self, fqn: &str) -> Option<&Element> {
         self.by_fqn.get(fqn).map(|&i| &self.elements[i])
     }
@@ -414,10 +468,6 @@ impl Model {
             return None;
         }
         self.resolve(&parts, None)
-    }
-
-    pub fn view_def(&self, id: &str) -> Option<&View> {
-        self.views.iter().chain(&self.generated_views).find(|v| v.id == id)
     }
 
     /// Whether `a` is `b` or contains it, however deep.
@@ -440,7 +490,8 @@ impl Model {
     /// for among the children of `scope`, then of each element around it,
     /// then at the top; if it is nowhere on that path but exactly one element
     /// in the whole model has that name, that one is meant. Later parts step
-    /// down from there.
+    /// down from there: to a child of that name, or to the only thing
+    /// inside with that name (`eu.db` for `eu.zone1.vm.db`).
     pub(crate) fn resolve(&self, parts: &[String], scope: Option<usize>) -> Option<usize> {
         let child_named = |parent: Option<usize>, name: &str| -> Option<usize> {
             let fqn = match parent {
@@ -475,9 +526,22 @@ impl Model {
                 found = Some(i);
             }
         }
-        let mut at = found?;
-        for part in &parts[1..] {
-            at = child_named(Some(at), part)?;
+        self.descend(found?, &parts[1..])
+    }
+
+    /// From an element down, a part at a time.
+    pub(crate) fn descend(&self, from: usize, parts: &[String]) -> Option<usize> {
+        let mut at = from;
+        for part in parts {
+            let child = self.by_fqn.get(&format!("{}.{part}", self.elements[at].fqn)).copied();
+            at = child.or_else(|| {
+                let mut inside = (0..self.elements.len())
+                    .filter(|&i| self.elements[i].name == *part && self.is_ancestor(at, i));
+                match (inside.next(), inside.next()) {
+                    (Some(i), None) => Some(i),
+                    _ => None,
+                }
+            })?;
         }
         Some(at)
     }
@@ -508,7 +572,11 @@ struct Builder<'a> {
     model: Model,
     diagnostics: Vec<Diagnostic>,
     kinds: BTreeMap<String, KindSpec>,
+    node_kinds: BTreeMap<String, KindSpec>,
     rel_kinds: BTreeMap<String, RelKindSpec>,
+    /// Building the deployment model, or a view of it: names are looked
+    /// for among its nodes, and what is built goes there.
+    deploying: bool,
     wanted: Vec<String>,
     references: Vec<Reference>,
 }
@@ -601,7 +669,9 @@ pub fn load(sources: &[Source]) -> Workspace {
         model: Model::default(),
         diagnostics: Vec::new(),
         kinds: BTreeMap::new(),
+        node_kinds: BTreeMap::new(),
         rel_kinds: BTreeMap::new(),
+        deploying: false,
         references: Vec::new(),
         wanted: Vec::new(),
     };
@@ -648,7 +718,8 @@ pub fn load(sources: &[Source]) -> Workspace {
     for file in &files {
         for spec in &file.specs {
             match spec {
-                SpecItem::Element(def) => {
+                SpecItem::Element(def) | SpecItem::Node(def) => {
+                    let node = matches!(spec, SpecItem::Node(_));
                     let mut resolved = ElementStyle::default();
                     b.element_style(&def.style, &mut resolved);
                     // The same kind, specified the same way, in more than
@@ -661,23 +732,27 @@ pub fn load(sources: &[Source]) -> Workspace {
                         notation: def.notation.clone(),
                         tags: def.tags.clone(),
                     };
-                    match b.kinds.get(&def.name) {
+                    let what = if node { "deployment node" } else { "element" };
+                    match if node { b.node_kinds.get(&def.name) } else { b.kinds.get(&def.name) } {
                         Some(known) if *known == spec => {}
                         Some(_) => b.error(
                             def.span,
-                            format!("The element kind '{}' is specified twice, and differently.", def.name),
+                            format!("The {what} kind '{}' is specified twice, and differently.", def.name),
                         ),
                         None => {
-                            b.model.kinds.insert(
-                                def.name.clone(),
-                                Kind {
-                                    notation: tidy(def.notation.as_deref().unwrap_or_default()),
-                                    technology: def.technology.clone().unwrap_or_default(),
-                                    tags: def.tags.clone(),
-                                    origin: b.origin(def.span, def.span.line),
-                                },
-                            );
-                            b.kinds.insert(def.name.clone(), spec);
+                            let kind = Kind {
+                                notation: tidy(def.notation.as_deref().unwrap_or_default()),
+                                technology: def.technology.clone().unwrap_or_default(),
+                                tags: def.tags.clone(),
+                                origin: b.origin(def.span, def.span.line),
+                            };
+                            if node {
+                                b.model.node_kinds.insert(def.name.clone(), kind);
+                                b.node_kinds.insert(def.name.clone(), spec);
+                            } else {
+                                b.model.kinds.insert(def.name.clone(), kind);
+                                b.kinds.insert(def.name.clone(), spec);
+                            }
                         }
                     }
                     b.references.push(Reference {
@@ -685,7 +760,11 @@ pub fn load(sources: &[Source]) -> Workspace {
                         line: def.span.line,
                         col: def.span.col,
                         len: def.name.chars().count() as u32,
-                        to: Target::Kind(def.name.clone()),
+                        to: if node {
+                            Target::NodeKind(def.name.clone())
+                        } else {
+                            Target::Kind(def.name.clone())
+                        },
                     });
                 }
                 SpecItem::Relationship(def) => {
@@ -729,6 +808,20 @@ pub fn load(sources: &[Source]) -> Workspace {
     for file in &files {
         b.extend_relations(&file.model, None);
     }
+    // The deployment model the same way, once the elements it deploys and
+    // their relationships are all there.
+    b.deploying = true;
+    for file in &files {
+        b.elements(&file.deployment, None);
+    }
+    for file in &files {
+        b.relations(&file.deployment, None);
+    }
+    for file in &files {
+        b.extend_relations(&file.deployment, None);
+    }
+    b.deploying = false;
+    b.derive();
     for file in &files {
         for name in &file.imports {
             if b.resolve(name, None).is_none() {
@@ -783,6 +876,8 @@ pub fn load(sources: &[Source]) -> Workspace {
             dynamic: false,
             sequence: false,
             steps: Vec::new(),
+            deployment: false,
+            include_ancestors: false,
         });
     }
     // Anything with something inside it can be looked into, whether or not
@@ -809,6 +904,8 @@ pub fn load(sources: &[Source]) -> Workspace {
             dynamic: false,
             sequence: false,
             steps: Vec::new(),
+            deployment: false,
+            include_ancestors: false,
         };
         b.model.generated_views.push(view);
     }
@@ -817,6 +914,11 @@ pub fn load(sources: &[Source]) -> Workspace {
     b.references.sort();
     b.references.dedup();
     Workspace { model: b.model, diagnostics: b.diagnostics, wanted: b.wanted, references: b.references }
+}
+
+/// `a` or `an`, before a word.
+fn article(word: &str) -> &'static str {
+    if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
 }
 
 /// Text as it was meant: a string written over several indented lines
@@ -881,27 +983,48 @@ impl Builder<'_> {
         self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default()
     }
 
+    /// What is being built, or looked in: the deployment model, or the
+    /// elements.
+    fn tree(&self) -> &Tree {
+        if self.deploying { &self.model.deployment } else { &self.model.logical }
+    }
+
+    fn tree_mut(&mut self) -> &mut Tree {
+        if self.deploying { &mut self.model.deployment } else { &mut self.model.logical }
+    }
+
+    /// What a name is said to be when it is not found.
+    fn noun(&self) -> &'static str {
+        if self.deploying { "deployment node" } else { "element" }
+    }
+
     /// Notes that `reference` means element `found`: each of its parts, the
-    /// element it names on the way down.
+    /// element it names on the way down. A part that skips a level
+    /// (`eu.db`) is still the one above the next.
     fn refer(&mut self, reference: &Ref, found: usize) {
         let file = self.file_name(reference.span);
         let mut at = Some(found);
         for (part, span) in reference.parts.iter().zip(&reference.spans).rev() {
+            while let Some(i) = at
+                && self.tree().elements[i].name != *part
+            {
+                at = self.tree().elements[i].parent;
+            }
             let Some(i) = at else { break };
             self.references.push(Reference {
                 file: file.clone(),
                 line: span.line,
                 col: span.col,
                 len: part.chars().count() as u32,
-                to: Target::Element(i),
+                to: if self.deploying { Target::Node(i) } else { Target::Element(i) },
             });
-            at = self.model.elements[i].parent;
+            at = self.tree().elements[i].parent;
         }
     }
 
-    /// `model.resolve`, noting what was found.
+    /// `Tree::resolve`, noting what was found.
     fn resolve(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
-        let found = self.model.resolve(&reference.parts, scope);
+        let found = self.tree().resolve(&reference.parts, scope);
         if let Some(i) = found {
             self.refer(reference, i);
         }
@@ -1203,7 +1326,7 @@ impl Builder<'_> {
                     Some(i) => {
                         // More of the same element: its tags once each,
                         // its metadata and links added to.
-                        let el = &mut self.model.elements[i];
+                        let el = &mut self.tree_mut().elements[i];
                         for tag in &more.tags {
                             if !el.tags.contains(tag) {
                                 el.tags.push(tag.clone());
@@ -1218,7 +1341,8 @@ impl Builder<'_> {
                         self.elements(&more.items, Some(i));
                     }
                     None => {
-                        self.error(target.span, format!("There is no element '{}' to extend.", target.text()))
+                        let what = self.noun();
+                        self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
                     }
                 }
             }
@@ -1227,25 +1351,46 @@ impl Builder<'_> {
 
     fn element(&mut self, def: &ElementDef, parent: Option<usize>) {
         let fqn = match parent {
-            Some(p) => format!("{}.{}", self.model.elements[p].fqn, def.name),
+            Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
             None => def.name.clone(),
         };
-        if self.model.by_fqn.contains_key(&fqn) {
-            self.error(def.span, format!("There is already an element '{fqn}'."));
+        if self.tree().by_fqn.contains_key(&fqn) {
+            let what = self.noun();
+            let hint = match &def.instance_of {
+                Some(of) if of.spans.last() == Some(&def.span) => {
+                    format!(
+                        " Give this instance a name of its own: {}2 = instanceOf {}.",
+                        def.name,
+                        of.text()
+                    )
+                }
+                _ => String::new(),
+            };
+            self.error(def.span, format!("There is already {} {what} '{fqn}'.{hint}", article(what)));
             return;
         }
-        let mut tags = self.kinds.get(&def.kind).map(|spec| spec.tags.clone()).unwrap_or_default();
+        if let Some(of) = &def.instance_of {
+            self.instance(def, of, parent, fqn);
+            return;
+        }
+        let specs = if self.deploying { &self.node_kinds } else { &self.kinds };
+        let mut tags = specs.get(&def.kind).map(|spec| spec.tags.clone()).unwrap_or_default();
         tags.extend(def.tags.iter().filter(|t| !tags.contains(t)).cloned().collect::<Vec<_>>());
-        let (mut style, kind_technology, kind_notation) = match self.kinds.get(&def.kind) {
+        let (mut style, kind_technology, kind_notation) = match specs.get(&def.kind) {
             Some(spec) => (spec.style.clone(), spec.technology.clone(), spec.notation.clone()),
             None => {
-                let known: Vec<_> = self.kinds.keys().cloned().collect();
+                let known: Vec<_> = specs.keys().cloned().collect();
+                let (what, word) = if self.deploying {
+                    ("deployment node", "deploymentNode")
+                } else {
+                    ("element", "element")
+                };
                 let hint = if known.is_empty() {
-                    format!("Add it: specification {{ element {} }}.", def.kind)
+                    format!("Add it: specification {{ {word} {} }}.", def.kind)
                 } else {
                     format!("The kinds specified are: {}.", known.join(", "))
                 };
-                self.error(def.span, format!("Unknown element kind '{}'. {hint}", def.kind));
+                self.error(def.span, format!("Unknown {what} kind '{}'. {hint}", def.kind));
                 (ElementStyle::default(), None, None)
             }
         };
@@ -1257,65 +1402,260 @@ impl Builder<'_> {
         {
             description = tidy(&text);
         }
-        let index = self.model.elements.len();
-        self.model.elements.push(Element {
-            fqn: fqn.clone(),
-            name: def.name.clone(),
-            kind: def.kind.clone(),
-            title: def
-                .title
-                .as_deref()
-                .map(tidy)
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| def.name.clone()),
-            description,
-            summary: tidy(def.summary.as_deref().unwrap_or_default()),
-            technology: tidy(def.technology.as_deref().or(kind_technology.as_deref()).unwrap_or_default()),
-            notation: tidy(def.notation.as_deref().or(kind_notation.as_deref()).unwrap_or_default()),
-            tags,
-            links: def
-                .links
-                .iter()
-                .map(|(url, title)| (url.clone(), title.clone().unwrap_or_default()))
-                .collect(),
-            metadata: def.metadata.clone(),
-            parent,
-            children: Vec::new(),
-            style,
-            origin: self.origin(def.span, def.end),
-        });
-        self.model.by_fqn.insert(fqn, index);
-        if let Some(p) = parent {
-            self.model.elements[p].children.push(index);
-        }
-        // Its name and its kind, as written, mean what they define.
-        let file = self.file_name(def.span);
-        self.references.push(Reference {
-            file: file.clone(),
-            line: def.span.line,
-            col: def.span.col,
-            len: def.name.chars().count() as u32,
-            to: Target::Element(index),
-        });
-        if self.model.kinds.contains_key(&def.kind) {
+        let index = self.add(
+            def,
+            Element {
+                fqn,
+                name: def.name.clone(),
+                kind: def.kind.clone(),
+                title: def
+                    .title
+                    .as_deref()
+                    .map(tidy)
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| def.name.clone()),
+                description,
+                summary: tidy(def.summary.as_deref().unwrap_or_default()),
+                technology: tidy(
+                    def.technology.as_deref().or(kind_technology.as_deref()).unwrap_or_default(),
+                ),
+                notation: tidy(def.notation.as_deref().or(kind_notation.as_deref()).unwrap_or_default()),
+                tags,
+                links: def
+                    .links
+                    .iter()
+                    .map(|(url, title)| (url.clone(), title.clone().unwrap_or_default()))
+                    .collect(),
+                metadata: def.metadata.clone(),
+                parent,
+                children: Vec::new(),
+                style,
+                origin: self.origin(def.span, def.end),
+                instance_of: None,
+            },
+        );
+        // Its kind, as written, means what the specification defines.
+        let known =
+            if self.deploying { &self.model.node_kinds } else { &self.model.kinds }.contains_key(&def.kind);
+        if known {
             self.references.push(Reference {
-                file,
+                file: self.file_name(def.span),
                 line: def.kind_span.line,
                 col: def.kind_span.col,
                 len: def.kind.chars().count() as u32,
-                to: Target::Kind(def.kind.clone()),
+                to: if self.deploying {
+                    Target::NodeKind(def.kind.clone())
+                } else {
+                    Target::Kind(def.kind.clone())
+                },
             });
         }
         self.elements(&def.items, Some(index));
     }
 
+    /// Puts an element in the tree being built, under its parent, and
+    /// notes that its name, as written, means it.
+    fn add(&mut self, def: &ElementDef, element: Element) -> usize {
+        let parent = element.parent;
+        let fqn = element.fqn.clone();
+        let tree = self.tree_mut();
+        let index = tree.elements.len();
+        tree.elements.push(element);
+        tree.by_fqn.insert(fqn, index);
+        if let Some(p) = parent {
+            tree.elements[p].children.push(index);
+        }
+        self.references.push(Reference {
+            file: self.file_name(def.span),
+            line: def.span.line,
+            col: def.span.col,
+            len: def.name.chars().count() as u32,
+            to: if self.deploying { Target::Node(index) } else { Target::Element(index) },
+        });
+        index
+    }
+
+    /// `instanceOf a.b`, in a deployment node: that element, deployed
+    /// there. It is what the element is, except where it says otherwise.
+    fn instance(&mut self, def: &ElementDef, of: &Ref, parent: Option<usize>, fqn: String) {
+        // The element is one of the model's, wherever this is written.
+        self.deploying = false;
+        let found = self.find(of, None);
+        self.deploying = true;
+        let Some(element) = found else { return };
+        if parent.is_none() {
+            self.error(
+                def.span,
+                format!(
+                    "An instance is deployed to a node: write 'instanceOf {}' inside a deployment node.",
+                    of.text()
+                ),
+            );
+            return;
+        }
+        let base = self.model.logical.elements[element].clone();
+        let mut style = base.style.clone();
+        self.element_style(&def.style, &mut style);
+        let mut description = tidy(def.description.as_deref().unwrap_or_default());
+        if description.is_empty()
+            && let Some((path, span)) = &def.description_file
+            && let Some(text) = self.description_file(path, *span)
+        {
+            description = tidy(&text);
+        }
+        let said = |own: &Option<String>, its: &str| match own.as_deref().map(tidy) {
+            Some(text) if !text.is_empty() => text,
+            _ => its.to_string(),
+        };
+        let mut tags = base.tags.clone();
+        tags.extend(def.tags.iter().filter(|t| !base.tags.contains(t)).cloned());
+        let mut links = base.links.clone();
+        links.extend(def.links.iter().map(|(url, title)| (url.clone(), title.clone().unwrap_or_default())));
+        // A name of its own is one more name; `instanceOf a.b` alone is
+        // named where the element is, which already means the element.
+        let named = of.spans.last() != Some(&def.span);
+        let instance = Element {
+            fqn,
+            name: def.name.clone(),
+            kind: base.kind.clone(),
+            title: said(&def.title, &base.title),
+            // What it says of itself is said instead of the element's
+            // summary too.
+            summary: if description.is_empty() {
+                said(&def.summary, &base.summary)
+            } else {
+                tidy(def.summary.as_deref().unwrap_or_default())
+            },
+            description: if description.is_empty() { base.description.clone() } else { description },
+            technology: said(&def.technology, &base.technology),
+            notation: said(&def.notation, &base.notation),
+            tags,
+            links,
+            // Metadata of its own is instead of the element's.
+            metadata: if def.metadata.is_empty() { base.metadata.clone() } else { def.metadata.clone() },
+            parent,
+            children: Vec::new(),
+            style,
+            origin: self.origin(def.span, def.end),
+            instance_of: Some(element),
+        };
+        if named {
+            self.add(def, instance);
+        } else {
+            let tree = &mut self.model.deployment;
+            let index = tree.elements.len();
+            tree.by_fqn.insert(instance.fqn.clone(), index);
+            tree.elements.push(instance);
+            if let Some(p) = parent {
+                tree.elements[p].children.push(index);
+            }
+        }
+        if let Some(inside) = def.items.iter().find_map(|item| match item {
+            ModelItem::Element(inner) => Some(inner.span),
+            ModelItem::Extend { target, .. } => Some(target.span),
+            _ => None,
+        }) {
+            self.error(
+                inside,
+                "A deployed instance has nothing inside it: what is inside the element comes with it. Deploy a part on its own with its own 'instanceOf'.".into(),
+            );
+        }
+    }
+
+    /// The relationships the model has between elements, between their
+    /// instances: one from each instance of the source (or of something
+    /// around it) to each of the target. Where an element is deployed more
+    /// than once, an instance is joined to the nearest of the other's (the
+    /// one in the same node, rather than one in another zone).
+    fn derive(&mut self) {
+        let (logical, deployment) = (&self.model.logical, &self.model.deployment);
+        let instances: Vec<(usize, usize)> = deployment
+            .elements
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| e.instance_of.map(|of| (i, of)))
+            .collect();
+        // How deep the innermost node around both is.
+        let together = |a: usize, b: usize| {
+            let around = |mut i: usize| {
+                let mut chain = Vec::new();
+                while let Some(p) = deployment.elements[i].parent {
+                    chain.push(p);
+                    i = p;
+                }
+                chain.reverse();
+                chain
+            };
+            around(a).iter().zip(&around(b)).take_while(|(x, y)| x == y).count()
+        };
+        let mut derived = Vec::new();
+        for rel in &logical.relations {
+            // An instance of something that holds both ends has the
+            // relationship inside it.
+            let ends = |end: usize, other: usize| -> Vec<usize> {
+                instances
+                    .iter()
+                    .filter(|(_, of)| {
+                        logical.is_ancestor_or_self(*of, end) && !logical.is_ancestor_or_self(*of, other)
+                    })
+                    .map(|(i, _)| *i)
+                    .collect()
+            };
+            let (from, to) = (ends(rel.source, rel.target), ends(rel.target, rel.source));
+            let mut pairs = Vec::new();
+            for &a in &from {
+                for &b in &to {
+                    pairs.push((a, b, together(a, b)));
+                }
+            }
+            for &(a, b, depth) in &pairs {
+                let nearest = |same: &dyn Fn(&(usize, usize, usize)) -> bool| {
+                    pairs.iter().filter(|p| same(p)).map(|p| p.2).max() == Some(depth)
+                };
+                if nearest(&|p| p.0 == a) && nearest(&|p| p.1 == b) {
+                    derived.push(Relation { source: a, target: b, ..rel.clone() });
+                }
+            }
+        }
+        self.model.deployment.relations.extend(derived);
+    }
+
     fn find(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
-        let found = self.resolve(reference, scope);
+        let mut found = self.resolve(reference, scope);
+        // Something inside a deployed instance: `vm.db.log`, where `db`
+        // is an instance of an element with a `log` in it.
+        if found.is_none() && self.deploying {
+            for cut in (1..reference.parts.len()).rev() {
+                let Some(i) = self.model.deployment.resolve(&reference.parts[..cut], scope) else { continue };
+                let inside = self.model.deployment.elements[i]
+                    .instance_of
+                    .and_then(|of| self.model.logical.descend(of, &reference.parts[cut..]));
+                if inside.is_some() {
+                    let head = Ref {
+                        parts: reference.parts[..cut].to_vec(),
+                        span: reference.span,
+                        spans: reference.spans[..cut].to_vec(),
+                    };
+                    self.refer(&head, i);
+                    self.report(
+                        reference.spans[cut],
+                        Severity::Warning,
+                        format!(
+                            "Naming something inside a deployed instance ('{}') is not supported yet; the instance '{}' as a whole is meant.",
+                            reference.parts[cut..].join("."),
+                            self.model.deployment.elements[i].fqn
+                        ),
+                    );
+                    found = Some(i);
+                    break;
+                }
+            }
+        }
         if found.is_none() {
             let name = reference.text();
             let last = reference.parts.last().expect("a reference has a part");
             let similar: Vec<_> = self
-                .model
+                .tree()
                 .elements
                 .iter()
                 .filter(|e| e.name == *last)
@@ -1327,7 +1667,8 @@ impl Builder<'_> {
             } else {
                 format!(" Did you mean {}?", similar.join(" or "))
             };
-            self.error(reference.span, format!("There is no element '{name}'.{hint}"));
+            let what = self.noun();
+            self.error(reference.span, format!("There is no {what} '{name}'.{hint}"));
         }
         found
     }
@@ -1337,16 +1678,16 @@ impl Builder<'_> {
             match item {
                 ModelItem::Element(def) => {
                     let fqn = match scope {
-                        Some(p) => format!("{}.{}", self.model.elements[p].fqn, def.name),
+                        Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
                         None => def.name.clone(),
                     };
                     // A duplicate was reported and dropped, and its body with it.
-                    if let Some(&i) = self.model.by_fqn.get(&fqn) {
+                    if let Some(&i) = self.tree().by_fqn.get(&fqn) {
                         self.relations(&def.items, Some(i));
                     }
                 }
                 ModelItem::Extend { target, more } => {
-                    if let Some(i) = self.model.resolve(&target.parts, scope) {
+                    if let Some(i) = self.tree().resolve(&target.parts, scope) {
                         self.relations(&more.items, Some(i));
                     }
                 }
@@ -1401,7 +1742,8 @@ impl Builder<'_> {
                     if def.both && style.tail == Arrow::None {
                         style.tail = style.head;
                     }
-                    self.model.relations.push(Relation {
+                    let origin = self.origin(def.span, def.span.line);
+                    self.tree_mut().relations.push(Relation {
                         source,
                         target,
                         kind: def.kind.clone(),
@@ -1424,7 +1766,7 @@ impl Builder<'_> {
                             .collect(),
                         both: def.both,
                         style,
-                        origin: self.origin(def.span, def.span.line),
+                        origin,
                     });
                 }
             }
@@ -1439,15 +1781,15 @@ impl Builder<'_> {
             match item {
                 ModelItem::Element(def) => {
                     let fqn = match scope {
-                        Some(p) => format!("{}.{}", self.model.elements[p].fqn, def.name),
+                        Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
                         None => def.name.clone(),
                     };
-                    if let Some(&i) = self.model.by_fqn.get(&fqn) {
+                    if let Some(&i) = self.tree().by_fqn.get(&fqn) {
                         self.extend_relations(&def.items, Some(i));
                     }
                 }
                 ModelItem::Extend { target, more } => {
-                    if let Some(i) = self.model.resolve(&target.parts, scope) {
+                    if let Some(i) = self.tree().resolve(&target.parts, scope) {
                         self.extend_relations(&more.items, Some(i));
                     }
                 }
@@ -1458,7 +1800,7 @@ impl Builder<'_> {
                     let (Some(source), Some(target)) = (source, target) else { continue };
                     let title = def.title.as_deref().map(tidy);
                     let mut found = false;
-                    for rel in &mut self.model.relations {
+                    for rel in &mut self.tree_mut().relations {
                         if rel.source != source
                             || rel.target != target
                             || rel.kind != def.kind
@@ -1491,6 +1833,25 @@ impl Builder<'_> {
     }
 
     fn view(&mut self, def: &ViewDef, shared_styles: &[ViewRule]) {
+        // What a `views` block says of all its views, and what `global`
+        // blocks name, are about elements: LikeC4 has neither in a
+        // deployment view.
+        let mut rules = def.rules.clone();
+        let mut shared_styles = shared_styles;
+        if def.deployment {
+            shared_styles = &[];
+            rules.retain(|rule| match rule {
+                ViewRule::Global { span, .. } => {
+                    self.report(
+                        *span,
+                        Severity::Warning,
+                        "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                    );
+                    false
+                }
+                _ => true,
+            });
+        }
         let of = match &def.of {
             Some(reference) => match self.find(reference, None) {
                 Some(i) => Some(i),
@@ -1511,14 +1872,16 @@ impl Builder<'_> {
         let title = match (&def.title, of) {
             (Some(title), _) => tidy(title),
             (None, Some(i)) => self.model.elements[i].title.clone(),
-            (None, None) if id == "index" => "Landscape".to_string(),
+            (None, None) if id == "index" && !def.deployment => "Landscape".to_string(),
             (None, None) => id.clone(),
         };
         // Check what the rules name now, so a typo is reported where it is
         // written rather than silently showing nothing.
-        for rule in &def.rules {
+        self.deploying = def.deployment;
+        for rule in &rules {
             self.check_rule(rule, of);
         }
+        self.deploying = false;
         let mut steps = Vec::new();
         let mut count = 0;
         for item in &def.steps {
@@ -1549,11 +1912,13 @@ impl Builder<'_> {
             of,
             origin: Some(self.origin(def.span, def.end)),
             shared: shared_styles.to_vec(),
-            rules: def.rules.clone(),
+            rules,
             extends: def.extends.clone(),
             dynamic: def.dynamic,
             sequence: def.sequence,
             steps,
+            deployment: def.deployment,
+            include_ancestors: def.include_ancestors,
         });
     }
 
@@ -1686,6 +2051,21 @@ impl Builder<'_> {
             ViewRule::AutoLayout { .. } => {}
             ViewRule::Rank { targets, .. } => {
                 for target in targets {
+                    // LikeC4 takes an element here to mean its instances.
+                    if self.deploying
+                        && self.model.deployment.resolve(&target.parts, scope).is_none()
+                        && self.model.logical.resolve(&target.parts, None).is_some()
+                    {
+                        self.report(
+                            target.span,
+                            Severity::Warning,
+                            format!(
+                                "An element in a deployment view's 'rank' ('{}') is not supported yet; name its instances.",
+                                target.text()
+                            ),
+                        );
+                        continue;
+                    }
                     self.find(target, scope);
                 }
             }

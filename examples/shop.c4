@@ -25,6 +25,18 @@ specification {
     head open
   }
 
+  // Where things run: the kinds of node in the deployment model.
+  deploymentNode environment
+  deploymentNode region {
+    notation 'Region'
+  }
+  deploymentNode cluster {
+    notation 'Kubernetes cluster'
+    technology 'Kubernetes'
+    style { color indigo }
+  }
+  deploymentNode host
+
   tag next
 }
 
@@ -71,6 +83,37 @@ model {
   shop.fulfilment -> mail 'sends updates through'
   shop.fulfilment -> staff 'sends pick lists to'
   mail -> customer 'emails'
+}
+
+// Where it all runs. An element is deployed with `instanceOf`; what the
+// model says goes on between elements goes on between their instances.
+deployment {
+  environment prod 'Production' {
+    edge = host 'CDN' 'Close to every customer' {
+      instanceOf shop.web
+    }
+    region eu 'Europe' {
+      cluster k8s 'Services' {
+        instanceOf shop.api
+        instanceOf shop.fulfilment
+      }
+      brokers = host 'Brokers' {
+        instanceOf shop.events
+      }
+      primary = instanceOf shop.db 'Primary database'
+    }
+    region us 'United States' {
+      cluster k8s 'Services' {
+        instanceOf shop.api
+      }
+      replica = instanceOf shop.db 'Read replica' {
+        description 'A copy to read from, a moment behind'
+      }
+    }
+
+    // Only the deployment has this: the model has one database.
+    eu.primary -[async]-> us.replica 'replicates to'
+  }
 }
 
 views {
@@ -127,5 +170,11 @@ views {
     }
     shop.web <- shop.api.orders 'order number'
     customer <- shop.web 'shows the receipt'
+  }
+
+  deployment view production {
+    title 'Production'
+    description 'Where the shop runs'
+    include prod.**
   }
 }

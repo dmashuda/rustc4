@@ -70,6 +70,7 @@ const KEYWORDS: &[&str] = &[
     "dynamic",
     "deployment",
     "deploymentNode",
+    "instanceOf",
     "global",
     "predicate",
     "extend",
@@ -88,6 +89,7 @@ const KEYWORDS: &[&str] = &[
     "not",
     "is",
     "autoLayout",
+    "includeAncestors",
     "rank",
     "parallel",
     "par",
@@ -239,9 +241,11 @@ pub fn tokens(ws: &Workspace, file: &str, text: &str) -> Vec<Token> {
                     let origin = match target {
                         Target::Element(i) => Some(&model.elements[*i].origin),
                         Target::Kind(k) => model.kinds.get(k).map(|k| &k.origin),
+                        Target::Node(i) => Some(&model.deployment.elements[*i].origin),
+                        Target::NodeKind(k) => model.node_kinds.get(k).map(|k| &k.origin),
                     };
                     let declared = origin.is_some_and(|o| o.file == file && (o.line, o.col) == piece.start);
-                    let kind = if matches!(target, Target::Element(_)) {
+                    let kind = if matches!(target, Target::Element(_) | Target::Node(_)) {
                         TokenKind::Element
                     } else {
                         TokenKind::Kind
@@ -280,6 +284,7 @@ pub fn tokens(ws: &Workspace, file: &str, text: &str) -> Vec<Token> {
                 } else if after_arrow_open(&pieces, &lines, k)
                     || after_spaced_dot(&pieces, k)
                     || model.kinds.contains_key(w)
+                    || model.node_kinds.contains_key(w)
                 {
                     // `a -[async]-> b`, `a .async b`, or a kind named where
                     // a rule says which.
