@@ -44,6 +44,10 @@ pub enum Shape {
     Cylinder,
     Storage,
     Queue,
+    Component,
+    Document,
+    Bucket,
+    Agent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1182,14 +1186,10 @@ impl Builder<'_> {
             match key.as_str() {
                 "shape" => match value.as_str() {
                     "rectangle" => style.shape = Shape::Rectangle,
-                    "component" | "document" | "bucket" | "agent" => {
-                        self.report(
-                            *span,
-                            Severity::Warning,
-                            format!("The shape '{value}' is not supported yet; it is drawn as a rectangle."),
-                        );
-                        style.shape = Shape::Rectangle;
-                    }
+                    "component" => style.shape = Shape::Component,
+                    "document" => style.shape = Shape::Document,
+                    "bucket" => style.shape = Shape::Bucket,
+                    "agent" => style.shape = Shape::Agent,
                     "person" => style.shape = Shape::Person,
                     "browser" => style.shape = Shape::Browser,
                     "mobile" => style.shape = Shape::Mobile,
@@ -1199,7 +1199,7 @@ impl Builder<'_> {
                     _ => self.error(
                         *span,
                         format!(
-                            "Unknown shape '{value}': use rectangle, person, browser, mobile, cylinder, storage or queue."
+                            "Unknown shape '{value}': use rectangle, person, browser, mobile, cylinder, storage, queue, component, document, bucket or agent."
                         ),
                     ),
                 },

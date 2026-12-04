@@ -156,3 +156,30 @@ fn numbers_are_short() {
         ("12".into(), "1.5".into(), "0.13".into(), "0".into())
     );
 }
+
+#[test]
+fn each_shape_is_drawn_inside_its_box() {
+    let draw = |shape: &str, more: &str| {
+        render(
+            &format!(
+                "specification {{ element k {{ style {{ shape {shape}{more} }} }} }}
+                 model {{ a = k 'A' }}
+                 views {{ view index {{ include * }} }}"
+            ),
+            &SvgOptions::default(),
+        )
+    };
+    // A box and two tabs; a page with a wave; a lid and a narrower base.
+    assert_eq!(draw("component", "").matches(r#"width="20" height="10""#).count(), 2);
+    assert!(draw("document", "").contains(r#"<path d="M24 "#));
+    assert_eq!(draw("bucket", "").matches("<path").count(), 2);
+    // Ears and an antenna, in the border's color; of a stack, only on the
+    // one in front.
+    let agent = draw("agent", "");
+    let colored = agent.find(r#"<g fill=""#).expect("ears and an antenna");
+    assert_eq!(agent[colored..].matches("<rect").count(), 4);
+    assert_eq!(agent[colored..].matches("<circle").count(), 1);
+    let stack = draw("agent", "; multiple true");
+    assert_eq!(stack.matches(r#"<g fill=""#).count(), 1);
+    assert!(stack.matches("<rect").count() > agent.matches("<rect").count());
+}
