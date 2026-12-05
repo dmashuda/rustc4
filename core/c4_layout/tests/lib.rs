@@ -1,4 +1,6 @@
 use super::*;
+use crate::legend::{ENTRY_GAP_X, LEGEND_MARGIN, SAMPLE_GAP, SAMPLE_W};
+use crate::measure::{STACK, TITLE_SIZE};
 use c4_model::{Source, load};
 
 const SHOP: &str = "
@@ -106,17 +108,6 @@ fn the_same_source_gives_the_same_diagram() {
     assert_eq!(diagram("shop"), diagram("shop"));
     let json = |d: &Diagram| format!("{:?}", d);
     assert_eq!(json(&diagram("across")), json(&diagram("across")));
-}
-
-#[test]
-fn a_smooth_line_starts_and_ends_where_it_should() {
-    let path = smooth(&[(0.0, 0.0), (0.0, 30.0), (50.0, 60.0), (50.0, 90.0)]);
-    assert_eq!(path.len(), 1 + 3 * 5);
-    assert_eq!((path[0].x, path[0].y), (0.0, 0.0));
-    assert_eq!((path[15].x, path[15].y), (50.0, 90.0));
-    // Leaves straight down.
-    assert!(path[1].x == 0.0 && path[2].x == 0.0);
-    assert!(smooth(&[]).is_empty());
 }
 
 #[test]

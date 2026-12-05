@@ -48,6 +48,15 @@ pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
     }
 }
 
+/// The color of the words beside a line: the line's, but for a gray line,
+/// whose words are a little darker than it to be read.
+pub fn line_text(name: &str, custom: &BTreeMap<String, String>) -> String {
+    match name {
+        "gray" | "muted" | "slate" => LABEL_GRAY.to_string(),
+        other => element(other, custom).fill,
+    }
+}
+
 fn hex((r, g, b): (u8, u8, u8)) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }

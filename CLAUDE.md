@@ -212,6 +212,12 @@ One Rust core, thin bindings, renderers that only draw.
 
 ## Layout, in brief
 
+`core/c4_layout/src/lib.rs` (`layout_with`) says the steps and each has a
+file: `measure.rs` (how big each box is from its words, and the words
+beside a line), then `graph.rs` or `sequence.rs` (where everything goes),
+`draw.rs` (the `Node`s, `Edge`s, lifelines and frames there) and
+`legend.rs`. A color is chosen in `theme.rs`, by name, and nowhere else.
+
 `core/c4_layout/src/graph.rs`, in the order it runs: break cycles, rank
 (longest path, then shorten), add a placeholder per row for each long line
 (one carries the label), order rows by barycenter keeping groups together
