@@ -24,9 +24,8 @@ and clippy must be quiet.
 Clippy is told more than its defaults (`.bazelrc`, `clippy.toml`): no
 function over 100 lines, no struct or function steered by several `bool`s,
 no `HashMap` or `HashSet`. A function over the limit becomes a list of
-steps; do not mark a new one `#[expect(clippy::too_many_lines)]`. The ones
-marked were there before the limit, and the mark comes off when one is cut
-down. `//tools/lint:conventions_test` (part of `bazel test //...`) holds
+steps; none is marked `#[expect(clippy::too_many_lines)]`, and none is to
+be. `//tools/lint:conventions_test` (part of `bazel test //...`) holds
 where tests are written and how long a source file may be.
 
 A layout change cannot be judged from tests alone: export the examples as

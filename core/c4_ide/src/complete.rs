@@ -81,7 +81,6 @@ const DESCRIBED: &[&str] = &["title", "description", "summary", "technology", "n
 
 /// What could be written at `at` in `text`, which is `file` as the editor
 /// has it. Nothing inside a comment or a string.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> Vec<Completion> {
     let all = lexemes(text);
     // Inside a comment or a string, or a path: nothing.
@@ -93,25 +92,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
     if all.iter().any(inside) {
         return Vec::new();
     }
-    let mut before: Vec<&Lexeme> =
-        all.iter().filter(|l| l.kind != LexemeKind::Comment && l.end <= at).collect();
-    // The word being typed is not one of the words before it.
-    let mut after_hash = false;
-    if let Some(last) = before.last()
-        && last.end == at
-    {
-        match &last.kind {
-            LexemeKind::Word(_) | LexemeKind::Number => {
-                before.pop();
-            }
-            LexemeKind::Hash(_) => {
-                after_hash = true;
-                before.pop();
-            }
-            _ => {}
-        }
-    }
-
+    let (before, after_hash) = typed(&all, at);
     let model = &ws.model;
     let stack = blocks(text, &before);
     let block = stack.last().copied();
@@ -135,22 +116,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
 
     // `shop.`: what is inside it.
     if let Some(dot) = last.filter(|l| l.kind == LexemeKind::Dot && !l.spaced) {
-        let mut path: Vec<&str> = Vec::new();
-        let mut k = statement.len() - 1;
-        let mut end = dot.start;
-        while k > 0
-            && let Some(w) = word(statement[k - 1])
-            && statement[k - 1].end == end
-        {
-            path.insert(0, w);
-            end = statement[k - 1].start;
-            if k >= 2 && statement[k - 2].kind == LexemeKind::Dot && statement[k - 2].end == end {
-                end = statement[k - 2].start;
-                k -= 2;
-            } else {
-                break;
-            }
-        }
+        let path = dotted(statement, dot);
         match path.as_slice() {
             [] => {}
             ["element" | "source" | "target"] => out.words(&["kind", "tag"], CompletionKind::Property),
@@ -174,23 +140,17 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
 
     let in_view = matches!(block, Some(Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody));
     let first = statement.first().and_then(|l| word(l));
+    if let Some(values) = prev.and_then(values) {
+        out.words(values, CompletionKind::Value);
+        return out.found;
+    }
     match prev {
-        Some("shape") => out.words(Shape::NAMES, CompletionKind::Value),
         Some("color") if block != Some(Block::Specification) => out.colors(),
-        Some("border") => out.words(Line::NAMES, CompletionKind::Value),
         // A relationship always has a line.
         Some("line") => {
             let drawn: Vec<&str> = Line::NAMES.iter().copied().filter(|l| *l != "none").collect();
             out.words(&drawn, CompletionKind::Value);
         }
-        Some("head" | "tail") => out.words(Arrow::NAMES, CompletionKind::Value),
-        Some("size" | "textSize" | "padding" | "iconSize") => out.words(Size::NAMES, CompletionKind::Value),
-        Some("iconPosition") => out.words(IconPosition::NAMES, CompletionKind::Value),
-        Some("multiple") => out.words(&["true", "false"], CompletionKind::Value),
-        Some("icon") => out.words(&["none"], CompletionKind::Value),
-        Some("autoLayout") => out.words(DIRECTIONS, CompletionKind::Value),
-        Some("variant") => out.words(&["diagram", "sequence"], CompletionKind::Value),
-        Some("rank") => out.words(&["same", "min", "max", "source", "sink"], CompletionKind::Value),
         Some("navigateTo" | "extends") => out.views(),
         Some("of") => out.elements(&model.logical),
         Some("instanceOf") => out.elements(&model.logical),
@@ -224,90 +184,9 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         // `a -> `, in the model or as a step or in what a view includes.
         _ if last.is_some_and(|l| is_arrow(text, l)) => out.elements(tree),
         // `name = `: what kind it is.
-        _ if statement.len() == 2 && last.is_some_and(|l| operator(l, "=")) => match block {
-            Some(Block::Model | Block::ElementBody) => out.kinds(false),
-            Some(Block::Deployment | Block::NodeBody) => {
-                out.kinds(true);
-                out.words(&["instanceOf"], CompletionKind::Keyword);
-            }
-            _ => {}
-        },
+        _ if statement.len() == 2 && last.is_some_and(|l| operator(l, "=")) => out.named(block),
         // A statement begins.
-        _ if statement.is_empty() => match block {
-            None => out
-                .words(&["specification", "model", "deployment", "views", "global"], CompletionKind::Keyword),
-            Some(Block::Specification) => {
-                out.words(&["element", "deploymentNode", "relationship", "tag"], CompletionKind::Keyword);
-                out.words(&["color"], CompletionKind::Property);
-            }
-            Some(Block::KindBody) => {
-                out.words(DESCRIBED, CompletionKind::Property);
-                out.words(&["style", "link"], CompletionKind::Property);
-            }
-            Some(Block::Model) => {
-                out.words(&["extend"], CompletionKind::Keyword);
-                out.kinds(false);
-                out.elements(tree);
-            }
-            Some(Block::ElementBody) => {
-                out.words(DESCRIBED, CompletionKind::Property);
-                out.words(
-                    &["link", "icon", "metadata", "style", "descriptionFile"],
-                    CompletionKind::Property,
-                );
-                out.words(&["this", "it"], CompletionKind::Keyword);
-                out.kinds(false);
-                out.elements(tree);
-            }
-            Some(Block::Deployment) => {
-                out.words(&["extend"], CompletionKind::Keyword);
-                out.kinds(true);
-                out.elements(tree);
-            }
-            Some(Block::NodeBody) => {
-                out.words(DESCRIBED, CompletionKind::Property);
-                out.words(&["link", "icon", "metadata", "style"], CompletionKind::Property);
-                out.words(&["instanceOf"], CompletionKind::Keyword);
-                out.kinds(true);
-                out.elements(tree);
-            }
-            Some(Block::RelationBody) => {
-                out.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
-                out.words(&["navigateTo", "link", "metadata", "style"], CompletionKind::Property);
-                out.words(&["color", "line", "head", "tail"], CompletionKind::Property);
-            }
-            Some(Block::Style) => out.words(STYLE, CompletionKind::Property),
-            Some(Block::Views) => out.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
-            Some(Block::ViewBody | Block::DeploymentViewBody) => {
-                out.words(&["title", "description", "link"], CompletionKind::Property);
-                out.words(
-                    &["include", "exclude", "style", "autoLayout", "group", "rank", "global"],
-                    CompletionKind::Keyword,
-                );
-            }
-            Some(Block::DynamicBody) => {
-                out.words(&["title", "description", "link"], CompletionKind::Property);
-                out.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
-                out.words(
-                    &["parallel", "opt", "loop", "alt", "when", "else", "break", "try", "catch", "finally"],
-                    CompletionKind::Keyword,
-                );
-                out.elements(tree);
-            }
-            Some(Block::With) => {
-                out.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
-                out.words(
-                    &["navigateTo", "color", "shape", "border", "opacity", "icon"],
-                    CompletionKind::Property,
-                );
-                out.words(&["multiple", "line", "head", "tail"], CompletionKind::Property);
-            }
-            Some(Block::Global) => out.words(
-                &["style", "styleGroup", "predicate", "predicateGroup", "dynamicPredicateGroup"],
-                CompletionKind::Keyword,
-            ),
-            Some(Block::Other) => {}
-        },
+        _ if statement.is_empty() => out.begins(block, tree),
         // `view index `, `shop.api `: what a view is of, what an element
         // does.
         Some(_) if first == Some("view") && statement.len() == 2 => {
@@ -316,6 +195,68 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         _ => {}
     }
     out.found
+}
+
+/// The words before `at`, and whether a tag is being typed there. The word
+/// being typed is not one of the words before it.
+fn typed(all: &[Lexeme], at: (u32, u32)) -> (Vec<&Lexeme>, bool) {
+    let mut before: Vec<&Lexeme> =
+        all.iter().filter(|l| l.kind != LexemeKind::Comment && l.end <= at).collect();
+    let mut after_hash = false;
+    if let Some(last) = before.last()
+        && last.end == at
+    {
+        match &last.kind {
+            LexemeKind::Word(_) | LexemeKind::Number => {
+                before.pop();
+            }
+            LexemeKind::Hash(_) => {
+                after_hash = true;
+                before.pop();
+            }
+            _ => {}
+        }
+    }
+    (before, after_hash)
+}
+
+/// The names before the dot a statement ends with, `shop` and `api` of
+/// `shop.api.`, written with nothing between them.
+fn dotted<'a>(statement: &[&'a Lexeme], dot: &Lexeme) -> Vec<&'a str> {
+    let mut path: Vec<&str> = Vec::new();
+    let mut k = statement.len() - 1;
+    let mut end = dot.start;
+    while k > 0
+        && let Some(w) = word(statement[k - 1])
+        && statement[k - 1].end == end
+    {
+        path.insert(0, w);
+        end = statement[k - 1].start;
+        if k >= 2 && statement[k - 2].kind == LexemeKind::Dot && statement[k - 2].end == end {
+            end = statement[k - 2].start;
+            k -= 2;
+        } else {
+            break;
+        }
+    }
+    path
+}
+
+/// What can follow a word that takes one of a few values.
+fn values(word: &str) -> Option<&'static [&'static str]> {
+    Some(match word {
+        "shape" => Shape::NAMES,
+        "border" => Line::NAMES,
+        "head" | "tail" => Arrow::NAMES,
+        "size" | "textSize" | "padding" | "iconSize" => Size::NAMES,
+        "iconPosition" => IconPosition::NAMES,
+        "multiple" => &["true", "false"],
+        "icon" => &["none"],
+        "autoLayout" => DIRECTIONS,
+        "variant" => &["diagram", "sequence"],
+        "rank" => &["same", "min", "max", "source", "sink"],
+        _ => return None,
+    })
 }
 
 fn word(l: &Lexeme) -> Option<&str> {
@@ -428,6 +369,97 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
+    /// After `name =`: what kind it is.
+    fn named(&mut self, block: Option<Block>) {
+        match block {
+            Some(Block::Model | Block::ElementBody) => self.kinds(false),
+            Some(Block::Deployment | Block::NodeBody) => {
+                self.kinds(true);
+                self.words(&["instanceOf"], CompletionKind::Keyword);
+            }
+            _ => {}
+        }
+    }
+
+    /// What a statement in a block can begin with.
+    fn begins(&mut self, block: Option<Block>, tree: &Tree) {
+        match block {
+            None => self
+                .words(&["specification", "model", "deployment", "views", "global"], CompletionKind::Keyword),
+            Some(Block::Specification) => {
+                self.words(&["element", "deploymentNode", "relationship", "tag"], CompletionKind::Keyword);
+                self.words(&["color"], CompletionKind::Property);
+            }
+            Some(Block::KindBody) => {
+                self.words(DESCRIBED, CompletionKind::Property);
+                self.words(&["style", "link"], CompletionKind::Property);
+            }
+            Some(Block::Model) => {
+                self.words(&["extend"], CompletionKind::Keyword);
+                self.kinds(false);
+                self.elements(tree);
+            }
+            Some(Block::ElementBody) => {
+                self.words(DESCRIBED, CompletionKind::Property);
+                self.words(
+                    &["link", "icon", "metadata", "style", "descriptionFile"],
+                    CompletionKind::Property,
+                );
+                self.words(&["this", "it"], CompletionKind::Keyword);
+                self.kinds(false);
+                self.elements(tree);
+            }
+            Some(Block::Deployment) => {
+                self.words(&["extend"], CompletionKind::Keyword);
+                self.kinds(true);
+                self.elements(tree);
+            }
+            Some(Block::NodeBody) => {
+                self.words(DESCRIBED, CompletionKind::Property);
+                self.words(&["link", "icon", "metadata", "style"], CompletionKind::Property);
+                self.words(&["instanceOf"], CompletionKind::Keyword);
+                self.kinds(true);
+                self.elements(tree);
+            }
+            Some(Block::RelationBody) => {
+                self.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
+                self.words(&["navigateTo", "link", "metadata", "style"], CompletionKind::Property);
+                self.words(&["color", "line", "head", "tail"], CompletionKind::Property);
+            }
+            Some(Block::Style) => self.words(STYLE, CompletionKind::Property),
+            Some(Block::Views) => self.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
+            Some(Block::ViewBody | Block::DeploymentViewBody) => {
+                self.words(&["title", "description", "link"], CompletionKind::Property);
+                self.words(
+                    &["include", "exclude", "style", "autoLayout", "group", "rank", "global"],
+                    CompletionKind::Keyword,
+                );
+            }
+            Some(Block::DynamicBody) => {
+                self.words(&["title", "description", "link"], CompletionKind::Property);
+                self.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
+                self.words(
+                    &["parallel", "opt", "loop", "alt", "when", "else", "break", "try", "catch", "finally"],
+                    CompletionKind::Keyword,
+                );
+                self.elements(tree);
+            }
+            Some(Block::With) => {
+                self.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
+                self.words(
+                    &["navigateTo", "color", "shape", "border", "opacity", "icon"],
+                    CompletionKind::Property,
+                );
+                self.words(&["multiple", "line", "head", "tail"], CompletionKind::Property);
+            }
+            Some(Block::Global) => self.words(
+                &["style", "styleGroup", "predicate", "predicateGroup", "dynamicPredicateGroup"],
+                CompletionKind::Keyword,
+            ),
+            Some(Block::Other) => {}
+        }
+    }
+
     fn add(&mut self, label: &str, kind: CompletionKind, detail: String) {
         if !self.found.iter().any(|c| c.label == label) {
             self.found.push(Completion { label: label.to_string(), kind, detail });
