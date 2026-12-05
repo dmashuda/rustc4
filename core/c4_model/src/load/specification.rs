@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::ast::{self, SpecItem};
-use crate::model::{Kind, Reference, Severity};
+use crate::model::Kind;
 use crate::style::{ElementStyle, RelationStyle};
 
 use super::look::parse_color;
@@ -37,10 +37,7 @@ impl Builder<'_> {
                     match parse_color(value) {
                         Some((hex, solid)) => {
                             if !solid {
-                                self.report(
-                                    *span,
-                                    Severity::Warning,
-                                    format!(
+                                self.warn(*span, format!(
                                         "A see-through color ('{value}') is not supported yet; it is drawn solid."
                                     ),
                                 );
@@ -81,8 +78,8 @@ impl Builder<'_> {
         // checked against. Two that disagree is a problem.
         let spec = KindSpec {
             style: resolved,
-            technology: def.technology.clone(),
-            notation: def.notation.clone(),
+            technology: def.words.technology.clone(),
+            notation: def.words.notation.clone(),
             tags: def.tags.clone(),
         };
         let what = tree.noun();
@@ -94,8 +91,8 @@ impl Builder<'_> {
             ),
             None => {
                 let kind = Kind {
-                    notation: tidy(def.notation.as_deref().unwrap_or_default()),
-                    technology: def.technology.clone().unwrap_or_default(),
+                    notation: tidy(def.words.notation.as_deref().unwrap_or_default()),
+                    technology: def.words.technology.clone().unwrap_or_default(),
                     tags: def.tags.clone(),
                     origin: self.origin(def.span, def.span.line),
                 };
@@ -103,13 +100,7 @@ impl Builder<'_> {
                 self.specs_mut(tree).insert(def.name.clone(), spec);
             }
         }
-        self.references.push(Reference {
-            file: self.file_name(def.span),
-            line: def.span.line,
-            col: def.span.col,
-            len: def.name.chars().count() as u32,
-            to: tree.kind_target(&def.name),
-        });
+        self.note(def.span, &def.name, tree.kind_target(&def.name));
     }
 
     fn relation_kind(&mut self, def: &ast::KindDef) {
@@ -123,10 +114,10 @@ impl Builder<'_> {
         }
         let spec = RelKindSpec {
             style: resolved,
-            title: def.title.clone(),
-            description: def.description.clone(),
-            technology: def.technology.clone(),
-            notation: def.notation.clone(),
+            title: def.words.title.clone(),
+            description: def.words.description.clone(),
+            technology: def.words.technology.clone(),
+            notation: def.words.notation.clone(),
             tags: def.tags.clone(),
         };
         match self.rel_kinds.get(&def.name) {

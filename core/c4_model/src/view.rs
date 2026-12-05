@@ -13,9 +13,7 @@ use crate::ast::{
 };
 use crate::model::{Model, Relation, Tree, View};
 use crate::style::words;
-use crate::style::{
-    Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
-};
+use crate::style::{ElementPatch, ElementStyle, Line, RelationPatch, RelationStyle};
 
 /// One box of a view. The default is a plain one that says nothing.
 #[derive(Debug, Clone, Default)]
@@ -31,19 +29,8 @@ pub struct ViewNode {
     /// What a legend says a box that looks like this is; empty for none.
     pub notation: String,
     pub tags: Vec<String>,
-    pub shape: Shape,
-    pub color: String,
-    pub border: Line,
-    pub opacity: f64,
-    pub size: Size,
-    pub padding: Size,
-    pub text_size: Size,
-    /// Drawn as a stack: there are several of it.
-    pub multiple: bool,
-    /// An image to show with its words: a URL, `https:` or `data:`.
-    pub icon: Option<String>,
-    pub icon_size: Size,
-    pub icon_position: IconPosition,
+    /// How it looks here: as the model has it, then as the view says.
+    pub style: ElementStyle,
     /// Whether any of its descendants are in the view: drawn as a group.
     pub group: bool,
     /// Another view of this element, to go to from here.
@@ -63,10 +50,9 @@ pub struct ViewEdge {
     /// Indexes into [`Model::relations`]: every relationship this line
     /// stands for.
     pub relations: Vec<usize>,
-    pub color: String,
-    pub line: Line,
-    pub head: Arrow,
-    pub tail: Arrow,
+    /// How it looks here: as the relationship drawn does, then as the
+    /// view says.
+    pub style: RelationStyle,
     /// In a dynamic view, which step this is (`3`, `3.1`); empty otherwise.
     pub step: String,
     /// What a step says happens: what its label says after its number.
@@ -500,9 +486,13 @@ impl Model {
                 parent,
                 kind: "group".into(),
                 title: frame.title.trim().to_string(),
-                color: style.color,
-                border: style.border,
-                opacity: style.opacity,
+                // A frame has a color, a border and a tint, and no more.
+                style: ElementStyle {
+                    color: style.color,
+                    border: style.border,
+                    opacity: style.opacity,
+                    ..ElementStyle::default()
+                },
                 group: true,
                 frame: true,
                 ..ViewNode::default()
@@ -675,15 +665,7 @@ impl<'a> Computing<'a> {
                 node.navigate_to = Some(to.clone());
             }
         }
-        node.shape = style.shape;
-        node.color = style.color;
-        node.border = style.border;
-        node.opacity = style.opacity;
-        (node.size, node.padding, node.text_size) = (style.size, style.padding, style.text_size);
-        node.multiple = style.multiple;
-        node.icon_size = style.icon_size.unwrap_or(style.size);
-        node.icon_position = style.icon_position;
-        node.icon = style.icon;
+        node.style = style;
         node
     }
 
@@ -702,7 +684,6 @@ impl<'a> Computing<'a> {
                     tree.joins(rel, step.source, step.target)
                 })
                 .collect();
-            let RelationStyle { color, line, head, tail } = step.style.clone();
             edges.push(ViewEdge {
                 id: format!("{s}->{t}#{}", step.number),
                 source: s.clone(),
@@ -714,10 +695,7 @@ impl<'a> Computing<'a> {
                 },
                 technology: step.technology.clone(),
                 relations,
-                color,
-                line,
-                head,
-                tail,
+                style: step.style.clone(),
                 step: step.number.clone(),
                 title: step.title.clone(),
                 notes: step.notes.clone(),
@@ -809,8 +787,7 @@ impl<'a> Computing<'a> {
                 edge.navigate_to = Some(to.clone());
             }
         }
-        let RelationStyle { color, line, head, tail } = style;
-        (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
+        edge.style = style;
     }
 
     /// What each `rank` names, as far as it is still in the view.

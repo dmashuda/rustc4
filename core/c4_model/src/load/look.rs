@@ -3,7 +3,6 @@
 
 use crate::ast::StyleProps;
 use crate::lexer::Span;
-use crate::model::Severity;
 use crate::style::{
     Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, THEME_COLORS, one_of, parse_hex,
 };
@@ -136,20 +135,16 @@ impl Builder<'_> {
             // Only some of the icons LikeC4 bundles take a color.
             "iconColor" => {
                 if self.color(value, span).is_some() {
-                    self.report(
+                    self.warn(
                         span,
-                        Severity::Warning,
                         "'iconColor' is not supported yet; an icon is drawn in its own colors.".into(),
                     );
                 }
             }
             "sizing" => match value {
                 "auto" => {}
-                "fixed" => self.report(
-                    span,
-                    Severity::Warning,
-                    "'sizing fixed' is not supported yet; a box grows to fit its words.".into(),
-                ),
+                "fixed" => self
+                    .warn(span, "'sizing fixed' is not supported yet; a box grows to fit its words.".into()),
                 _ => self.error(span, format!("'{value}' is not a sizing: use auto or fixed.")),
             },
             _ => self.error(span, format!("Unknown style property '{key}'.")),
@@ -194,10 +189,7 @@ impl Builder<'_> {
             },
             // Not looks: what a legend says, and see `goes_to`.
             "notation" | "navigateTo" => {}
-            "multiple" => self.report(
-                span,
-                Severity::Warning,
-                "'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.".into(),
+            "multiple" => self.warn(span, "'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.".into(),
             ),
             _ => self.error(span, format!("Unknown relationship property '{key}'.")),
         }

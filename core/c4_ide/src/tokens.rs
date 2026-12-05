@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use c4_model::{
-    Arrow, IconPosition, Lexeme, LexemeKind, Line, Shape, Size, THEME_COLORS, Target, TreeKind, Workspace,
-    lexemes,
+    Arrow, Direction, IconPosition, Lexeme, LexemeKind, Line, Rank, Shape, Size, THEME_COLORS, Target,
+    TreeKind, Variant, Workspace, lexemes,
 };
 
 /// What a token is. The order is the order of [`TokenKind::ALL`], which an
@@ -151,35 +151,22 @@ pub(crate) const PROPERTIES: &[&str] = &[
     "order",
 ];
 
-/// Values that are not a look: those are the model's own lists.
-const VALUES: &[&str] = &[
-    "true",
-    "false",
-    "TopBottom",
-    "BottomTop",
-    "LeftRight",
-    "RightLeft",
-    "same",
-    "min",
-    "max",
-    "sink",
-    "sequence",
-    "diagram",
-    "ortho",
-    "spline",
-    "rgb",
-    "rgba",
-    "fixed",
-];
+/// Values the model has no list of: a look's, a direction, a rank and a
+/// variant are its own.
+const VALUES: &[&str] = &["true", "false", "ortho", "spline", "rgb", "rgba", "fixed"];
 
 /// Whether a word is a value a property or a rule takes: a shape, a line,
-/// an arrow, a size, a side, a color of the theme, or one of [`VALUES`].
+/// an arrow, a size, a side, a direction, a rank, a variant, a color of the
+/// theme, or one of [`VALUES`].
 pub(crate) fn is_value(word: &str) -> bool {
     Shape::parse(word).is_some()
         || Line::parse(word).is_some()
         || Arrow::parse(word).is_some()
         || Size::parse(word).is_some()
         || IconPosition::parse(word).is_some()
+        || Direction::parse(word).is_some()
+        || Rank::parse(word).is_some()
+        || Variant::parse(word).is_some()
         || THEME_COLORS.contains(&word)
         || VALUES.contains(&word)
 }

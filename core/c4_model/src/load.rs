@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::ast::{self, Ref};
 use crate::lexer::Span;
-use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, TreeKind, Workspace};
+use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, TreeKind, Workspace};
 use crate::parser;
 
 mod files;
@@ -90,6 +90,20 @@ fn article(word: &str) -> &'static str {
     if word.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }
 }
 
+/// More tags for something: each of them it does not have yet, once.
+fn add_tags(tags: &mut Vec<String>, more: &[String]) {
+    for tag in more {
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    }
+}
+
+/// Links as the model has them: one written with no title has an empty one.
+fn links(written: &[(String, Option<String>)]) -> impl Iterator<Item = (String, String)> + '_ {
+    written.iter().map(|(url, title)| (url.clone(), title.clone().unwrap_or_default()))
+}
+
 /// Text as it was meant: a string written over several indented lines
 /// loses the indentation and the empty lines around it.
 fn tidy(text: &str) -> String {
@@ -134,8 +148,19 @@ impl Builder<'_> {
     }
 
     fn report(&mut self, span: Span, severity: Severity, message: String) {
-        let file = self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default();
+        let file = self.file_name(span);
         self.diagnostics.push(Diagnostic { file, line: span.line, col: span.col, severity, message });
+    }
+
+    fn warn(&mut self, span: Span, message: String) {
+        self.report(span, Severity::Warning, message);
+    }
+
+    /// Notes that `name`, written at `span`, means `to`.
+    fn note(&mut self, span: Span, name: &str, to: Target) {
+        let file = self.file_name(span);
+        let len = name.chars().count() as u32;
+        self.references.push(Reference { file, line: span.line, col: span.col, len, to });
     }
 
     fn origin(&self, span: Span, end: u32) -> Origin {
@@ -150,7 +175,6 @@ impl Builder<'_> {
     /// element it names on the way down. A part that skips a level
     /// (`eu.db`) is still the one above the next.
     fn refer(&mut self, tree: TreeKind, reference: &Ref, found: usize) {
-        let file = self.file_name(reference.span);
         let mut at = Some(found);
         for (part, span) in reference.parts.iter().zip(&reference.spans).rev() {
             while let Some(i) = at
@@ -159,13 +183,7 @@ impl Builder<'_> {
                 at = self.model.tree(tree).elements[i].parent;
             }
             let Some(i) = at else { break };
-            self.references.push(Reference {
-                file: file.clone(),
-                line: span.line,
-                col: span.col,
-                len: part.chars().count() as u32,
-                to: tree.target(i),
-            });
+            self.note(*span, part, tree.target(i));
             at = self.model.tree(tree).elements[i].parent;
         }
     }
@@ -203,10 +221,7 @@ impl Builder<'_> {
                         spans: reference.spans[..cut].to_vec(),
                     };
                     self.refer(TreeKind::Deployment, &head, i);
-                    self.report(
-                        reference.spans[cut],
-                        Severity::Warning,
-                        format!(
+                    self.warn(reference.spans[cut], format!(
                             "Naming something inside a deployed instance ('{}') is not supported yet; the instance '{}' as a whole is meant.",
                             reference.parts[cut..].join("."),
                             self.model.deployment.elements[i].fqn

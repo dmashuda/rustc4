@@ -66,8 +66,9 @@ One Rust core, thin bindings, renderers that only draw.
   each piece is for coloring it (`tokens`: a resolved name by what it
   means, any other word by the lists in `tokens.rs` and where it stands; a
   word the language gains goes in a list there, which a test over the
-  examples checks; a look's values are not listed in either, they are
-  the model's: `Shape::NAMES`, `THEME_COLORS`), in the model's lines and columns (from 1, in characters). What each name means
+  examples checks; a look's values, a direction, a rank and a variant
+  are not listed in either, they are the model's: `Shape::NAMES`,
+  `THEME_COLORS`, `Direction::NAMES`), in the model's lines and columns (from 1, in characters). What each name means
   is `Workspace::references`, noted by `load` wherever it resolves one, so
   every name written goes through `Builder::find` or `Builder::resolve`.
   `rustc4 lsp` (`cli/src/lsp.rs`) speaks the Language Server Protocol
@@ -94,12 +95,18 @@ One Rust core, thin bindings, renderers that only draw.
   already read (`view::Rule`, and `ElementWith` / `RelationWith` for
   `include ... with { }`); computing a view reads no property. Each word
   a look is written as stands once, in `style.rs`: a new shape is a line
-  there, and its drawing.
+  there, the room it keeps clear (`measure.rs`), and its drawing: the
+  diagram's `Shape` is the model's. A view's box and line carry the look
+  they were computed with whole (`ViewNode::style`, `ViewEdge::style`).
 - **What a view is, is a type, not a flag or a word**: `ViewKind`
   (`Element`, `Dynamic { sequence }`, `Deployment`) on the written view,
   the `View` and the `ComputedView`; `FragmentKind` for a block of steps
   (its `name()` is what its frame says); `GlobalKind` for what a `global`
-  names. The parser reads a block's word into `StepWord` once.
+  names. The parser reads a block's word into `StepWord` once. Any word
+  that is one of a few is a `words!` enum (`Direction`, `Rank`,
+  `Variant`), and whoever lists or reads them takes its `NAMES` and
+  `parse`. What an element, a relationship or a kind says of itself in
+  strings is a `Words`, read by one piece of the parser.
 - **What a view's rules name is looked for from the element the view is
   of**, when `load` checks them and when the view is computed alike. A
   view that extends another is of what that one is of, so `load` settles

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, IconPosition, Size, ViewEdge, ViewNode, ViewSection};
+use c4_model::{ComputedView, IconPosition, Shape, Size, ViewEdge, ViewNode, ViewSection};
 
 use crate::{graph, sequence, text};
 
@@ -105,12 +105,13 @@ pub(crate) struct Sized {
 }
 
 pub(crate) fn size(node: &ViewNode) -> Sized {
-    let (big, pad, scale) = (size_scale(node.size), padding_scale(node.padding), text_scale(node.text_size));
+    let look = &node.style;
+    let (big, pad, scale) = (size_scale(look.size), padding_scale(look.padding), text_scale(look.text_size));
     // A bigger box, or bigger type, has longer lines before they break.
     let text_max = TEXT_MAX * big * scale;
     let title = text::clamp_lines(text::wrap(&node.title, text_max, TITLE_SIZE * scale, true), 3);
     // The smallest says only what it is called.
-    let terse = node.size == Size::XSmall;
+    let terse = look.size == Size::XSmall;
     let technology = match terse {
         true => String::new(),
         false => text::fit(node.technology.trim(), text_max, TECH_SIZE * scale, false),
@@ -134,29 +135,29 @@ pub(crate) fn size(node: &ViewNode) -> Sized {
     for line in &description {
         text_w = text_w.max(text::width(line, DESC_SIZE * scale, false));
     }
-    let inset = match node.shape {
-        c4_model::Shape::Rectangle => [0.0, 0.0, 0.0, 0.0],
+    let inset = match look.shape {
+        Shape::Rectangle => [0.0, 0.0, 0.0, 0.0],
         // A head above the shoulders.
-        c4_model::Shape::Person => [0.0, 0.0, 34.0, 0.0],
+        Shape::Person => [0.0, 0.0, 34.0, 0.0],
         // The bar with its three dots.
-        c4_model::Shape::Browser => [0.0, 0.0, 22.0, 0.0],
+        Shape::Browser => [0.0, 0.0, 22.0, 0.0],
         // The bezel, with the home button's side wider.
-        c4_model::Shape::Mobile => [12.0, 22.0, 0.0, 0.0],
+        Shape::Mobile => [12.0, 22.0, 0.0, 0.0],
         // The lid, and the curve of the base.
-        c4_model::Shape::Cylinder | c4_model::Shape::Storage => [0.0, 0.0, 20.0, 6.0],
+        Shape::Cylinder | Shape::Storage => [0.0, 0.0, 20.0, 6.0],
         // A cylinder on its side.
-        c4_model::Shape::Queue => [6.0, 22.0, 0.0, 0.0],
+        Shape::Queue => [6.0, 22.0, 0.0, 0.0],
         // The two tabs on its left side, half out of it.
-        c4_model::Shape::Component => [24.0, 0.0, 0.0, 0.0],
+        Shape::Component => [24.0, 0.0, 0.0, 0.0],
         // The wave of its torn edge.
-        c4_model::Shape::Document => [0.0, 0.0, 0.0, 14.0],
+        Shape::Document => [0.0, 0.0, 0.0, 14.0],
         // The lid, and sides that lean in to a narrower base.
-        c4_model::Shape::Bucket => [14.0, 14.0, 20.0, 6.0],
+        Shape::Bucket => [14.0, 14.0, 20.0, 6.0],
         // An ear on each side and an antenna above.
-        c4_model::Shape::Agent => [10.0, 10.0, 16.0, 0.0],
+        Shape::Agent => [10.0, 10.0, 16.0, 0.0],
     };
-    let icon = if node.icon.is_some() { icon_side(node.icon_size) } else { 0.0 };
-    let (content_w, content_h) = match node.icon_position {
+    let icon = if look.icon.is_some() { icon_side(look.icon_scale()) } else { 0.0 };
+    let (content_w, content_h) = match look.icon_position {
         _ if icon == 0.0 => (text_w, text_h),
         IconPosition::Left | IconPosition::Right => (icon + ICON_GAP + text_w, text_h.max(icon)),
         IconPosition::Top | IconPosition::Bottom => (text_w.max(icon), icon + ICON_GAP + text_h),
@@ -194,13 +195,13 @@ pub(crate) fn boxes(
             match sized {
                 Some(s) => {
                     // Room for the ones behind, so nothing is laid over them.
-                    let behind = if node.multiple { STACK } else { 0.0 };
+                    let behind = if node.style.multiple { STACK } else { 0.0 };
                     graph::InNode { parent, group: false, w: s.w + behind, h: s.h + behind }
                 }
                 None => {
                     // Room for at least the start of the title.
                     let title = text::width(&node.title, GROUP_TITLE_SIZE, true).min(TEXT_MAX);
-                    let icon = if node.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
+                    let icon = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
                     graph::InNode { parent, group: true, w: icon + title + 2.0 * graph::GROUP_PAD, h: 0.0 }
                 }
             }

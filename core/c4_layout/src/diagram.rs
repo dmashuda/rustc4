@@ -15,19 +15,14 @@ pub struct Point {
     pub y: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub enum Shape {
-    Rectangle,
-    Person,
-    Browser,
-    Mobile,
-    Cylinder,
-    Storage,
-    Queue,
-    Component,
-    Document,
-    Bucket,
-    Agent,
+/// The model's shapes are the diagram's: one more is a line in
+/// `c4_model/src/style.rs`, the room it keeps clear (`measure.rs`), and
+/// its drawing.
+pub use c4_model::Shape;
+
+/// A shape as a diagram written out has it: by its name, `Person`.
+fn shape_name<S: serde::Serializer>(shape: &Shape, to: S) -> Result<S::Ok, S::Error> {
+    to.collect_str(&format_args!("{shape:?}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -94,6 +89,7 @@ pub struct Node {
     pub kind: String,
     /// The whole title, for accessibility: `labels` has it as drawn.
     pub title: String,
+    #[serde(serialize_with = "shape_name")]
     pub shape: Shape,
     /// Drawn as a titled border around other nodes, not as a shape.
     pub group: bool,

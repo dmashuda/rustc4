@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use c4_model::{ComputedView, ViewNode};
 
 use crate::diagram::{Anchor, Diagram, Edge, Label, Legend, Node, Point, TextRole};
-use crate::draw::{end_mark, line_of, round, shape_of, smooth};
+use crate::draw::{end_mark, line_of, round, smooth};
 use crate::measure::GROUP_TITLE_SIZE;
 use crate::{text, theme};
 
@@ -40,18 +40,15 @@ fn entries(view: &ComputedView) -> Vec<(Sample<'_>, &str)> {
     let mut entries: Vec<(Sample, &str)> = Vec::new();
     for node in view.nodes.iter().filter(|n| !n.notation.is_empty()) {
         let same = |other: &ViewNode| {
-            (&other.notation, other.shape, &other.color, other.border)
-                == (&node.notation, node.shape, &node.color, node.border)
+            let look = |n: &ViewNode| (n.style.shape, n.style.color.clone(), n.style.border);
+            other.notation == node.notation && look(other) == look(node)
         };
         if !entries.iter().any(|(s, _)| matches!(s, Sample::Node(other) if same(other))) {
             entries.push((Sample::Node(node), &node.notation));
         }
     }
     for edge in view.edges.iter().filter(|e| !e.notation.is_empty()) {
-        let same = |other: &c4_model::ViewEdge| {
-            (&other.notation, &other.color, other.line, other.head, other.tail)
-                == (&edge.notation, &edge.color, edge.line, edge.head, edge.tail)
-        };
+        let same = |other: &c4_model::ViewEdge| other.notation == edge.notation && other.style == edge.style;
         if !entries.iter().any(|(s, _)| matches!(s, Sample::Edge(other) if same(other))) {
             entries.push((Sample::Edge(edge), &edge.notation));
         }
@@ -67,13 +64,13 @@ fn sample_node(
     top: f64,
     colors: &BTreeMap<String, String>,
 ) -> Node {
-    let swatch = theme::element(&node.color, colors);
+    let swatch = theme::element(&node.style.color, colors);
     Node {
         id: String::new(),
         parent: None,
         kind: node.kind.clone(),
         title: notation.to_string(),
-        shape: shape_of(node.shape),
+        shape: node.style.shape,
         group: false,
         depth: 0,
         x: round(left),
@@ -83,7 +80,7 @@ fn sample_node(
         fill: swatch.fill,
         stroke: swatch.stroke,
         fill_opacity: 1.0,
-        border: line_of(node.border),
+        border: line_of(node.style.border),
         behind: Vec::new(),
         icon: None,
         labels: Vec::new(),
@@ -102,16 +99,16 @@ fn sample_edge(
     let middle = top + SAMPLE_H / 2.0;
     let mut points = vec![(left + SAMPLE_W, middle), (left, middle)];
     let mut markers = Vec::new();
-    markers.extend(end_mark(&mut points, edge.tail));
+    markers.extend(end_mark(&mut points, edge.style.tail));
     points.reverse();
-    markers.extend(end_mark(&mut points, edge.head));
+    markers.extend(end_mark(&mut points, edge.style.head));
     Edge {
         id: String::new(),
         source: String::new(),
         target: String::new(),
         path: smooth(&points),
-        color: theme::line(&edge.color, colors),
-        line: line_of(edge.line),
+        color: theme::line(&edge.style.color, colors),
+        line: line_of(edge.style.line),
         markers,
         labels: Vec::new(),
         title: notation.to_string(),

@@ -3,7 +3,7 @@
 
 use crate::ast::{self, GlobalKind, StepWord, ViewDef, ViewRule};
 use crate::lexer::Span;
-use crate::model::{Severity, Step, View};
+use crate::model::{Step, View};
 use crate::style::RelationStyle;
 use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
@@ -181,10 +181,7 @@ impl Builder<'_> {
             let mut found = Vec::new();
             without_globals(&mut rules, &mut found);
             for span in found {
-                self.report(
-                    span,
-                    Severity::Warning,
-                    "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                self.warn(span, "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
                 );
             }
         }
@@ -396,9 +393,8 @@ impl Builder<'_> {
                 if let Some((.., span)) =
                     style.0.iter().find(|(key, value, _)| key == "multiple" && value == "true")
                 {
-                    self.report(
+                    self.warn(
                         *span,
-                        Severity::Warning,
                         "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
                     );
                 }
@@ -423,10 +419,7 @@ impl Builder<'_> {
                         && self.model.deployment.resolve(&target.parts, scope.inside).is_none()
                         && self.model.logical.resolve(&target.parts, None).is_some()
                     {
-                        self.report(
-                            target.span,
-                            Severity::Warning,
-                            format!(
+                        self.warn(target.span, format!(
                                 "An element in a deployment view's 'rank' ('{}') is not supported yet; name its instances.",
                                 target.text()
                             ),

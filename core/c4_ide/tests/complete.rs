@@ -96,7 +96,7 @@ fn a_property_is_followed_by_its_values() {
     let colors = labels(&with("    api", "    style { color | }"));
     assert_eq!(colors.len(), 12);
     assert_eq!(colors.last().unwrap(), "brand");
-    assert_eq!(labels(&with("  view index", "  view v { autoLayout | }")), DIRECTIONS);
+    assert_eq!(labels(&with("  view index", "  view v { autoLayout | }")), Direction::NAMES);
     assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { head | }")), Arrow::NAMES);
     assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { line | }")), ["solid", "dashed", "dotted"]);
     let relation = labels(&with("  shop.api", "  shop.api -> bank {\n    |\n  }"));
