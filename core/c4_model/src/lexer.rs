@@ -1,5 +1,7 @@
 //! Source text to tokens.
 
+use crate::model::Severity;
+
 /// Where something is in a source file. Lines and columns count from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
@@ -91,9 +93,23 @@ pub struct Comment {
     pub end: Span,
 }
 
-pub struct LexError {
+/// Something wrong with what is written, found while reading it. A warning
+/// is something LikeC4 reads that is not drawn here yet: it is skipped, and
+/// the rest is as it would be.
+pub struct Problem {
     pub span: Span,
+    pub severity: Severity,
     pub message: String,
+}
+
+impl Problem {
+    pub fn error(span: Span, message: impl Into<String>) -> Problem {
+        Problem { span, severity: Severity::Error, message: message.into() }
+    }
+
+    pub fn warning(span: Span, message: impl Into<String>) -> Problem {
+        Problem { span, severity: Severity::Warning, message: message.into() }
+    }
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -105,13 +121,13 @@ fn is_ident_char(c: char) -> bool {
 }
 
 /// Never fails: what cannot be read is reported and skipped.
-pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>) {
+pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>) {
     let (tokens, errors, _) = lex_with_comments(file, text);
     (tokens, errors)
 }
 
 /// The same, and where the comments are: for coloring the source.
-pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>, Vec<Comment>) {
+pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, Vec<Comment>) {
     let mut comments = Vec::new();
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -164,16 +180,15 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>,
                 advance!();
             }
             if !closed {
-                errors.push(LexError { span: start, message: "This comment is never closed.".into() });
+                errors.push(Problem::error(start, "This comment is never closed."));
             }
             comments.push(Comment { span: start, end: Span { file, line, col } });
             // How LikeC4's editor saves a view arranged by hand.
             if chars[from..i].iter().collect::<String>().contains("@likec4-generated") {
-                errors.push(LexError {
-                    span: start,
-                    message: "Manual layout is not supported yet; this view is laid out automatically."
-                        .into(),
-                });
+                errors.push(Problem::warning(
+                    start,
+                    "Manual layout is not supported yet; this view is laid out automatically.",
+                ));
             }
             spaced = true;
             continue;
@@ -233,7 +248,7 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>,
                 s.push(d);
             }
             if !closed {
-                errors.push(LexError { span, message: "This string is never closed.".into() });
+                errors.push(Problem::error(span, "This string is never closed."));
             }
             push!(Tok::Str(s));
             continue;
@@ -326,7 +341,7 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<LexError>,
             (';', _) => (Tok::Semi, 1),
             (',', _) => (Tok::Comma, 1),
             _ => {
-                errors.push(LexError { span, message: format!("Unexpected character '{c}'.") });
+                errors.push(Problem::error(span, format!("Unexpected character '{c}'.")));
                 advance!();
                 continue;
             }

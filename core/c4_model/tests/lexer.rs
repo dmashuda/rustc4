@@ -58,6 +58,14 @@ fn positions_and_unclosed_strings() {
 }
 
 #[test]
+fn a_problem_says_whether_it_is_an_error() {
+    use crate::Severity;
+    let (_, problems) = lex(0, "/* @likec4-generated */ 'open");
+    let found: Vec<_> = problems.iter().map(|p| (p.severity, p.span.col)).collect();
+    assert_eq!(found, [(Severity::Warning, 1), (Severity::Error, 25)]);
+}
+
+#[test]
 fn lexemes_say_where_each_piece_starts_and_ends() {
     let text =
         "// top\nshop = system 'Shop' {\n  #next\n  description '''\n  two lines'''\n  -> db /* note */\n}\n";
