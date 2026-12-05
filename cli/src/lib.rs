@@ -217,14 +217,22 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
     }
     let errors = ws.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
     if errors > 0 {
-        let _ = writeln!(err, "{errors} error{}", if errors == 1 { "" } else { "s" });
+        let _ = writeln!(err, "{}", plural(errors, "error"));
     }
     errors > 0
 }
 
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
+/// The sources under the paths, the model they make, and whether anything
+/// in it is an error: its problems are printed.
+fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
+    let sources = read_sources(paths)?;
+    let ws = c4_model::load(&sources);
+    let failed = report(&ws, err);
+    Ok((sources, ws, failed))
+}
+
 fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
-    let Some(command) = args.first() else {
+    let Some((command, rest)) = args.split_first() else {
         let _ = write!(err, "{USAGE}");
         return Ok(2);
     };
@@ -233,148 +241,18 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
             let _ = write!(out, "{USAGE}");
             Ok(0)
         }
-        "check" => {
-            let o = options(&args[1..])?;
-            let ws = c4_model::load(&read_sources(&o.paths)?);
-            if report(&ws, err) {
-                return Ok(1);
-            }
-            let m = &ws.model;
-            let _ = writeln!(
-                out,
-                "ok: {} elements, {} relationships, {} views",
-                m.elements.len(),
-                m.relations.len(),
-                m.views.len()
-            );
-            Ok(0)
-        }
-        "views" => {
-            let o = options(&args[1..])?;
-            let ws = c4_model::load(&read_sources(&o.paths)?);
-            let failed = report(&ws, err);
-            for view in &ws.model.views {
-                let _ = writeln!(out, "{}\t{}", view.id, view.title);
-            }
-            Ok(i32::from(failed))
-        }
-        "export" => {
-            let format = args.get(1).map(String::as_str).unwrap_or("");
-            if !matches!(format, "svg" | "png" | "json") {
-                return Err(format!("export what? 'svg', 'png' or 'json', not '{format}'"));
-            }
-            let o = options(&args[2..])?;
-            let ws = c4_model::load(&read_sources(&o.paths)?);
-            // Problems are reported, and whatever could be understood is
-            // still drawn: a diagram with a gap says more than no diagram.
-            let failed = report(&ws, err);
-            for wanted in &o.views {
-                if ws.model.view_def(wanted).is_none() {
-                    return Err(format!(
-                        "there is no view '{wanted}' (there are: {})",
-                        ws.model.view_ids().join(", ")
-                    ));
-                }
-            }
-            std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
-            let renderer = if format == "png" { Some(png::Renderer::new()) } else { None };
-            // Every written view, or just those asked for (which may be
-            // the generated view of an element nobody wrote one for).
-            let ids: Vec<&str> = if o.views.is_empty() {
-                ws.model.view_ids()
-            } else {
-                o.views.iter().map(String::as_str).collect()
-            };
-            for id in ids {
-                let view = ws.model.compute_view(id).expect("listed views exist");
-                let diagram =
-                    c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
-                let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
-                // Nothing here fetches: an icon kept elsewhere is left out.
-                let fetched = diagram
-                    .nodes
-                    .iter()
-                    .filter_map(|n| n.icon.as_ref())
-                    .filter(|i| !i.href.starts_with("data:"));
-                if format == "png" && fetched.clone().next().is_some() {
-                    let _ = writeln!(
-                        err,
-                        "warning: {id}.png is without {}: a PNG has only icons from SVG files, not from URLs.",
-                        plural(fetched.count(), "icon")
-                    );
-                }
-                let bytes = match (format, &renderer) {
-                    ("svg", _) => svg.into_bytes(),
-                    ("json", _) => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
-                    (_, Some(renderer)) => renderer.render(&svg, o.scale)?,
-                    _ => unreachable!(),
-                };
-                let path = o.out.join(format!("{id}.{format}"));
-                std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-                let _ = writeln!(out, "{}", path.display());
-            }
-            Ok(i32::from(failed))
-        }
-        "build" => {
-            let mut o = options(&args[1..])?;
-            if !args.iter().any(|a| a == "-o" || a == "--out") {
-                o.out = PathBuf::from("dist");
-            }
-            let sources = read_sources(&o.paths)?;
-            let ws = c4_model::load(&sources);
-            let failed = report(&ws, err);
-            let written = site::write(&o.out, &sources, &ws, o.legend)?;
-            let _ = writeln!(
-                out,
-                "{}: {} files, {}",
-                o.out.display(),
-                written,
-                plural(ws.model.views.len(), "view")
-            );
-            Ok(i32::from(failed))
-        }
+        "check" => check(rest, out, err),
+        "views" => views(rest, out, err),
+        "export" => export(rest, out, err),
+        "build" => build(rest, out, err),
+        "bundle" => bundle(rest, out, err),
+        "query" => query(rest, out, err),
         "serve" => {
-            let o = options(&args[1..])?;
+            let o = options(rest)?;
             serve::Server::bind(o.paths, o.host, o.port, o.legend)?.run(out, err)
         }
-        "bundle" => {
-            let o = options(&args[1..])?;
-            if o.out.extension().is_none_or(|e| e != "json") {
-                return Err("bundle needs somewhere to write: -o <file.json>".into());
-            }
-            let sources = read_sources(&o.paths)?;
-            let failed = report(&c4_model::load(&sources), err);
-            if let Some(parent) = o.out.parent().filter(|p| !p.as_os_str().is_empty()) {
-                std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-            }
-            std::fs::write(&o.out, site::bundle(&sources)?)
-                .map_err(|e| format!("{}: {e}", o.out.display()))?;
-            let _ = writeln!(out, "{}: {}", o.out.display(), plural(sources.len(), "file"));
-            Ok(i32::from(failed))
-        }
-        "query" => {
-            let split = args
-                .iter()
-                .position(|a| a == "--")
-                .ok_or("put the question after '--': rustc4 query <path>... -- overview")?;
-            let paths: Vec<PathBuf> = args[1..split].iter().map(PathBuf::from).collect();
-            if paths.is_empty() {
-                return Err("give at least one file or directory".into());
-            }
-            let ws = c4_model::load(&read_sources(&paths)?);
-            match mcp::answer(&ws, &mcp::question(&args[split + 1..])?) {
-                Ok(text) => {
-                    let _ = writeln!(out, "{text}");
-                    Ok(0)
-                }
-                Err(text) => {
-                    let _ = writeln!(err, "{text}");
-                    Ok(1)
-                }
-            }
-        }
         "mcp" => {
-            let o = options(&args[1..])?;
+            let o = options(rest)?;
             // Fail now, in words, rather than serve nothing.
             read_sources(&o.paths)?;
             mcp::serve(o.paths, &mut std::io::stdin().lock(), out);
@@ -384,11 +262,153 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
             // The editor says which folders are open; paths given here are
             // read instead. `--stdio` is how some editors ask for what is
             // done anyway.
-            let paths = args[1..].iter().filter(|a| *a != "--stdio").map(PathBuf::from).collect();
+            let paths = rest.iter().filter(|a| *a != "--stdio").map(PathBuf::from).collect();
             lsp::serve(paths, &mut std::io::stdin().lock(), out);
             Ok(0)
         }
         other => Err(format!("unknown command '{other}' (try --help)")),
+    }
+}
+
+/// `check`: what is wrong with a model, or how big it is.
+fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let o = options(args)?;
+    let (_, ws, failed) = read(&o.paths, err)?;
+    if failed {
+        return Ok(1);
+    }
+    let m = &ws.model;
+    let _ = writeln!(
+        out,
+        "ok: {} elements, {} relationships, {} views",
+        m.elements.len(),
+        m.relations.len(),
+        m.views.len()
+    );
+    Ok(0)
+}
+
+/// `views`: each view's id and title.
+fn views(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let o = options(args)?;
+    let (_, ws, failed) = read(&o.paths, err)?;
+    for view in &ws.model.views {
+        let _ = writeln!(out, "{}\t{}", view.id, view.title);
+    }
+    Ok(i32::from(failed))
+}
+
+/// `export <format>`: a file for each view.
+fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let format = args.first().map(String::as_str).unwrap_or("");
+    if !matches!(format, "svg" | "png" | "json") {
+        return Err(format!("export what? 'svg', 'png' or 'json', not '{format}'"));
+    }
+    let o = options(&args[1..])?;
+    // Problems are reported, and whatever could be understood is
+    // still drawn: a diagram with a gap says more than no diagram.
+    let (_, ws, failed) = read(&o.paths, err)?;
+    for wanted in &o.views {
+        if ws.model.view_def(wanted).is_none() {
+            return Err(format!(
+                "there is no view '{wanted}' (there are: {})",
+                ws.model.view_ids().join(", ")
+            ));
+        }
+    }
+    std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
+    let renderer = if format == "png" { Some(png::Renderer::new()) } else { None };
+    // Every written view, or just those asked for (which may be
+    // the generated view of an element nobody wrote one for).
+    let ids: Vec<&str> =
+        if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
+    for id in ids {
+        let path = export_view(&ws, id, format, &o, renderer.as_ref(), err)?;
+        let _ = writeln!(out, "{}", path.display());
+    }
+    Ok(i32::from(failed))
+}
+
+/// Writes one view as a file of a format; where it was written.
+fn export_view(
+    ws: &Workspace,
+    id: &str,
+    format: &str,
+    o: &Options,
+    renderer: Option<&png::Renderer>,
+    err: &mut dyn Write,
+) -> Result<PathBuf, String> {
+    let view = ws.model.compute_view(id).expect("listed views exist");
+    let diagram = c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
+    let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
+    // Nothing here fetches: an icon kept elsewhere is left out.
+    let fetched =
+        diagram.nodes.iter().filter_map(|n| n.icon.as_ref()).filter(|i| !i.href.starts_with("data:"));
+    if format == "png" && fetched.clone().next().is_some() {
+        let _ = writeln!(
+            err,
+            "warning: {id}.png is without {}: a PNG has only icons from SVG files, not from URLs.",
+            plural(fetched.count(), "icon")
+        );
+    }
+    let bytes = match (format, &renderer) {
+        ("svg", _) => svg.into_bytes(),
+        ("json", _) => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
+        (_, Some(renderer)) => renderer.render(&svg, o.scale)?,
+        _ => unreachable!(),
+    };
+    let path = o.out.join(format!("{id}.{format}"));
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// `build`: the model as a site.
+fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let mut o = options(args)?;
+    if !args.iter().any(|a| a == "-o" || a == "--out") {
+        o.out = PathBuf::from("dist");
+    }
+    let (sources, ws, failed) = read(&o.paths, err)?;
+    let written = site::write(&o.out, &sources, &ws, o.legend)?;
+    let _ = writeln!(out, "{}: {} files, {}", o.out.display(), written, plural(ws.model.views.len(), "view"));
+    Ok(i32::from(failed))
+}
+
+/// `bundle`: the sources as one file.
+fn bundle(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let o = options(args)?;
+    if o.out.extension().is_none_or(|e| e != "json") {
+        return Err("bundle needs somewhere to write: -o <file.json>".into());
+    }
+    let (sources, _, failed) = read(&o.paths, err)?;
+    if let Some(parent) = o.out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    std::fs::write(&o.out, site::bundle(&sources)?).map_err(|e| format!("{}: {e}", o.out.display()))?;
+    let _ = writeln!(out, "{}: {}", o.out.display(), plural(sources.len(), "file"));
+    Ok(i32::from(failed))
+}
+
+/// `query <path>... -- <question>`: an answer about the model, in words.
+fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let split = args
+        .iter()
+        .position(|a| a == "--")
+        .ok_or("put the question after '--': rustc4 query <path>... -- overview")?;
+    let paths: Vec<PathBuf> = args[..split].iter().map(PathBuf::from).collect();
+    if paths.is_empty() {
+        return Err("give at least one file or directory".into());
+    }
+    let ws = c4_model::load(&read_sources(&paths)?);
+    match mcp::answer(&ws, &mcp::question(&args[split + 1..])?) {
+        Ok(text) => {
+            let _ = writeln!(out, "{text}");
+            Ok(0)
+        }
+        Err(text) => {
+            let _ = writeln!(err, "{text}");
+            Ok(1)
+        }
     }
 }
 

@@ -564,43 +564,15 @@ pub fn views(model: &Model) -> String {
 
 /// One view as text: what a diagram of it shows, without the drawing. The
 /// boxes, indented by what is inside what, then the lines between them.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let Some(view) = model.compute_view(id.trim()) else {
         return Err(format!("There is no view '{id}'. The views are:\n{}", views(model)));
     };
-    // A deployment view's boxes are nodes and instances, not elements.
-    let tree = model.tree_of(&view.id);
     let mut out = format!("{}: {}", view.id, view.title);
     if !view.description.is_empty() {
         out.push_str(&format!("\n{}", view.description.replace('\n', " ")));
     }
-    let mut lines = Vec::new();
-    for node in &view.nodes {
-        let mut indent = 0;
-        let mut parent = node.parent.as_deref();
-        while let Some(p) = parent {
-            indent += 1;
-            parent = view.nodes.iter().find(|n| n.id == p).and_then(|n| n.parent.as_deref());
-        }
-        // The frame of a view's `group` is not an element: it has no name.
-        if node.frame {
-            let title = if node.title.is_empty() { String::new() } else { format!(" '{}'", node.title) };
-            lines.push(format!("{}- group{title}:", "  ".repeat(indent)));
-            continue;
-        }
-        let mut line = format!("{}- {} ({}, {})", "  ".repeat(indent), node.id, node.title, node.kind);
-        if !node.technology.is_empty() {
-            line.push_str(&format!(" [{}]", node.technology));
-        }
-        if let Some(of) = tree.element(&node.id).and_then(|el| el.instance_of) {
-            line.push_str(&format!(" (instance of {})", model.elements[of].fqn));
-        }
-        if let Some(closer) = &node.navigate_to {
-            line.push_str(&format!(" (closer: view {closer})"));
-        }
-        lines.push(line);
-    }
+    let lines: Vec<String> = view.nodes.iter().map(|node| box_line(model, &view, node)).collect();
     let (one, many) = if view.kind.is_deployment() {
         ("deployment node or instance", "deployment nodes and instances")
     } else {
@@ -608,61 +580,17 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     };
     let named = view.nodes.iter().filter(|n| !n.frame).count();
     out.push_str(&format!("\n\n{}:\n{}", plural(named, one, many), listed(lines)));
+    // A deployment view's lines are between nodes and instances.
+    let tree = model.tree_of(&view.id);
     let lines: Vec<String> = view
         .edges
         .iter()
         .enumerate()
-        .map(|(at, edge)| {
-            if !edge.step.is_empty() {
-                // A step says for itself what happens.
-                let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
-                let mut line = format!("- {}. {} -> {}", edge.step, edge.source, edge.target);
-                if !said.is_empty() {
-                    line.push_str(&format!(": {said}"));
-                }
-                if !edge.technology.is_empty() {
-                    line.push_str(&format!(" [{}]", edge.technology));
-                }
-                if !edge.notes.is_empty() {
-                    line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
-                }
-                if let Some(more) = &edge.navigate_to {
-                    line.push_str(&format!(" (more: view {more})"));
-                }
-                // The blocks it is written in, outermost first.
-                let within: Vec<String> = view
-                    .fragments
-                    .iter()
-                    .filter_map(|f| {
-                        let part = f.sections.iter().find(|s| s.first <= at && at < s.end)?;
-                        let mut said = f.kind.name().to_string();
-                        for more in [part.word.clone(), part.title.clone()] {
-                            if !more.is_empty() {
-                                said.push_str(&format!(" {more}"));
-                            }
-                        }
-                        Some(said)
-                    })
-                    .collect();
-                if !within.is_empty() {
-                    line.push_str(&format!(" {{{}}}", within.join(" > ")));
-                }
-                return line;
-            }
-            let mut line = format!("- {} -> {}", edge.source, edge.target);
-            // A line standing for several relationships: say each.
-            let said: Vec<String> =
-                edge.relations.iter().map(|&r| says(&tree.relations[r])).filter(|s| !s.is_empty()).collect();
-            let mut unique = said.clone();
-            unique.dedup();
-            if !unique.is_empty() {
-                line.push_str(&format!(": {}", unique.join("; ")));
-            }
-            if let Some(more) = &edge.navigate_to {
-                line.push_str(&format!(" (more: view {more})"));
-            }
-            line
-        })
+        .map(
+            |(at, edge)| {
+                if edge.step.is_empty() { relation_line(tree, edge) } else { step_line(&view, at, edge) }
+            },
+        )
         .collect();
     if !lines.is_empty() {
         out.push_str(&format!(
@@ -676,6 +604,88 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
         ));
     }
     Ok(out)
+}
+
+/// One box of a view, indented by what it is inside.
+fn box_line(model: &Model, view: &c4_model::ComputedView, node: &c4_model::ViewNode) -> String {
+    let mut indent = 0;
+    let mut parent = node.parent.as_deref();
+    while let Some(p) = parent {
+        indent += 1;
+        parent = view.nodes.iter().find(|n| n.id == p).and_then(|n| n.parent.as_deref());
+    }
+    // The frame of a view's `group` is not an element: it has no name.
+    if node.frame {
+        let title = if node.title.is_empty() { String::new() } else { format!(" '{}'", node.title) };
+        return format!("{}- group{title}:", "  ".repeat(indent));
+    }
+    let mut line = format!("{}- {} ({}, {})", "  ".repeat(indent), node.id, node.title, node.kind);
+    if !node.technology.is_empty() {
+        line.push_str(&format!(" [{}]", node.technology));
+    }
+    // A deployment view's boxes are nodes and instances, not elements.
+    if let Some(of) = model.tree_of(&view.id).element(&node.id).and_then(|el| el.instance_of) {
+        line.push_str(&format!(" (instance of {})", model.elements[of].fqn));
+    }
+    if let Some(closer) = &node.navigate_to {
+        line.push_str(&format!(" (closer: view {closer})"));
+    }
+    line
+}
+
+/// A step of a dynamic view, the `at`th of its lines: it says for itself
+/// what happens, and then what blocks it is written in.
+fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge) -> String {
+    let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
+    let mut line = format!("- {}. {} -> {}", edge.step, edge.source, edge.target);
+    if !said.is_empty() {
+        line.push_str(&format!(": {said}"));
+    }
+    if !edge.technology.is_empty() {
+        line.push_str(&format!(" [{}]", edge.technology));
+    }
+    if !edge.notes.is_empty() {
+        line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
+    }
+    if let Some(more) = &edge.navigate_to {
+        line.push_str(&format!(" (more: view {more})"));
+    }
+    // The blocks it is written in, outermost first.
+    let within: Vec<String> = view
+        .fragments
+        .iter()
+        .filter_map(|f| {
+            let part = f.sections.iter().find(|s| s.first <= at && at < s.end)?;
+            let mut said = f.kind.name().to_string();
+            for more in [part.word.clone(), part.title.clone()] {
+                if !more.is_empty() {
+                    said.push_str(&format!(" {more}"));
+                }
+            }
+            Some(said)
+        })
+        .collect();
+    if !within.is_empty() {
+        line.push_str(&format!(" {{{}}}", within.join(" > ")));
+    }
+    line
+}
+
+/// A line of any other view. It may stand for several relationships: it
+/// says each.
+fn relation_line(tree: &c4_model::Tree, edge: &c4_model::ViewEdge) -> String {
+    let mut line = format!("- {} -> {}", edge.source, edge.target);
+    let said: Vec<String> =
+        edge.relations.iter().map(|&r| says(&tree.relations[r])).filter(|s| !s.is_empty()).collect();
+    let mut unique = said.clone();
+    unique.dedup();
+    if !unique.is_empty() {
+        line.push_str(&format!(": {}", unique.join("; ")));
+    }
+    if let Some(more) = &edge.navigate_to {
+        line.push_str(&format!(" (more: view {more})"));
+    }
+    line
 }
 
 #[cfg(test)]
