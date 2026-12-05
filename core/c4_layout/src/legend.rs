@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use c4_model::{ComputedView, ViewNode};
 
-use crate::diagram::{Anchor, Diagram, Edge, Label, Legend, Node, Point, TextRole};
+use crate::diagram::{Anchor, Diagram, Edge, Label, Legend, Node, TextRole};
 use crate::draw::{end_mark, line_of, round, smooth};
 use crate::measure::GROUP_TITLE_SIZE;
 use crate::{text, theme};
@@ -197,36 +197,7 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
 /// moves down to make room.
 pub(crate) fn put_over(diagram: &mut Diagram, legend: Legend) {
     let down = legend.y + legend.height;
-    let label = |l: &mut Label| l.y = round(l.y + down);
-    let point = |p: &mut Point| p.y = round(p.y + down);
-    for node in &mut diagram.nodes {
-        node.y = round(node.y + down);
-        node.behind.iter_mut().for_each(point);
-        node.labels.iter_mut().for_each(label);
-        if let Some(icon) = &mut node.icon {
-            icon.y = round(icon.y + down);
-        }
-    }
-    for edge in &mut diagram.edges {
-        edge.path.iter_mut().for_each(point);
-        edge.labels.iter_mut().for_each(label);
-        for marker in &mut edge.markers {
-            marker.points.iter_mut().for_each(point);
-        }
-    }
-    for lifeline in &mut diagram.lifelines {
-        point(&mut lifeline.from);
-        point(&mut lifeline.to);
-    }
-    for frame in &mut diagram.frames {
-        frame.y = round(frame.y + down);
-        frame.labels.iter_mut().for_each(label);
-        for divider in &mut frame.dividers {
-            point(&mut divider.from);
-            point(&mut divider.to);
-        }
-    }
+    diagram.move_down(down);
     diagram.width = diagram.width.max(legend.x + legend.width + LEGEND_MARGIN);
-    diagram.height += down;
     diagram.legend = Some(legend);
 }
