@@ -180,7 +180,9 @@ One Rust core, thin bindings, renderers that only draw.
   for equality.
 - **The language is LikeC4's.** A construct that LikeC4 accepts and this
   does not support is reported as a warning ("not supported yet") and
-  skipped, never a silent difference in the drawing. New syntax should
+  skipped, never a silent difference in the drawing. Whoever reports a
+  problem says which it is (`Severity`; the lexer's and parser's
+  `Problem::warning` / `Problem::error`): nothing reads it from the words. New syntax should
   follow LikeC4's unless there is a reason written down.
 - **Errors never stop the drawing.** The parser recovers at the next line,
   the model leaves out what it could not resolve, and whatever is left is

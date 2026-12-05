@@ -87,3 +87,22 @@ fn an_error_does_not_hide_the_rest() {
     assert_eq!(file.model.len(), 2);
     assert_eq!(file.views.len(), 1);
 }
+
+#[test]
+fn what_is_read_and_not_drawn_is_a_warning_and_the_rest_an_error() {
+    use crate::Severity;
+    let (file, problems) = parse(
+        0,
+        "views {
+            view index {
+                link https://example.com
+                include *
+                autoLayout sideways
+            }
+        }",
+    );
+    let found: Vec<_> = problems.iter().map(|p| (p.severity, p.span.line)).collect();
+    assert_eq!(found, [(Severity::Warning, 3), (Severity::Error, 5)]);
+    // The view is still read.
+    assert_eq!(file.views.len(), 1);
+}

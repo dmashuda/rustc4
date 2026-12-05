@@ -2,22 +2,11 @@
 //! line and carries on, so one typo does not hide the rest of the file.
 
 use crate::ast::*;
-use crate::lexer::{Tok, Token, lex};
+use crate::lexer::{Problem, Tok, Token, lex};
 
-pub struct ParseError {
-    pub span: Span,
-    pub message: String,
-}
-
-pub fn parse(file: usize, text: &str) -> (File, Vec<ParseError>) {
+pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);
-    let mut p = Parser {
-        tokens,
-        at: 0,
-        errors: lex_errors.into_iter().map(|e| ParseError { span: e.span, message: e.message }).collect(),
-        out: File::default(),
-        deploying: false,
-    };
+    let mut p = Parser { tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
     p.file();
     p.errors.sort_by_key(|e| (e.span.line, e.span.col));
     (p.out, p.errors)
@@ -26,7 +15,7 @@ pub fn parse(file: usize, text: &str) -> (File, Vec<ParseError>) {
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
-    errors: Vec<ParseError>,
+    errors: Vec<Problem>,
     out: File,
     /// Inside a `deployment { }` block, where `instanceOf` means something.
     deploying: bool,
@@ -87,7 +76,7 @@ impl Parser {
     }
 
     fn fail<T>(&mut self, span: Span, message: impl Into<String>) -> Res<T> {
-        self.errors.push(ParseError { span, message: message.into() });
+        self.errors.push(Problem::error(span, message));
         Err(Failed)
     }
 
@@ -241,10 +230,10 @@ impl Parser {
                     // `diff`: a change to the model that is only planned.
                     "likec4lib" | "diff" => {
                         self.next();
-                        self.errors.push(ParseError {
+                        self.errors.push(Problem::warning(
                             span,
-                            message: format!("'{word}' blocks are not supported yet; this one is ignored."),
-                        });
+                            format!("'{word}' blocks are not supported yet; this one is ignored."),
+                        ));
                         while !matches!(self.peek(), Tok::LBrace | Tok::Eof) {
                             self.next();
                         }
@@ -286,10 +275,10 @@ impl Parser {
                             return p.style_block(&mut kind.style);
                         }
                         if p.is_word("link") && matches!(p.peek_at(1), Tok::Raw(_) | Tok::Str(_)) {
-                            p.errors.push(ParseError {
-                                span: p.span(),
-                                message: "A link on a kind is not supported yet; give it to the elements themselves.".into(),
-                            });
+                            p.errors.push(Problem::warning(
+                                p.span(),
+                                "A link on a kind is not supported yet; give it to the elements themselves.",
+                            ));
                             p.next();
                             p.next();
                             p.opt_string();
@@ -325,12 +314,10 @@ impl Parser {
             "tag" => {
                 self.ident("a tag name")?;
                 if *self.peek() == Tok::LBrace {
-                    self.errors.push(ParseError {
-                        span: self.span(),
-                        message:
-                            "What a tag is given in '{ }' (its color) is not supported yet; it is ignored."
-                                .into(),
-                    });
+                    self.errors.push(Problem::warning(
+                        self.span(),
+                        "What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
+                    ));
                     self.skip_block()?;
                 }
                 self.out.specs.push(SpecItem::Tag);
@@ -823,10 +810,10 @@ impl Parser {
                 }
             }
             "link" => {
-                self.errors.push(ParseError {
+                self.errors.push(Problem::warning(
                     span,
-                    message: "A link on a view is not supported yet; it is not shown anywhere.".into(),
-                });
+                    "A link on a view is not supported yet; it is not shown anywhere.",
+                ));
                 self.value()?;
                 self.opt_string();
             }
@@ -838,11 +825,10 @@ impl Parser {
             }
             // Where this view comes among the others in its folder.
             "order" if matches!(self.peek(), Tok::Num(_)) => {
-                self.errors.push(ParseError {
+                self.errors.push(Problem::warning(
                     span,
-                    message: "'order' is not supported yet; views are listed in the order they are written."
-                        .into(),
-                });
+                    "'order' is not supported yet; views are listed in the order they are written.",
+                ));
                 self.next();
             }
             // `rank same { a, b }`: which row things are put in.
@@ -880,10 +866,10 @@ impl Parser {
                 let how = self.ident("'spline' or 'ortho'")?;
                 match how.as_str() {
                     "spline" => {}
-                    "ortho" => self.errors.push(ParseError {
-                        span: at,
-                        message: "'ortho' routing is not supported yet; lines are drawn as curves.".into(),
-                    }),
+                    "ortho" => self.errors.push(Problem::warning(
+                        at,
+                        "'ortho' routing is not supported yet; lines are drawn as curves.",
+                    )),
                     _ => return self.fail(at, format!("Unknown routing '{how}': use spline or ortho.")),
                 }
             }
@@ -940,10 +926,10 @@ impl Parser {
                 }
                 // Lines here are always curves.
                 if self.is_word("ortho") {
-                    self.errors.push(ParseError {
-                        span: self.span(),
-                        message: "'ortho' routing is not supported yet; lines are drawn as curves.".into(),
-                    });
+                    self.errors.push(Problem::warning(
+                        self.span(),
+                        "'ortho' routing is not supported yet; lines are drawn as curves.",
+                    ));
                 }
                 if self.is_word("ortho") || self.is_word("spline") {
                     self.next();
@@ -962,10 +948,9 @@ impl Parser {
         Ok(())
     }
 
-    /// A warning: something LikeC4 reads that is not drawn here yet. The
-    /// message says "not supported yet", which is what makes it one.
+    /// A warning: something LikeC4 reads that is not drawn here yet.
     fn warn_here(&mut self, message: &str) {
-        self.errors.push(ParseError { span: self.span(), message: message.into() });
+        self.errors.push(Problem::warning(self.span(), message));
     }
 
     /// From after the word `group`: its title, then its own looks and

@@ -532,9 +532,21 @@ impl C4Ui {
         let mut out = Vec::new();
         match self.selected.split_once('.') {
             Some(("node", fqn)) => {
-                // The element, and whatever is drawn inside it.
-                let inside =
-                    |id: &str| id == fqn || id.strip_prefix(fqn).is_some_and(|rest| rest.starts_with('.'));
+                let parent =
+                    |id: &str| diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref());
+                // The element, and whatever is drawn inside it: what it is
+                // around, which a name does not say (a view's `group` is
+                // around things it shares no name with).
+                let inside = |id: &str| {
+                    let mut at = Some(id);
+                    while let Some(here) = at {
+                        if here == fqn {
+                            return true;
+                        }
+                        at = parent(here);
+                    }
+                    false
+                };
                 if !diagram.nodes.iter().any(|n| n.id == fqn) {
                     return out;
                 }
@@ -553,8 +565,6 @@ impl C4Ui {
                 // What holds any of them, so a group is not faded over
                 // a member that is not: what it is in, and the frame of
                 // a view's `group` around that.
-                let parent =
-                    |id: &str| diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref());
                 for node in &diagram.nodes {
                     let around = |id: &&str| {
                         let mut at = parent(id);

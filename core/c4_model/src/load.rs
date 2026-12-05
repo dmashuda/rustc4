@@ -160,9 +160,7 @@ impl Builder<'_> {
             }
             let (file, errors) = parser::parse(i, &source.text);
             for e in errors {
-                let severity =
-                    if e.message.contains("not supported yet") { Severity::Warning } else { Severity::Error };
-                self.report(e.span, severity, e.message);
+                self.report(e.span, e.severity, e.message);
             }
             files.push(file);
         }
