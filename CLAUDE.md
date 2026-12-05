@@ -74,6 +74,12 @@ One Rust core, thin bindings, renderers that only draw.
   plugin is to be added, nor anything to that one: a feature is the
   server's, one every LSP client can use, with no custom messages or
   initialization options.
+- **The model and reading it are apart.** `c4_model/src/model.rs` is what
+  a model is and what can be asked of it; `load.rs` reads the sources into
+  one, a step at a time (`load` lists them), with the `Builder` they all
+  work on. Each part of it has a file in `load/`: `specification.rs`,
+  `tree.rs` (elements, nodes, relationships), `look.rs` (a `style { }`),
+  `files.rs` (images and descriptions among the sources), `views.rs`.
 - **A `style { }` is read once**, by `load`, where it is written and what
   is wrong with it can be said: into an `ElementPatch` or `RelationPatch`
   (`c4_model/src/style.rs`), which holds only what the block says and is

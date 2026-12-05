@@ -257,6 +257,18 @@ impl RelationPatch {
     }
 }
 
+/// `#rrggbb` or `#rgb` as red, green and blue.
+pub(crate) fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.strip_prefix('#')?;
+    let full = match hex.len() {
+        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
+        6 => hex.to_string(),
+        _ => return None,
+    };
+    let n = u32::from_str_radix(&full, 16).ok()?;
+    Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
+}
+
 #[cfg(test)]
 #[path = "../tests/style.rs"]
 mod tests;
