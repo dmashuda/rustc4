@@ -401,7 +401,6 @@ impl C4Ui {
         self.screen()
     }
 
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     pub fn screen(&self) -> Screen {
         let model = &self.workspace.model;
         let showing = model.view_def(&self.view);
@@ -420,7 +419,51 @@ impl C4Ui {
             .and_then(|id| model.view_def(id))
             .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.title)));
         let errors = self.workspace.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
-        let status = if errors > 0 {
+        Screen {
+            title: showing.map(|v| v.title.clone()).unwrap_or_default(),
+            description: showing.map(|v| v.description.clone()).unwrap_or_default(),
+            view: self.view.clone(),
+            views_title: "Views".into(),
+            views,
+            back,
+            legend: self.legend_item(),
+            diagram: self.diagram.clone(),
+            empty: self.empty(errors),
+            selected: self.selected.clone(),
+            related: self.related(),
+            details: self.details(),
+            exports: self.exports(),
+            problems_title: if self.workspace.diagnostics.is_empty() {
+                String::new()
+            } else {
+                plural(self.workspace.diagnostics.len(), "problem", "problems")
+            },
+            problems: self
+                .workspace
+                .diagnostics
+                .iter()
+                .map(|d| Problem {
+                    file: d.file.clone(),
+                    line: d.line,
+                    col: d.col,
+                    error: d.severity == Severity::Error,
+                    text: d.message.clone(),
+                })
+                .collect(),
+            editor: self.editor(),
+            status: self.status(errors),
+            controls: Controls {
+                zoom_in: "Zoom in".into(),
+                zoom_out: "Zoom out".into(),
+                fit: "Fit to window".into(),
+            },
+        }
+    }
+
+    /// How big the model is, or how much is wrong with it.
+    fn status(&self, errors: usize) -> String {
+        let model = &self.workspace.model;
+        if errors > 0 {
             plural(errors, "problem", "problems")
         } else {
             format!(
@@ -429,8 +472,14 @@ impl C4Ui {
                 plural(model.relations.len(), "relationship", "relationships"),
                 plural(model.views.len(), "view", "views")
             )
-        };
-        let empty = match (&self.diagram, showing) {
+        }
+    }
+
+    /// What to say where the diagram would be, when there is none or it
+    /// is empty.
+    fn empty(&self, errors: usize) -> String {
+        let showing = self.workspace.model.view_def(&self.view);
+        match (&self.diagram, showing) {
             (Some(d), _) if d.nodes.is_empty() => "This view includes nothing yet. Add a line like: include *".to_string(),
             (Some(_), _) => String::new(),
             (None, _) if errors > 0 => "Nothing to draw until the problems in the source are fixed.".to_string(),
@@ -441,8 +490,12 @@ impl C4Ui {
                     .to_string()
             }
             (None, _) => "Nothing to draw yet. Describe a model: specification { element system } model { a = system 'A' }".to_string(),
-        };
-        let exports = match &self.diagram {
+        }
+    }
+
+    /// The files the diagram can be saved as.
+    fn exports(&self) -> Vec<Export> {
+        match &self.diagram {
             Some(d) if !d.nodes.is_empty() => vec![
                 Export {
                     kind: ExportKind::Svg,
@@ -458,8 +511,12 @@ impl C4Ui {
                 },
             ],
             _ => Vec::new(),
-        };
-        let editor = self.editable.then(|| Editor {
+        }
+    }
+
+    /// The source, where it can be edited.
+    fn editor(&self) -> Option<Editor> {
+        self.editable.then(|| Editor {
             title: "Source".into(),
             files: self
                 .sources
@@ -478,54 +535,20 @@ impl C4Ui {
             }),
             file: self.file as u32,
             text: self.sources.get(self.file).map(|s| s.text.clone()).unwrap_or_default(),
-        });
-        Screen {
-            title: showing.map(|v| v.title.clone()).unwrap_or_default(),
-            description: showing.map(|v| v.description.clone()).unwrap_or_default(),
-            view: self.view.clone(),
-            views_title: "Views".into(),
-            views,
-            back,
-            legend: self.has_legend.then(|| {
-                let mut item = Item::new("legend", "Legend").hint(if self.legend {
-                    "Hide what the shapes and lines mean"
-                } else {
-                    "Show what the shapes and lines mean"
-                });
-                item.selected = self.legend;
-                item
-            }),
-            diagram: self.diagram.clone(),
-            empty,
-            selected: self.selected.clone(),
-            related: self.related(),
-            details: self.details(),
-            exports,
-            problems_title: if self.workspace.diagnostics.is_empty() {
-                String::new()
+        })
+    }
+
+    /// The switch for the legend, if the view has one.
+    fn legend_item(&self) -> Option<Item> {
+        self.has_legend.then(|| {
+            let mut item = Item::new("legend", "Legend").hint(if self.legend {
+                "Hide what the shapes and lines mean"
             } else {
-                plural(self.workspace.diagnostics.len(), "problem", "problems")
-            },
-            problems: self
-                .workspace
-                .diagnostics
-                .iter()
-                .map(|d| Problem {
-                    file: d.file.clone(),
-                    line: d.line,
-                    col: d.col,
-                    error: d.severity == Severity::Error,
-                    text: d.message.clone(),
-                })
-                .collect(),
-            editor,
-            status,
-            controls: Controls {
-                zoom_in: "Zoom in".into(),
-                zoom_out: "Zoom out".into(),
-                fit: "Fit to window".into(),
-            },
-        }
+                "Show what the shapes and lines mean"
+            });
+            item.selected = self.legend;
+            item
+        })
     }
 
     fn related(&self) -> Vec<String> {
@@ -612,197 +635,202 @@ impl C4Ui {
         out
     }
 
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn details(&self) -> Option<Details> {
-        let model = &self.workspace.model;
-        let close = Item::new("details.close", "Close");
-        // What is showing is of the deployment model in a deployment
-        // view, of the elements in any other.
-        let whole = model;
-        let deployment = model.view_def(&self.view).is_some_and(|v| v.kind.is_deployment());
-        let model = model.tree_of(&self.view);
         match self.selected.split_once('.')? {
-            ("node", fqn) => {
-                let index = model.index_of(fqn)?;
-                let el = &model.elements[index];
-                let mut actions = Vec::new();
-                let here = self.diagram.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == fqn));
-                if let Some(view) =
-                    here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| whole.view_def(id))
-                {
-                    actions.push(
-                        Item::new(format!("open.{fqn}"), format!("Open “{}”", view.title))
-                            .hint("A closer view of this element"),
-                    );
-                }
-                let mut sections = Vec::new();
-                // A relationship of something inside it counts, and says
-                // which part it is about.
-                let row = |other: usize, near: usize, rel: &c4_model::Relation, arrow: &str| {
-                    let them = &model.elements[other];
-                    let mut detail = rel.title.clone();
-                    if !rel.technology.is_empty() {
-                        detail = if detail.is_empty() {
-                            rel.technology.clone()
-                        } else {
-                            format!("{detail} · {}", rel.technology)
-                        };
-                    }
-                    if near != index {
-                        let via = format!("via {}", model.elements[near].title);
-                        detail = if detail.is_empty() { via } else { format!("{detail} · {via}") };
-                    }
-                    Item::new(format!("node.{}", them.fqn), format!("{arrow} {}", them.title))
-                        .detail(detail)
-                        .hint(&them.fqn)
-                };
-                let (mut outgoing, mut incoming) = (Vec::new(), Vec::new());
-                for rel in &model.relations {
-                    let from_here = model.is_ancestor_or_self(index, rel.source);
-                    let to_here = model.is_ancestor_or_self(index, rel.target);
-                    match (from_here, to_here) {
-                        (true, false) => outgoing.push(row(rel.target, rel.source, rel, "→")),
-                        (false, true) => incoming.push(row(rel.source, rel.target, rel, "←")),
-                        _ => {}
-                    }
-                }
-                if !outgoing.is_empty() {
-                    sections.push(Section { title: "Uses".into(), rows: outgoing });
-                }
-                if !incoming.is_empty() {
-                    sections.push(Section { title: "Used by".into(), rows: incoming });
-                }
-                if !el.children.is_empty() {
-                    let rows = el
-                        .children
-                        .iter()
-                        .map(|&c| {
-                            let child = &model.elements[c];
-                            Item::new(format!("node.{}", child.fqn), &child.title)
-                                .detail(&child.kind)
-                                .hint(&child.fqn)
-                        })
-                        .collect();
-                    sections.push(Section { title: "Contains".into(), rows });
-                }
-                let in_views: Vec<Item> = whole
-                    .views
-                    .iter()
-                    .filter(|v| v.id != self.view && v.kind.is_deployment() == deployment)
-                    .filter(|v| {
-                        whole.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn))
-                    })
-                    .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(&v.description))
-                    .collect();
-                if !in_views.is_empty() {
-                    sections.push(Section { title: "Also in".into(), rows: in_views });
-                }
-                if !el.metadata.is_empty() {
-                    let rows = el.metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect();
-                    sections.push(Section { title: "Metadata".into(), rows });
-                }
-                Some(Details {
-                    title: el.title.clone(),
-                    subtitle: match el.instance_of {
-                        Some(of) => {
-                            format!("{} · {} · instance of {}", el.kind, el.fqn, whole.elements[of].fqn)
-                        }
-                        None => format!("{} · {}", el.kind, el.fqn),
-                    },
-                    technology: el.technology.clone(),
-                    description: if el.description.is_empty() { &el.summary } else { &el.description }
-                        .clone(),
-                    tags: el.tags.clone(),
-                    links: el
-                        .links
-                        .iter()
-                        .map(|(url, title)| Link {
-                            url: url.clone(),
-                            text: if title.is_empty() { url.clone() } else { title.clone() },
-                        })
-                        .collect(),
-                    actions,
-                    sections,
-                    close,
-                })
-            }
-            ("edge", id) => {
-                let view = whole.compute_view(&self.view)?;
-                let edge = view.edges.iter().find(|e| e.id == id)?;
-                let (source, target) = (model.element(&edge.source)?, model.element(&edge.target)?);
-                let rows = edge
-                    .relations
-                    .iter()
-                    .map(|&r| {
-                        let rel = &model.relations[r];
-                        let (from, to) = (&model.elements[rel.source], &model.elements[rel.target]);
-                        let text =
-                            if rel.title.is_empty() { "(untitled)".to_string() } else { rel.title.clone() };
-                        let mut detail = format!("{} → {}", from.title, to.title);
-                        if !rel.technology.is_empty() {
-                            detail = format!("{detail} · {}", rel.technology);
-                        }
-                        Item::new("", text).detail(detail).hint(&rel.description)
-                    })
-                    .collect::<Vec<_>>();
-                let ends = vec![
-                    Item::new(format!("node.{}", source.fqn), &source.title)
-                        .detail(&source.kind)
-                        .hint(&source.fqn),
-                    Item::new(format!("node.{}", target.fqn), &target.title)
-                        .detail(&target.kind)
-                        .hint(&target.fqn),
-                ];
-                // A step says what happens; the relationships it rides on
-                // are in the model, if anyone wrote them.
-                let (subtitle, description) = if edge.step.is_empty() {
-                    (plural(rows.len(), "relationship", "relationships"), String::new())
-                } else {
-                    let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
-                    let text: Vec<&str> =
-                        [said, edge.notes.as_str()].into_iter().filter(|t| !t.is_empty()).collect();
-                    (format!("Step {}", edge.step), text.join("\n\n"))
-                };
-                // Every link of every relationship the line stands for, once.
-                let mut links: Vec<Link> = Vec::new();
-                for (url, title) in edge.relations.iter().flat_map(|&r| &model.relations[r].links) {
-                    if !links.iter().any(|l| l.url == *url) {
-                        links.push(Link {
-                            url: url.clone(),
-                            text: if title.is_empty() { url.clone() } else { title.clone() },
-                        });
-                    }
-                }
-                let mut sections = Vec::new();
-                if !rows.is_empty() || edge.step.is_empty() {
-                    sections.push(Section { title: "Relationships".into(), rows });
-                }
-                let actions = edge
-                    .navigate_to
-                    .as_deref()
-                    .and_then(|view| whole.view_def(view))
-                    .map(|view| {
-                        Item::new(format!("open.{id}"), format!("Open “{}”", view.title))
-                            .hint("A view of what goes on along this line")
-                    })
-                    .into_iter()
-                    .collect();
-                sections.push(Section { title: "Between".into(), rows: ends });
-                Some(Details {
-                    title: format!("{} → {}", source.title, target.title),
-                    subtitle,
-                    technology: edge.technology.clone(),
-                    description,
-                    tags: Vec::new(),
-                    links,
-                    actions,
-                    sections,
-                    close,
-                })
-            }
+            ("node", fqn) => self.node_details(fqn),
+            ("edge", id) => self.edge_details(id),
             _ => None,
         }
     }
+
+    /// What is known of a box: what it is, what it uses and is used by,
+    /// what is in it and where else it is shown.
+    fn node_details(&self, fqn: &str) -> Option<Details> {
+        let whole = &self.workspace.model;
+        // What is showing is of the deployment model in a deployment
+        // view, of the elements in any other.
+        let model = whole.tree_of(&self.view);
+        let deployment = whole.view_def(&self.view).is_some_and(|v| v.kind.is_deployment());
+        let index = model.index_of(fqn)?;
+        let el = &model.elements[index];
+        let mut actions = Vec::new();
+        let here = self.diagram.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == fqn));
+        if let Some(view) = here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| whole.view_def(id)) {
+            actions.push(
+                Item::new(format!("open.{fqn}"), format!("Open “{}”", view.title))
+                    .hint("A closer view of this element"),
+            );
+        }
+        let mut sections = Vec::new();
+        let (outgoing, incoming) = uses(model, index);
+        if !outgoing.is_empty() {
+            sections.push(Section { title: "Uses".into(), rows: outgoing });
+        }
+        if !incoming.is_empty() {
+            sections.push(Section { title: "Used by".into(), rows: incoming });
+        }
+        if !el.children.is_empty() {
+            let rows = el
+                .children
+                .iter()
+                .map(|&c| {
+                    let child = &model.elements[c];
+                    Item::new(format!("node.{}", child.fqn), &child.title)
+                        .detail(&child.kind)
+                        .hint(&child.fqn)
+                })
+                .collect();
+            sections.push(Section { title: "Contains".into(), rows });
+        }
+        let in_views: Vec<Item> = whole
+            .views
+            .iter()
+            .filter(|v| v.id != self.view && v.kind.is_deployment() == deployment)
+            .filter(|v| whole.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn)))
+            .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(&v.description))
+            .collect();
+        if !in_views.is_empty() {
+            sections.push(Section { title: "Also in".into(), rows: in_views });
+        }
+        if !el.metadata.is_empty() {
+            let rows = el.metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect();
+            sections.push(Section { title: "Metadata".into(), rows });
+        }
+        Some(Details {
+            title: el.title.clone(),
+            subtitle: match el.instance_of {
+                Some(of) => {
+                    format!("{} · {} · instance of {}", el.kind, el.fqn, whole.elements[of].fqn)
+                }
+                None => format!("{} · {}", el.kind, el.fqn),
+            },
+            technology: el.technology.clone(),
+            description: if el.description.is_empty() { &el.summary } else { &el.description }.clone(),
+            tags: el.tags.clone(),
+            links: el
+                .links
+                .iter()
+                .map(|(url, title)| Link {
+                    url: url.clone(),
+                    text: if title.is_empty() { url.clone() } else { title.clone() },
+                })
+                .collect(),
+            actions,
+            sections,
+            close: Item::new("details.close", "Close"),
+        })
+    }
+
+    /// What is known of a line: the relationships it stands for, or the
+    /// step it is.
+    fn edge_details(&self, id: &str) -> Option<Details> {
+        let whole = &self.workspace.model;
+        // What is showing is of the deployment model in a deployment
+        // view, of the elements in any other.
+        let model = whole.tree_of(&self.view);
+        let view = whole.compute_view(&self.view)?;
+        let edge = view.edges.iter().find(|e| e.id == id)?;
+        let (source, target) = (model.element(&edge.source)?, model.element(&edge.target)?);
+        let rows = edge
+            .relations
+            .iter()
+            .map(|&r| {
+                let rel = &model.relations[r];
+                let (from, to) = (&model.elements[rel.source], &model.elements[rel.target]);
+                let text = if rel.title.is_empty() { "(untitled)".to_string() } else { rel.title.clone() };
+                let mut detail = format!("{} → {}", from.title, to.title);
+                if !rel.technology.is_empty() {
+                    detail = format!("{detail} · {}", rel.technology);
+                }
+                Item::new("", text).detail(detail).hint(&rel.description)
+            })
+            .collect::<Vec<_>>();
+        let ends = vec![
+            Item::new(format!("node.{}", source.fqn), &source.title).detail(&source.kind).hint(&source.fqn),
+            Item::new(format!("node.{}", target.fqn), &target.title).detail(&target.kind).hint(&target.fqn),
+        ];
+        // A step says what happens; the relationships it rides on
+        // are in the model, if anyone wrote them.
+        let (subtitle, description) = if edge.step.is_empty() {
+            (plural(rows.len(), "relationship", "relationships"), String::new())
+        } else {
+            let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
+            let text: Vec<&str> = [said, edge.notes.as_str()].into_iter().filter(|t| !t.is_empty()).collect();
+            (format!("Step {}", edge.step), text.join("\n\n"))
+        };
+        // Every link of every relationship the line stands for, once.
+        let mut links: Vec<Link> = Vec::new();
+        for (url, title) in edge.relations.iter().flat_map(|&r| &model.relations[r].links) {
+            if !links.iter().any(|l| l.url == *url) {
+                links.push(Link {
+                    url: url.clone(),
+                    text: if title.is_empty() { url.clone() } else { title.clone() },
+                });
+            }
+        }
+        let mut sections = Vec::new();
+        if !rows.is_empty() || edge.step.is_empty() {
+            sections.push(Section { title: "Relationships".into(), rows });
+        }
+        let actions = edge
+            .navigate_to
+            .as_deref()
+            .and_then(|view| whole.view_def(view))
+            .map(|view| {
+                Item::new(format!("open.{id}"), format!("Open “{}”", view.title))
+                    .hint("A view of what goes on along this line")
+            })
+            .into_iter()
+            .collect();
+        sections.push(Section { title: "Between".into(), rows: ends });
+        Some(Details {
+            title: format!("{} → {}", source.title, target.title),
+            subtitle,
+            technology: edge.technology.clone(),
+            description,
+            tags: Vec::new(),
+            links,
+            actions,
+            sections,
+            close: Item::new("details.close", "Close"),
+        })
+    }
+}
+
+/// A row for each relationship from something, or from inside it, and one
+/// for each to it: the other end, with what the relationship says.
+fn uses(model: &c4_model::Tree, index: usize) -> (Vec<Item>, Vec<Item>) {
+    // A relationship of something inside it counts, and says
+    // which part it is about.
+    let row = |other: usize, near: usize, rel: &c4_model::Relation, arrow: &str| {
+        let them = &model.elements[other];
+        let mut detail = rel.title.clone();
+        if !rel.technology.is_empty() {
+            detail = if detail.is_empty() {
+                rel.technology.clone()
+            } else {
+                format!("{detail} · {}", rel.technology)
+            };
+        }
+        if near != index {
+            let via = format!("via {}", model.elements[near].title);
+            detail = if detail.is_empty() { via } else { format!("{detail} · {via}") };
+        }
+        Item::new(format!("node.{}", them.fqn), format!("{arrow} {}", them.title))
+            .detail(detail)
+            .hint(&them.fqn)
+    };
+    let (mut outgoing, mut incoming) = (Vec::new(), Vec::new());
+    for rel in &model.relations {
+        let from_here = model.is_ancestor_or_self(index, rel.source);
+        let to_here = model.is_ancestor_or_self(index, rel.target);
+        match (from_here, to_here) {
+            (true, false) => outgoing.push(row(rel.target, rel.source, rel, "→")),
+            (false, true) => incoming.push(row(rel.source, rel.target, rel, "←")),
+            _ => {}
+        }
+    }
+    (outgoing, incoming)
 }
 
 #[cfg(test)]
