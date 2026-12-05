@@ -181,6 +181,22 @@ struct Node {
     y: f64,
 }
 
+impl Kind {
+    /// Whether it is a line's place in a row, not a box or a group's.
+    fn on_a_line(self) -> bool {
+        matches!(self, Kind::Dummy | Kind::Label)
+    }
+}
+
+impl InEdge {
+    /// How much room its words take across and down a row, before the
+    /// drawing is turned; none, if it has no words.
+    fn words(&self, horizontal: bool) -> Option<(f64, f64)> {
+        let (w, h) = if horizontal { (self.label_h, self.label_w) } else { (self.label_w, self.label_h) };
+        (w > 0.0 && h > 0.0).then_some((w, h))
+    }
+}
+
 const ROOT: usize = 0;
 
 struct Cluster {
@@ -241,7 +257,7 @@ pub(crate) fn layout_spaced(
     node_gap: Option<f64>,
     ranks: &[InRank],
 ) -> Output {
-    let horizontal = matches!(direction, Direction::LeftRight | Direction::RightLeft);
+    let horizontal = direction.is_horizontal();
     if nodes.is_empty() {
         return Output { nodes: Vec::new(), edges: Vec::new(), width: 2.0 * MARGIN, height: 2.0 * MARGIN };
     }
@@ -302,6 +318,32 @@ impl Graph {
             }
             b = self.clusters[b].parent;
         }
+    }
+
+    /// A group and each group around it, the nearest first: not the
+    /// drawing as a whole.
+    fn groups_from(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
+        let group = |c: usize| (c != ROOT).then_some(c);
+        std::iter::successors(group(c), move |&c| group(self.clusters[c].parent))
+    }
+
+    /// Every group, those inside before those around them.
+    fn innermost_first(&self) -> Vec<usize> {
+        let mut groups: Vec<usize> = (1..self.clusters.len()).collect();
+        groups.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
+        groups
+    }
+
+    /// A line's place in a row, in a group: with room for its words
+    /// (across, down), if this is where it says them.
+    fn placeholder(&mut self, cluster: usize, rank: i32, words: Option<(f64, f64)>) -> usize {
+        let node = match words {
+            Some((w, h)) => self.add(Kind::Label, cluster, LABEL_GAP, w + 2.0 * LABEL_GAP, h),
+            None => self.add(Kind::Dummy, cluster, 0.0, 0.0, 0.0),
+        };
+        self.nodes[node].rank = rank;
+        self.set.push(node);
+        node
     }
 
     fn in_cluster(&self, node: usize, cluster: usize) -> bool {
@@ -526,18 +568,9 @@ impl Graph {
             if self.set[from] != self.set[to] {
                 continue;
             }
-            let (label_w, label_h) = match (inputs[input].label_w, inputs[input].label_h) {
-                (w, h) if horizontal => (h, w),
-                (w, h) => (w, h),
-            };
             let cluster = self.common(self.nodes[from].cluster, self.nodes[to].cluster);
-            let node = if label_w > 0.0 && label_h > 0.0 {
-                self.add(Kind::Label, cluster, LABEL_GAP, label_w + 2.0 * LABEL_GAP, label_h)
-            } else {
-                self.add(Kind::Dummy, cluster, 0.0, 0.0, 0.0)
-            };
-            self.nodes[node].rank = self.nodes[from].rank + 1;
-            self.set.push(node);
+            let words = inputs[input].words(horizontal);
+            let node = self.placeholder(cluster, self.nodes[from].rank + 1, words);
             self.edges[e].chain = vec![from, node, to];
         }
     }
@@ -562,11 +595,8 @@ impl Graph {
 
     /// The innermost cluster around `node` that covers row `rank`.
     fn covering(&self, node: usize, rank: i32) -> usize {
-        let mut c = self.nodes[node].cluster;
-        while c != ROOT && !(self.clusters[c].r1 <= rank && rank <= self.clusters[c].r2) {
-            c = self.clusters[c].parent;
-        }
-        c
+        let covers = |c: &usize| self.clusters[*c].r1 <= rank && rank <= self.clusters[*c].r2;
+        self.groups_from(self.nodes[node].cluster).find(covers).unwrap_or(ROOT)
     }
 
     fn fill_in(&mut self, inputs: &[InEdge], horizontal: bool) {
@@ -577,11 +607,8 @@ impl Graph {
             }
             let (from, to) = (self.edges[e].from, self.edges[e].to);
             let (r_from, r_to) = (self.nodes[from].rank, self.nodes[to].rank);
-            let (label_w, label_h) = match (inputs[input].label_w, inputs[input].label_h) {
-                (w, h) if horizontal => (h, w),
-                (w, h) => (w, h),
-            };
-            let label_rank = if label_w > 0.0 && label_h > 0.0 { (r_from + r_to) / 2 } else { -1 };
+            let words = inputs[input].words(horizontal);
+            let label_rank = (r_from + r_to) / 2;
             let mut chain = vec![from];
             for rank in r_from + 1..r_to {
                 // A line into a group runs inside the group from the first
@@ -595,14 +622,8 @@ impl Graph {
                 } else {
                     cv
                 };
-                let node = if rank == label_rank {
-                    self.add(Kind::Label, cluster, LABEL_GAP, label_w + 2.0 * LABEL_GAP, label_h)
-                } else {
-                    self.add(Kind::Dummy, cluster, 0.0, 0.0, 0.0)
-                };
-                self.nodes[node].rank = rank;
-                self.set.push(node);
-                chain.push(node);
+                let here = words.filter(|_| rank == label_rank);
+                chain.push(self.placeholder(cluster, rank, here));
             }
             chain.push(to);
             self.edges[e].chain = chain;
@@ -615,24 +636,18 @@ impl Graph {
         let rows = self.clusters[ROOT].r2 as usize + 1;
         let mut present = vec![vec![false; rows]; self.clusters.len()];
         for node in &self.nodes {
-            let mut c = node.cluster;
-            while c != ROOT {
+            for c in self.groups_from(node.cluster) {
                 present[c][node.rank as usize] = true;
-                c = self.clusters[c].parent;
             }
         }
-        let mut by_depth: Vec<usize> = (1..self.clusters.len()).collect();
-        by_depth.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
-        for c in by_depth {
+        for c in self.innermost_first() {
             for rank in self.clusters[c].r1..=self.clusters[c].r2 {
                 if !present[c][rank as usize] {
                     let node = self.add(Kind::Spine, c, 0.0, 0.0, 0.0);
                     self.nodes[node].rank = rank;
                     self.set.push(node);
-                    let mut up = c;
-                    while up != ROOT {
+                    for up in self.groups_from(c) {
                         present[up][rank as usize] = true;
-                        up = self.clusters[up].parent;
                     }
                 }
             }
@@ -657,14 +672,9 @@ impl Graph {
         let mut inside = vec![0usize; count];
         for &n in row {
             own[self.nodes[n].cluster].push(n);
-            let mut c = self.nodes[n].cluster;
-            loop {
+            for c in self.groups_from(self.nodes[n].cluster).chain([ROOT]) {
                 sum[c] += value[n];
                 inside[c] += 1;
-                if c == ROOT {
-                    break;
-                }
-                c = self.clusters[c].parent;
             }
         }
         let mut out = Vec::with_capacity(row.len());
@@ -849,11 +859,9 @@ impl Graph {
         let mut count = vec![0usize; self.clusters.len()];
         for (i, node) in self.nodes.iter().enumerate() {
             let len = self.ranks[node.rank as usize].len() as f64;
-            let mut c = node.cluster;
-            while c != ROOT {
+            for c in self.groups_from(node.cluster) {
                 sum[c] += (pos[i] + 0.5) / len;
                 count[c] += 1;
-                c = self.clusters[c].parent;
             }
         }
         for c in 1..self.clusters.len() {
@@ -883,8 +891,7 @@ impl Graph {
         }
 
         let pulls = self.pulls();
-        let mut by_depth: Vec<usize> = (1..self.clusters.len()).collect();
-        by_depth.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
+        let by_depth = self.innermost_first();
         let mut members: Vec<Vec<usize>> = vec![Vec::new(); self.clusters.len()];
         for (i, node) in self.nodes.iter().enumerate() {
             members[node.cluster].push(i);
@@ -988,7 +995,7 @@ impl Graph {
             }
         }
         let node_sep = self.node_sep;
-        let sep = |kind: Kind| if matches!(kind, Kind::Dummy | Kind::Label) { EDGE_SEP } else { node_sep };
+        let sep = |kind: Kind| if kind.on_a_line() { EDGE_SEP } else { node_sep };
         for row in &self.ranks {
             for pair in row.windows(2) {
                 let (a, b) = (&self.nodes[pair[0]], &self.nodes[pair[1]]);
@@ -1018,7 +1025,7 @@ impl Graph {
     /// its group without pulling back.
     fn pulls(&self) -> Vec<Vec<(usize, f64)>> {
         let mut pulls: Vec<Vec<(usize, f64)>> = vec![Vec::new(); self.nodes.len()];
-        let soft = |kind: Kind| matches!(kind, Kind::Dummy | Kind::Label);
+        let soft = Kind::on_a_line;
         for edge in &self.edges {
             if edge.input.is_some() {
                 for pair in edge.chain.windows(2) {
@@ -1051,8 +1058,7 @@ impl Graph {
         }
         // Room above a row for the borders (and titles) of the groups that
         // start in it, and below for those that end in it.
-        let mut by_depth: Vec<usize> = (1..self.clusters.len()).collect();
-        by_depth.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
+        let by_depth = self.innermost_first();
         let mut above = vec![0.0f64; self.clusters.len()];
         let mut below = vec![0.0f64; self.clusters.len()];
         let mut extra_above = vec![0.0f64; rows];
