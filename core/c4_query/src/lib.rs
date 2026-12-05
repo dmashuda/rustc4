@@ -564,6 +564,7 @@ pub fn views(model: &Model) -> String {
 
 /// One view as text: what a diagram of it shows, without the drawing. The
 /// boxes, indented by what is inside what, then the lines between them.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let Some(view) = model.compute_view(id.trim()) else {
         return Err(format!("There is no view '{id}'. The views are:\n{}", views(model)));

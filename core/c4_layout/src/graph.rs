@@ -658,6 +658,7 @@ impl Graph {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn order(&mut self) {
         let n = self.nodes.len();
         let mut up: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -815,6 +816,7 @@ impl Graph {
 
     // ---------------------------------------------------------- 4. place --
 
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn place_x(&mut self) {
         let n = self.nodes.len();
         let left_of = |c: usize| n + 2 * c;

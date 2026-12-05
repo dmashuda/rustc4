@@ -1,0 +1,14 @@
+# Lints beyond clippy's defaults, turned on in .bazelrc (clippy_flags).
+
+# A function longer than this does more than one thing: make it a list of
+# steps, each a function of its own (as `load`, `compute_view`,
+# `layout_with` and `layout_spaced` were). The ones still over are marked
+# `#[expect(clippy::too_many_lines)]` where they stand, which stops
+# compiling quietly the day one is cut down: take the mark off then.
+too-many-lines-threshold = 100
+
+# Layout is deterministic: nothing may depend on the order a hash map gives.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "its order is not the same twice; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "its order is not the same twice; use BTreeSet" },
+]

@@ -27,3 +27,10 @@ rust_test(
         "//examples:shop.c4",
     ],
 )
+
+# Every Rust file, for the check of how they are laid out.
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"], allow_empty = True),
+    visibility = ["//tools/lint:__pkg__"],
+)

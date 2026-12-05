@@ -792,6 +792,7 @@ impl Parser {
         Ok(())
     }
 
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn view_item(&mut self, view: &mut ViewDef) -> Res<()> {
         if matches!(self.peek(), Tok::Hash(_)) {
             self.tags(&mut view.tags);

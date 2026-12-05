@@ -81,6 +81,7 @@ const DESCRIBED: &[&str] = &["title", "description", "summary", "technology", "n
 
 /// What could be written at `at` in `text`, which is `file` as the editor
 /// has it. Nothing inside a comment or a string.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> Vec<Completion> {
     let all = lexemes(text);
     // Inside a comment or a string, or a path: nothing.

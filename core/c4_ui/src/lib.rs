@@ -401,6 +401,7 @@ impl C4Ui {
         self.screen()
     }
 
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     pub fn screen(&self) -> Screen {
         let model = &self.workspace.model;
         let showing = model.view_def(&self.view);
@@ -611,6 +612,7 @@ impl C4Ui {
         out
     }
 
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn details(&self) -> Option<Details> {
         let model = &self.workspace.model;
         let close = Item::new("details.close", "Close");

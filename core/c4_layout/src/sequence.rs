@@ -61,6 +61,7 @@ pub(crate) struct Lifeline {
 
 /// `nodes` are the participants, left to right; `edges` the steps, in order.
 /// `frames` are the blocks the steps are in, each before those inside it.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub(crate) fn layout(
     nodes: &[InNode],
     edges: &[InEdge],
