@@ -151,7 +151,8 @@ One Rust core, thin bindings, renderers that only draw.
 - **`variant sequence`** is the same steps laid out by
   `c4_layout/src/sequence.rs` instead of `graph.rs`: the steps' ends side
   by side in the order they first appear (no groups, nobody who only
-  stands by), a `Lifeline` down from each, one level line per step.
+  stands by: `ComputedView::taking_part`, the model's to say), a
+  `Lifeline` down from each, one level line per step.
   Lifelines are in the `Diagram`, drawn behind everything, and are not
   tapped or faded.
 - **An icon is a URL in the `Diagram`**, with the rectangle to draw it

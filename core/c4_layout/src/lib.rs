@@ -13,7 +13,7 @@ pub mod theme;
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, Direction, ViewEdge, ViewNode};
+use c4_model::{ComputedView, Direction, ViewEdge};
 
 pub use diagram::{
     Anchor, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Marker, Node, Point,
@@ -49,7 +49,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     let sequence = view.kind.is_sequence();
     let participants;
     let view = if sequence {
-        participants = taking_part(view);
+        participants = view.taking_part();
         &participants
     } else {
         view
@@ -136,20 +136,6 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         legend::put_over(&mut diagram, legend);
     }
     diagram
-}
-
-/// A sequence has only who takes part, side by side in the order they come
-/// into it: no groups, and nobody who only stands by.
-fn taking_part(view: &ComputedView) -> ComputedView {
-    let mut nodes: Vec<ViewNode> = Vec::new();
-    for end in view.edges.iter().flat_map(|e| [&e.source, &e.target]) {
-        if !nodes.iter().any(|n| n.id == *end)
-            && let Some(node) = view.nodes.iter().find(|n| n.id == *end)
-        {
-            nodes.push(ViewNode { parent: None, group: false, ..node.clone() });
-        }
-    }
-    ComputedView { nodes, ..view.clone() }
 }
 
 #[cfg(test)]

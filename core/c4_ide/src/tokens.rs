@@ -316,10 +316,6 @@ fn text_at(lines: &[&str], (line, col): (u32, u32)) -> String {
     lines.get(line as usize - 1).copied().unwrap_or_default().chars().skip(col as usize - 1).collect()
 }
 
-fn line_length(lines: &[&str], line: u32) -> u32 {
-    lines.get(line as usize - 1).copied().unwrap_or_default().trim_end_matches('\r').chars().count() as u32
-}
-
 /// A piece as one token per line it is on: an editor's tokens do not span
 /// lines.
 fn split(
@@ -332,7 +328,7 @@ fn split(
 ) {
     for line in start.0..=end.0 {
         let from = if line == start.0 { start.1 } else { 1 };
-        let to = if line == end.0 { end.1 } else { line_length(lines, line) + 1 };
+        let to = if line == end.0 { end.1 } else { crate::line_length(lines, line) + 1 };
         if to > from {
             out.push(Token { line, col: from, len: to - from, kind, declaration });
         }

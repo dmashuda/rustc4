@@ -28,3 +28,8 @@ pub use view::{ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, Vie
 pub fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
     style::parse_hex(value)
 }
+
+/// A count with the word for what is counted: `1 view`, `3 views`.
+pub fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}

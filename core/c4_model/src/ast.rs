@@ -417,3 +417,7 @@ pub enum RelExpr {
     /// `a -> b`
     Direct(ElementExpr, ElementExpr),
 }
+
+#[cfg(test)]
+#[path = "../tests/ast.rs"]
+mod tests;
