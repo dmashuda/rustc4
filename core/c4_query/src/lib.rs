@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{Model, Relation, plural};
+use c4_model::{Model, Relation, TreeKind, plural};
 
 /// Which way to follow relationships from an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,12 +96,7 @@ fn resolve(model: &Model, asked: &str) -> Result<usize, String> {
 
 /// What the model is, in a screenful: the place to start.
 pub fn overview(model: &Model) -> String {
-    let mut out = format!(
-        "{}, {}, {}.",
-        plural(model.elements.len(), "element", "elements"),
-        plural(model.relations.len(), "relationship", "relationships"),
-        plural(model.views.len(), "view", "views"),
-    );
+    let mut out = format!("{}.", model.counts().join(", "));
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     for el in &model.elements {
         *kinds.entry(el.kind.as_str()).or_default() += 1;
@@ -311,13 +306,8 @@ pub fn element(model: &Model, asked: &str) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join(", "),
     );
-    let views: Vec<String> = model
-        .views
-        .iter()
-        .filter(|v| !v.kind.is_deployment())
-        .filter(|v| model.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == el.fqn)))
-        .map(|v| v.id.clone())
-        .collect();
+    let views: Vec<String> =
+        model.views_showing(TreeKind::Logical, &el.fqn).into_iter().map(|v| v.id.clone()).collect();
     line("In views", views.join(", "));
 
     if !el.children.is_empty() {

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
-use c4_model::{Severity, Source, Workspace, plural};
+use c4_model::{Source, Workspace, plural};
 use c4_render::SvgOptions;
 
 mod lsp;
@@ -211,7 +211,7 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
     for diagnostic in &ws.diagnostics {
         let _ = writeln!(err, "{diagnostic}");
     }
-    let errors = ws.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+    let errors = ws.errors().count();
     if errors > 0 {
         let _ = writeln!(err, "{}", plural(errors, "error", "errors"));
     }
@@ -273,14 +273,7 @@ fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     if failed {
         return Ok(1);
     }
-    let m = &ws.model;
-    let _ = writeln!(
-        out,
-        "ok: {} elements, {} relationships, {} views",
-        m.elements.len(),
-        m.relations.len(),
-        m.views.len()
-    );
+    let _ = writeln!(out, "ok: {}", ws.model.counts().join(", "));
     Ok(0)
 }
 

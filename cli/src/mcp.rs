@@ -8,7 +8,7 @@
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use c4_model::{Severity, Source, Workspace};
+use c4_model::{Source, Workspace, plural};
 use c4_query::Direction;
 use serde_json::{Value, json};
 
@@ -29,13 +29,11 @@ pub fn answer(ws: &Workspace, question: &Question) -> Result<String, String> {
     match question {
         Question::Overview => {
             let mut text = c4_query::overview(model);
-            let errors = ws.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
-            if errors > 0 {
+            if let Some(first) = ws.errors().next() {
                 // Whoever reads the answers should know they may be missing something.
                 text.push_str(&format!(
-                    "\n\nNote: the sources have {errors} problem{}, so parts of the model may be missing. The first: {}",
-                    if errors == 1 { "" } else { "s" },
-                    ws.diagnostics.iter().find(|d| d.severity == Severity::Error).expect("counted")
+                    "\n\nNote: the sources have {}, so parts of the model may be missing. The first: {first}",
+                    plural(ws.errors().count(), "problem", "problems"),
                 ));
             }
             Ok(text)

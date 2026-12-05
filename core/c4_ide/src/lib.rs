@@ -340,9 +340,9 @@ fn element_card(whole: &Model, model: &Tree, i: usize) -> String {
     }
     parts.push(line);
     // The description is Markdown already.
-    let text = if el.description.is_empty() { &el.summary } else { &el.description };
+    let text = el.description_or_summary();
     if !text.is_empty() {
-        parts.push(text.clone());
+        parts.push(text.to_string());
     }
     let uses = model.relations.iter().filter(|r| r.source == i).count();
     let used = model.relations.iter().filter(|r| r.target == i).count();
