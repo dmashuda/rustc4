@@ -31,6 +31,7 @@ pub(crate) const LEGEND_COLUMNS: usize = 5;
 /// The legend for a view, over a drawing this wide: one entry for each
 /// different look that has a `notation`, boxes first, in the order they
 /// first appear. As wide as the drawing, in rows of about the same length.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) -> Option<Legend> {
     enum Sample<'a> {
         Node(&'a ViewNode),

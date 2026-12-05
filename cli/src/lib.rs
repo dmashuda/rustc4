@@ -222,6 +222,7 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
     errors > 0
 }
 
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let Some(command) = args.first() else {
         let _ = write!(err, "{USAGE}");

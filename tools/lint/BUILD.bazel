@@ -1,0 +1,30 @@
+load("@aspect_rules_js//js:defs.bzl", "js_test")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+
+# What clippy cannot say about the Rust here: where tests are written, and
+# how long a file may get. The rules are at the top of the test.
+CRATES = [
+    "//bindings/wasm",
+    "//cli",
+    "//core/c4_ide",
+    "//core/c4_layout",
+    "//core/c4_model",
+    "//core/c4_query",
+    "//core/c4_render",
+    "//core/c4_ui",
+]
+
+# One folder with every crate's Rust files, at their paths in the repository.
+copy_to_directory(
+    name = "sources",
+    srcs = ["%s:sources" % crate for crate in CRATES],
+    root_paths = ["."],
+)
+
+js_test(
+    name = "conventions_test",
+    size = "small",
+    args = ["$(rootpath :sources)"],
+    data = [":sources"],
+    entry_point = "conventions.test.mjs",
+)

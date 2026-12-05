@@ -303,6 +303,7 @@ impl Server {
 
     /// One message in; the messages to send back (a reply, notifications),
     /// and whether to stop.
+    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     pub fn handle(&mut self, message: &Value) -> (Vec<Value>, bool) {
         let params = &message["params"];
         let method = message["method"].as_str().unwrap_or_default();

@@ -38,6 +38,7 @@ pub(crate) fn line_of(line: Line) -> LineStyle {
 }
 
 /// One box where it was placed, or one group round what is in it.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub(crate) fn node(
     node: &ViewNode,
     mut rect: graph::Rect,

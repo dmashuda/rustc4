@@ -21,6 +21,14 @@ bazel build //editors/vscode:extension # the VS Code extension, unpacked
 After every change, `bazel test //...` must pass, Rust must be rustfmt-clean,
 and clippy must be quiet.
 
+Clippy is told more than its defaults (`.bazelrc`, `clippy.toml`): no
+function over 100 lines, no struct or function steered by several `bool`s,
+no `HashMap` or `HashSet`. A function over the limit becomes a list of
+steps; do not mark a new one `#[expect(clippy::too_many_lines)]`. The ones
+marked were there before the limit, and the mark comes off when one is cut
+down. `//tools/lint:conventions_test` (part of `bazel test //...`) holds
+where tests are written and how long a source file may be.
+
 A layout change cannot be judged from tests alone: export the examples as
 PNG and look at them. (`examples` holds separate models, so that command
 reports what more than one of them defines and exits 1; every view is

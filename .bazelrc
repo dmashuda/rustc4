@@ -10,6 +10,13 @@ test --test_output=errors
 # and apply with `bazel run @rules_rust//tools/rustfmt`.
 common --@rules_rust//rust/settings:rustfmt.toml=//:.rustfmt.toml
 
+# What clippy checks, beyond its defaults (and clippy.toml, for the numbers):
+# a function too long to be one thing, and a struct or a function that is
+# steered by several flags where a type would say what is meant. Any
+# warning fails the check.
+common --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+common --@rules_rust//rust/settings:clippy_flags=-Dwarnings,-Wclippy::too_many_lines,-Wclippy::struct_excessive_bools,-Wclippy::fn_params_excessive_bools
+
 # Pick up per-user overrides last.
 try-import %workspace%/user.bazelrc
 

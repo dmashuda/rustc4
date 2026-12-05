@@ -127,6 +127,7 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>) {
 }
 
 /// The same, and where the comments are: for coloring the source.
+#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, Vec<Comment>) {
     let mut comments = Vec::new();
     let chars: Vec<char> = text.chars().collect();

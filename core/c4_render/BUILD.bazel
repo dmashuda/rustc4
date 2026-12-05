@@ -20,3 +20,10 @@ rust_test(
     crate = ":c4_render",
     deps = ["//core/c4_model"],
 )
+
+# Every Rust file, for the check of how they are laid out.
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"], allow_empty = True),
+    visibility = ["//tools/lint:__pkg__"],
+)
