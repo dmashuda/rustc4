@@ -69,6 +69,9 @@ pub struct ViewEdge {
     pub tail: Arrow,
     /// In a dynamic view, which step this is (`3`, `3.1`); empty otherwise.
     pub step: String,
+    /// What a step says happens: what its label says after its number.
+    /// Empty for any other line, whose label is all it says.
+    pub title: String,
     /// What a step's `notes` say.
     pub notes: String,
     /// What a legend says a line that looks like this is; empty for none.
@@ -123,18 +126,53 @@ pub struct ViewFragment {
     pub sections: Vec<ViewSection>,
 }
 
+words! {
+    /// A part of a fragment that carries it on, by the word it starts with.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Branch {
+        Else = "else",
+        Catch = "catch",
+        Finally = "finally",
+    }
+}
+
+impl Branch {
+    /// The part a word starts; none for a word that starts a block, and
+    /// for a `when`, which says only when it happens.
+    pub(crate) fn of(word: StepWord) -> Option<Branch> {
+        match word {
+            StepWord::Else => Some(Branch::Else),
+            StepWord::Catch => Some(Branch::Catch),
+            StepWord::Finally => Some(Branch::Finally),
+            _ => None,
+        }
+    }
+}
+
 /// A run of steps in a fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewSection {
-    /// What part of its fragment it is: `else`, `catch`, `finally`, or
-    /// nothing for the first or only one, and for a `when`.
-    pub word: String,
+    /// What part of its fragment it is: `None` for the first or only one,
+    /// and for a `when`.
+    pub branch: Option<Branch>,
     /// When it happens, as written: `if not cached`.
     pub title: String,
     /// Its steps: from this one of [`ComputedView::edges`]...
     pub first: usize,
     /// ...up to, not including, this one.
     pub end: usize,
+}
+
+impl ViewSection {
+    /// A part with no word and nothing said of when: these steps.
+    pub(crate) fn plain(first: usize, end: usize) -> ViewSection {
+        ViewSection { branch: None, title: String::new(), first, end }
+    }
+
+    /// The word it starts with: `else`, `catch`, `finally`, or nothing.
+    pub fn word(&self) -> &'static str {
+        self.branch.map_or("", Branch::name)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -403,13 +441,7 @@ impl Model {
     /// around what its group included, as far as that is not already
     /// inside something else the view shows. In a deployment view a frame
     /// goes inside the node its members share instead.
-    fn framed(
-        &self,
-        c: &Computing,
-        shown: &[usize],
-        mut nodes: Vec<ViewNode>,
-        deployment: bool,
-    ) -> Vec<ViewNode> {
+    fn framed(&self, c: &Computing, shown: &[usize], mut nodes: Vec<ViewNode>) -> Vec<ViewNode> {
         if c.groups.is_empty() {
             return nodes;
         }
@@ -424,7 +456,7 @@ impl Model {
         for &i in shown {
             let Some(g) = c.group_of[i] else { continue };
             let around = near(i);
-            if !deployment && around.is_some() {
+            if !c.deployment && around.is_some() {
                 continue;
             }
             // One whose node is in the group too comes with that node.
@@ -536,7 +568,7 @@ impl Model {
         // Nodes, in the model's order (parents first).
         let shown: Vec<usize> = (0..c.model.elements.len()).filter(|&i| c.visible[i]).collect();
         let nodes = shown.iter().map(|&i| c.node(i, &rules, &shown)).collect();
-        let nodes = self.framed(&c, &shown, nodes, view.kind.is_deployment());
+        let nodes = self.framed(&c, &shown, nodes);
         // Lines: the steps of a dynamic view; of any other, the
         // relationships.
         let mut edges = c.steps();
@@ -570,7 +602,7 @@ fn said(words: &Option<String>, had: &mut String) {
 impl<'a> Computing<'a> {
     /// A view with nothing in it yet.
     fn new(whole: &'a Model, view: &'a View) -> Computing<'a> {
-        let tree = if view.kind.is_deployment() { &whole.deployment } else { &whole.logical };
+        let tree = whole.tree(view.kind.tree());
         Computing {
             whole,
             view,
@@ -589,13 +621,8 @@ impl<'a> Computing<'a> {
     }
 
     /// The nearest thing showing that `i` is or is in.
-    fn nearest_shown(&self, mut i: usize) -> Option<usize> {
-        loop {
-            if self.visible[i] {
-                return Some(i);
-            }
-            i = self.model.elements[i].parent?;
-        }
+    fn nearest_shown(&self, i: usize) -> Option<usize> {
+        std::iter::once(i).chain(self.model.ancestors(i)).find(|&at| self.visible[at])
     }
 
     /// Whether a line can go to a view: one there is, other than this one.
@@ -632,9 +659,7 @@ impl<'a> Computing<'a> {
             // A view is of an element: nothing is a view of a node.
             navigate_to: self
                 .whole
-                .views
-                .iter()
-                .chain(&self.whole.generated_views)
+                .all_views()
                 .filter(|_| !self.deployment)
                 .find(|v| v.of == Some(i) && v.id != self.view.id)
                 .map(|v| v.id.clone()),
@@ -674,8 +699,7 @@ impl<'a> Computing<'a> {
                     if step.source == step.target {
                         return rel.source == step.source && rel.target == step.target;
                     }
-                    tree.is_ancestor_or_self(step.source, rel.source)
-                        && tree.is_ancestor_or_self(step.target, rel.target)
+                    tree.joins(rel, step.source, step.target)
                 })
                 .collect();
             let RelationStyle { color, line, head, tail } = step.style.clone();
@@ -695,6 +719,7 @@ impl<'a> Computing<'a> {
                 head,
                 tail,
                 step: step.number.clone(),
+                title: step.title.clone(),
                 notes: step.notes.clone(),
                 notation: step.notation.clone(),
                 navigate_to: step.navigate_to.clone().filter(|id| self.goes(id)),
@@ -836,8 +861,7 @@ impl<'a> Computing<'a> {
             let inside = model.elements[i].children.iter().filter(|&&c| holds_shown(c)).count();
             let beside = match model.elements[i].parent {
                 Some(p) => model.elements[p].children.iter().any(|&s| s != i && holds_shown(s)),
-                None => (0..model.elements.len())
-                    .any(|s| s != i && model.elements[s].parent.is_none() && holds_shown(s)),
+                None => model.roots().any(|s| s != i && holds_shown(s)),
             };
             self.visible[i] = inside >= 2 || (inside == 1 && beside);
         }
@@ -862,7 +886,8 @@ impl<'a> Computing<'a> {
                 // unless that is one instance and nothing else.
                 None if self.deployment => {
                     let mut out = Vec::new();
-                    for (i, el) in model.elements.iter().enumerate().filter(|(_, e)| e.parent.is_none()) {
+                    for i in model.roots() {
+                        let el = &model.elements[i];
                         out.push(i);
                         let one_instance =
                             matches!(el.children[..], [c] if model.elements[c].instance_of.is_some());
@@ -872,7 +897,7 @@ impl<'a> Computing<'a> {
                     }
                     out
                 }
-                None => (0..model.elements.len()).filter(|&i| model.elements[i].parent.is_none()).collect(),
+                None => model.roots().collect(),
             },
             ElementExpr::Ref(r) => self.find(r).into_iter().collect(),
             ElementExpr::Children(r) => {
@@ -932,13 +957,9 @@ impl<'a> Computing<'a> {
             if model.is_ancestor(other, x) {
                 continue;
             }
-            let mut top = other;
-            while let Some(p) = model.elements[top].parent {
-                if model.is_ancestor(p, x) {
-                    break;
-                }
-                top = p;
-            }
+            // The outermost thing around it that is not around `x` too.
+            let top =
+                model.ancestors(other).take_while(|&p| !model.is_ancestor(p, x)).last().unwrap_or(other);
             let already = (0..model.elements.len()).any(|i| {
                 self.visible[i]
                     && (model.is_ancestor_or_self(top, i) || model.is_ancestor(i, top))
@@ -1011,12 +1032,8 @@ impl<'a> Computing<'a> {
                         for &s in &from {
                             for &t in &to {
                                 let model = self.model;
-                                let joins = |a: usize, b: usize, r: &Relation| {
-                                    model.is_ancestor_or_self(a, r.source)
-                                        && model.is_ancestor_or_self(b, r.target)
-                                };
                                 let related = model.relations.iter().any(|r| {
-                                    (joins(s, t, r) || (r.both && joins(t, s, r)))
+                                    (model.joins(r, s, t) || (r.both && model.joins(r, t, s)))
                                         && cond.is_none_or(|cond| self.relation_holds(cond, r))
                                 });
                                 if related && s != t {
@@ -1087,9 +1104,7 @@ impl<'a> Computing<'a> {
     /// For a relationship filter, `*` means anything at all.
     fn filter_elements(&self, expr: &ElementExpr) -> Vec<usize> {
         match expr {
-            ElementExpr::Wildcard => {
-                (0..self.model.elements.len()).filter(|&i| self.model.elements[i].parent.is_none()).collect()
-            }
+            ElementExpr::Wildcard => self.model.roots().collect(),
             _ => self.elements(expr),
         }
     }

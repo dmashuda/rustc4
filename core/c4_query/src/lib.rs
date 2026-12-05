@@ -48,24 +48,11 @@ fn brief(text: &str) -> String {
     }
 }
 
-fn depth(model: &Model, mut i: usize) -> usize {
-    let mut d = 0;
-    while let Some(p) = model.elements[i].parent {
-        d += 1;
-        i = p;
-    }
-    d
-}
-
 /// The element around `i` that is `level` deep, or `i` itself if it is no
 /// deeper than that.
-fn unit(model: &Model, mut i: usize, level: usize) -> usize {
-    let mut d = depth(model, i);
-    while d > level {
-        i = model.elements[i].parent.expect("deeper than zero has a parent");
-        d -= 1;
-    }
-    i
+fn unit(model: &Model, i: usize, level: usize) -> usize {
+    let above = model.depth(i).saturating_sub(level);
+    std::iter::once(i).chain(model.ancestors(i)).nth(above).expect("as many around it as it is deep")
 }
 
 /// What a relationship says, beyond its two ends.
@@ -125,8 +112,8 @@ pub fn overview(model: &Model) -> String {
         let list: Vec<String> = kinds.iter().map(|(kind, n)| format!("{kind} {n}")).collect();
         out.push_str(&format!("\nKinds: {}.", list.join(", ")));
     }
-    let top: Vec<String> = (0..model.elements.len())
-        .filter(|&i| model.elements[i].parent.is_none())
+    let top: Vec<String> = model
+        .roots()
         .map(|i| {
             let el = &model.elements[i];
             let inside = (0..model.elements.len()).filter(|&j| model.is_ancestor(i, j)).count();
@@ -397,7 +384,7 @@ pub fn neighbors(
     depth_limit: usize,
 ) -> Result<String, String> {
     let start = resolve(model, asked)?;
-    let level = depth(model, start);
+    let level = model.depth(start);
     let depth_limit = depth_limit.clamp(1, 10);
     let mut out = name(model, start);
     let ways: &[(bool, &str, &str)] = match direction {
@@ -462,7 +449,7 @@ pub fn path(model: &Model, from: &str, to: &str) -> Result<String, String> {
         ));
     }
     let search = |start: usize, goal: usize| -> Option<Vec<(usize, usize)>> {
-        let level = depth(model, start);
+        let level = model.depth(start);
         // For each element reached: where from, and by which relationship.
         let mut came: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         let mut queue = std::collections::VecDeque::from([start]);
@@ -632,10 +619,9 @@ fn box_line(model: &Model, view: &c4_model::ComputedView, node: &c4_model::ViewN
 /// A step of a dynamic view, the `at`th of its lines: it says for itself
 /// what happens, and then what blocks it is written in.
 fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge) -> String {
-    let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
     let mut line = format!("- {}. {} -> {}", edge.step, edge.source, edge.target);
-    if !said.is_empty() {
-        line.push_str(&format!(": {said}"));
+    if !edge.title.is_empty() {
+        line.push_str(&format!(": {}", edge.title));
     }
     if !edge.technology.is_empty() {
         line.push_str(&format!(" [{}]", edge.technology));
@@ -653,7 +639,7 @@ fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge
         .filter_map(|f| {
             let part = f.sections.iter().find(|s| s.first <= at && at < s.end)?;
             let mut said = f.kind.name().to_string();
-            for more in [part.word.clone(), part.title.clone()] {
+            for more in [part.word(), part.title.as_str()] {
                 if !more.is_empty() {
                     said.push_str(&format!(" {more}"));
                 }

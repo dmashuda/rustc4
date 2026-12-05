@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::ast::{self, Ref};
 use crate::lexer::Span;
-use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, Tree, Workspace};
+use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, TreeKind, Workspace};
 use crate::parser;
 
 mod files;
@@ -16,39 +16,6 @@ mod tree;
 mod views;
 
 use specification::{KindSpec, RelKindSpec};
-
-/// Which of the model's two trees: the elements, or the deployment model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TreeKind {
-    Logical,
-    Deployment,
-}
-
-impl TreeKind {
-    /// What is in it, to whoever wrote it.
-    fn noun(self) -> &'static str {
-        match self {
-            TreeKind::Logical => "element",
-            TreeKind::Deployment => "deployment node",
-        }
-    }
-
-    /// What a name that means the thing at `index` of it means.
-    fn target(self, index: usize) -> Target {
-        match self {
-            TreeKind::Logical => Target::Element(index),
-            TreeKind::Deployment => Target::Node(index),
-        }
-    }
-
-    /// What a name that means a kind of what is in it means.
-    fn kind_target(self, name: &str) -> Target {
-        match self {
-            TreeKind::Logical => Target::Kind(name.to_string()),
-            TreeKind::Deployment => Target::NodeKind(name.to_string()),
-        }
-    }
-}
 
 /// Where something is written, which is where the names in it are looked
 /// for from: in one of the trees, inside one of the things in it or at the
@@ -69,22 +36,6 @@ impl Scope {
     /// Inside the thing at `index`, of the same tree.
     fn within(self, index: usize) -> Scope {
         Scope { inside: Some(index), ..self }
-    }
-}
-
-impl Model {
-    fn tree(&self, kind: TreeKind) -> &Tree {
-        match kind {
-            TreeKind::Logical => &self.logical,
-            TreeKind::Deployment => &self.deployment,
-        }
-    }
-
-    fn tree_mut(&mut self, kind: TreeKind) -> &mut Tree {
-        match kind {
-            TreeKind::Logical => &mut self.logical,
-            TreeKind::Deployment => &mut self.deployment,
-        }
     }
 }
 

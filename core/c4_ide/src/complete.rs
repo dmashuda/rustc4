@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use c4_model::{
     Arrow, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Shape, Size, THEME_COLORS, Tree,
-    Workspace, lexemes,
+    TreeKind, Workspace, lexemes,
 };
 
 /// What a suggestion is, for an editor's icon beside it.
@@ -97,7 +97,8 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
     let stack = blocks(text, &before);
     let block = stack.last().copied();
     let deployed = stack.iter().any(|b| matches!(b, Block::Deployment | Block::DeploymentViewBody));
-    let tree = if deployed { &model.deployment } else { &model.logical };
+    let of = if deployed { TreeKind::Deployment } else { TreeKind::Logical };
+    let tree = model.tree(of);
     // What is before the place in its own statement.
     let from = before
         .iter()
@@ -167,7 +168,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
             if prev == Some("is") {
                 out.words(&["not"], CompletionKind::Keyword);
             }
-            out.kinds(deployed);
+            out.kinds(of);
             out.relation_kinds();
         }
         Some("tag") if block != Some(Block::Specification) => out.words(&["is"], CompletionKind::Keyword),
@@ -372,9 +373,9 @@ impl Out<'_> {
     /// After `name =`: what kind it is.
     fn named(&mut self, block: Option<Block>) {
         match block {
-            Some(Block::Model | Block::ElementBody) => self.kinds(false),
+            Some(Block::Model | Block::ElementBody) => self.kinds(TreeKind::Logical),
             Some(Block::Deployment | Block::NodeBody) => {
-                self.kinds(true);
+                self.kinds(TreeKind::Deployment);
                 self.words(&["instanceOf"], CompletionKind::Keyword);
             }
             _ => {}
@@ -396,7 +397,7 @@ impl Out<'_> {
             }
             Some(Block::Model) => {
                 self.words(&["extend"], CompletionKind::Keyword);
-                self.kinds(false);
+                self.kinds(TreeKind::Logical);
                 self.elements(tree);
             }
             Some(Block::ElementBody) => {
@@ -406,19 +407,19 @@ impl Out<'_> {
                     CompletionKind::Property,
                 );
                 self.words(&["this", "it"], CompletionKind::Keyword);
-                self.kinds(false);
+                self.kinds(TreeKind::Logical);
                 self.elements(tree);
             }
             Some(Block::Deployment) => {
                 self.words(&["extend"], CompletionKind::Keyword);
-                self.kinds(true);
+                self.kinds(TreeKind::Deployment);
                 self.elements(tree);
             }
             Some(Block::NodeBody) => {
                 self.words(DESCRIBED, CompletionKind::Property);
                 self.words(&["link", "icon", "metadata", "style"], CompletionKind::Property);
                 self.words(&["instanceOf"], CompletionKind::Keyword);
-                self.kinds(true);
+                self.kinds(TreeKind::Deployment);
                 self.elements(tree);
             }
             Some(Block::RelationBody) => {
@@ -513,12 +514,12 @@ impl Out<'_> {
         }
     }
 
-    fn kinds(&mut self, node: bool) {
+    /// The kinds of what a tree holds.
+    fn kinds(&mut self, of: TreeKind) {
         let model = self.model;
-        let (kinds, what) =
-            if node { (&model.node_kinds, "deployment node kind") } else { (&model.kinds, "element kind") };
-        for (name, kind) in kinds {
-            let detail = if kind.notation.is_empty() { what.to_string() } else { kind.notation.clone() };
+        for (name, kind) in model.kinds_of(of) {
+            let detail =
+                if kind.notation.is_empty() { format!("{} kind", of.noun()) } else { kind.notation.clone() };
             self.add(name, CompletionKind::Kind, detail);
         }
     }

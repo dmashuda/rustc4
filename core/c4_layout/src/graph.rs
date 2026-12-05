@@ -195,7 +195,7 @@ pub(crate) fn layout_spaced(
         return Output { nodes: Vec::new(), edges: Vec::new(), width: 2.0 * MARGIN, height: 2.0 * MARGIN };
     }
     let (mut g, inputs) = Graph::build(nodes, edges, direction, rank_gap, node_gap);
-    g.rank_together(ranks, &inputs.node_of);
+    g.rank_together(ranks, &inputs.placed);
     g.break_cycles();
     g.rank();
     g.across(edges, horizontal);

@@ -99,16 +99,8 @@ impl Builder<'_> {
                     tags: def.tags.clone(),
                     origin: self.origin(def.span, def.span.line),
                 };
-                match tree {
-                    TreeKind::Logical => {
-                        self.model.kinds.insert(def.name.clone(), kind);
-                        self.kinds.insert(def.name.clone(), spec);
-                    }
-                    TreeKind::Deployment => {
-                        self.model.node_kinds.insert(def.name.clone(), kind);
-                        self.node_kinds.insert(def.name.clone(), spec);
-                    }
-                }
+                self.model.kinds_of_mut(tree).insert(def.name.clone(), kind);
+                self.specs_mut(tree).insert(def.name.clone(), spec);
             }
         }
         self.references.push(Reference {
@@ -154,6 +146,13 @@ impl Builder<'_> {
         match tree {
             TreeKind::Logical => &self.kinds,
             TreeKind::Deployment => &self.node_kinds,
+        }
+    }
+
+    fn specs_mut(&mut self, tree: TreeKind) -> &mut BTreeMap<String, KindSpec> {
+        match tree {
+            TreeKind::Logical => &mut self.kinds,
+            TreeKind::Deployment => &mut self.node_kinds,
         }
     }
 }

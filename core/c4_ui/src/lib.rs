@@ -31,6 +31,33 @@ use c4_layout::Diagram;
 use c4_model::{Severity, Source, Workspace, plural};
 use serde::Serialize;
 
+/// What is selected: a box or a line of the diagram showing, by its id
+/// there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Selection {
+    Nothing,
+    Node(String),
+    Edge(String),
+}
+
+impl Selection {
+    /// As a tap reported it; empty for nothing.
+    fn id(&self) -> String {
+        match self {
+            Selection::Nothing => String::new(),
+            Selection::Node(fqn) => format!("node.{fqn}"),
+            Selection::Edge(id) => format!("edge.{id}"),
+        }
+    }
+}
+
+/// A box of a diagram and whatever it is drawn inside, the nearest first.
+fn with_around<'a>(diagram: &'a Diagram, id: &'a str) -> impl Iterator<Item = &'a str> {
+    std::iter::successors(Some(id), |at| {
+        diagram.nodes.iter().find(|n| n.id == *at).and_then(|n| n.parent.as_deref())
+    })
+}
+
 /// Something to tap. `hint` says what it does, for a tooltip or a screen
 /// reader, when `text` alone does not.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -198,7 +225,7 @@ pub struct C4Ui {
     view: String,
     /// Views shown before this one, most recent last.
     history: Vec<String>,
-    selected: String,
+    selected: Selection,
     file: usize,
     diagram: Option<Diagram>,
     /// Whether the legend is wanted, and whether this view would have one.
@@ -216,7 +243,7 @@ impl C4Ui {
             editable,
             view: String::new(),
             history: Vec::new(),
-            selected: String::new(),
+            selected: Selection::Nothing,
             file: 0,
             diagram: None,
             legend: true,
@@ -254,13 +281,13 @@ impl C4Ui {
 
     fn drop_stale_selection(&mut self) {
         let model = self.workspace.model.tree_of(&self.view);
-        let still_there = match self.selected.split_once('.') {
-            Some(("node", fqn)) => model.element(fqn).is_some(),
-            Some(("edge", id)) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == id)),
-            _ => false,
+        let still_there = match &self.selected {
+            Selection::Node(fqn) => model.element(fqn).is_some(),
+            Selection::Edge(id) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == *id)),
+            Selection::Nothing => false,
         };
         if !still_there {
-            self.selected.clear();
+            self.selected = Selection::Nothing;
         }
     }
 
@@ -278,12 +305,14 @@ impl C4Ui {
         self.view = view.to_string();
         self.layout();
         // An element stays selected if the new view shows it too.
-        let keeps = match self.selected.split_once('.') {
-            Some(("node", fqn)) => self.diagram.as_ref().is_some_and(|d| d.nodes.iter().any(|n| n.id == fqn)),
-            _ => false,
+        let keeps = match &self.selected {
+            Selection::Node(fqn) => {
+                self.diagram.as_ref().is_some_and(|d| d.nodes.iter().any(|n| n.id == *fqn))
+            }
+            Selection::Edge(_) | Selection::Nothing => false,
         };
         if !keeps {
-            self.selected.clear();
+            self.selected = Selection::Nothing;
         }
     }
 
@@ -316,7 +345,7 @@ impl C4Ui {
             Some(("view", view)) => self.show(view),
             Some(("node", fqn)) => {
                 if self.workspace.model.tree_of(&self.view).element(fqn).is_some() {
-                    self.selected = id.to_string();
+                    self.selected = Selection::Node(fqn.to_string());
                 }
             }
             Some(("open", fqn)) => {
@@ -332,10 +361,10 @@ impl C4Ui {
             }
             Some(("edge", edge)) => {
                 if self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == edge)) {
-                    self.selected = id.to_string();
+                    self.selected = Selection::Edge(edge.to_string());
                 }
             }
-            Some(("details", "close")) => self.selected.clear(),
+            Some(("details", "close")) => self.selected = Selection::Nothing,
             None if id == "legend" => {
                 self.legend = !self.legend;
                 self.layout();
@@ -357,7 +386,7 @@ impl C4Ui {
                     self.file = n;
                 }
             }
-            None if id == "canvas" => self.selected.clear(),
+            None if id == "canvas" => self.selected = Selection::Nothing,
             None if id == "back" => {
                 if let Some(view) = self.history.pop() {
                     self.view = view;
@@ -425,7 +454,7 @@ impl C4Ui {
             legend: self.legend_item(),
             diagram: self.diagram.clone(),
             empty: self.empty(errors),
-            selected: self.selected.clone(),
+            selected: self.selected.id(),
             related: self.related(),
             details: self.details(),
             exports: self.exports(),
@@ -550,24 +579,13 @@ impl C4Ui {
     fn related(&self) -> Vec<String> {
         let Some(diagram) = &self.diagram else { return Vec::new() };
         let mut out = Vec::new();
-        match self.selected.split_once('.') {
-            Some(("node", fqn)) => {
-                let parent =
-                    |id: &str| diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref());
+        match &self.selected {
+            Selection::Node(fqn) => {
                 // The element, and whatever is drawn inside it: what it is
                 // around, which a name does not say (a view's `group` is
                 // around things it shares no name with).
-                let inside = |id: &str| {
-                    let mut at = Some(id);
-                    while let Some(here) = at {
-                        if here == fqn {
-                            return true;
-                        }
-                        at = parent(here);
-                    }
-                    false
-                };
-                if !diagram.nodes.iter().any(|n| n.id == fqn) {
+                let inside = |id: &str| with_around(diagram, id).any(|at| at == fqn);
+                if !diagram.nodes.iter().any(|n| n.id == *fqn) {
                     return out;
                 }
                 let mut nodes: Vec<&str> =
@@ -586,56 +604,34 @@ impl C4Ui {
                 // a member that is not: what it is in, and the frame of
                 // a view's `group` around that.
                 for node in &diagram.nodes {
-                    let around = |id: &&str| {
-                        let mut at = parent(id);
-                        while let Some(p) = at {
-                            if p == node.id {
-                                return true;
-                            }
-                            at = parent(p);
-                        }
-                        false
-                    };
-                    if nodes.contains(&node.id.as_str()) || nodes.iter().any(around) {
+                    if nodes.iter().any(|id| with_around(diagram, id).any(|at| at == node.id)) {
                         out.push(format!("node.{}", node.id));
                     }
                 }
             }
-            Some(("edge", id)) => {
-                if let Some(edge) = diagram.edges.iter().find(|e| e.id == id) {
+            Selection::Edge(id) => {
+                if let Some(edge) = diagram.edges.iter().find(|e| e.id == *id) {
                     out.push(format!("edge.{}", edge.id));
-                    let parent = |id: &str| {
-                        diagram.nodes.iter().find(|n| n.id == id).and_then(|n| n.parent.as_deref())
-                    };
                     for node in &diagram.nodes {
                         // An end, or anything around it: a view's
                         // `group` too.
-                        let holds = |end: &str| {
-                            let mut at = Some(end);
-                            while let Some(id) = at {
-                                if id == node.id {
-                                    return true;
-                                }
-                                at = parent(id);
-                            }
-                            false
-                        };
+                        let holds = |end: &str| with_around(diagram, end).any(|at| at == node.id);
                         if holds(&edge.source) || holds(&edge.target) {
                             out.push(format!("node.{}", node.id));
                         }
                     }
                 }
             }
-            _ => {}
+            Selection::Nothing => {}
         }
         out
     }
 
     fn details(&self) -> Option<Details> {
-        match self.selected.split_once('.')? {
-            ("node", fqn) => self.node_details(fqn),
-            ("edge", id) => self.edge_details(id),
-            _ => None,
+        match &self.selected {
+            Selection::Node(fqn) => self.node_details(fqn),
+            Selection::Edge(id) => self.edge_details(id),
+            Selection::Nothing => None,
         }
     }
 
@@ -750,8 +746,8 @@ impl C4Ui {
         let (subtitle, description) = if edge.step.is_empty() {
             (plural(rows.len(), "relationship", "relationships"), String::new())
         } else {
-            let said = edge.label.split_once(". ").map(|(_, title)| title).unwrap_or_default();
-            let text: Vec<&str> = [said, edge.notes.as_str()].into_iter().filter(|t| !t.is_empty()).collect();
+            let text: Vec<&str> =
+                [edge.title.as_str(), edge.notes.as_str()].into_iter().filter(|t| !t.is_empty()).collect();
             (format!("Step {}", edge.step), text.join("\n\n"))
         };
         // Every link of every relationship the line stands for, once.

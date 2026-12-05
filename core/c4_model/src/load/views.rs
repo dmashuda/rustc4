@@ -5,7 +5,7 @@ use crate::ast::{self, GlobalKind, StepWord, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::model::{Severity, Step, View};
 use crate::style::RelationStyle;
-use crate::view::{FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
+use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
 use super::{Builder, Scope, TreeKind, tidy};
 
@@ -188,8 +188,7 @@ impl Builder<'_> {
                 );
             }
         }
-        let tree = if def.kind.is_deployment() { TreeKind::Deployment } else { TreeKind::Logical };
-        let scope = Scope { tree, inside: self.model.views[at].of };
+        let scope = Scope { tree: def.kind.tree(), inside: self.model.views[at].of };
         let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, scope)).collect();
         let view = &mut self.model.views[at];
         view.shared = shared.to_vec();
@@ -224,12 +223,7 @@ impl Builder<'_> {
                     // Still drawn, as a part of the `alt` with no name.
                     if let Some(alt) = alt {
                         self.error(def.span, ONLY_BRANCHES.into());
-                        fragments[alt].sections.push(ViewSection {
-                            word: String::new(),
-                            title: String::new(),
-                            first: from,
-                            end: steps.len(),
-                        });
+                        fragments[alt].sections.push(ViewSection::plain(from, steps.len()));
                     }
                     continue;
                 }
@@ -237,21 +231,17 @@ impl Builder<'_> {
             };
             let word = block.word;
             let title = tidy(block.title.as_deref().unwrap_or_default());
-            let section = |word: &str| ViewSection {
-                word: word.to_string(),
-                title: title.clone(),
-                first: from,
-                end: from,
-            };
+            let section =
+                || ViewSection { branch: Branch::of(word), title: title.clone(), first: from, end: from };
             // Where its steps go: a part of the block it is in or follows,
             // or a block of its own.
             let (fragment, own) = match (word, alt, trying) {
                 (StepWord::When | StepWord::Else, Some(alt), _) => {
-                    fragments[alt].sections.push(section(if word == StepWord::Else { "else" } else { "" }));
+                    fragments[alt].sections.push(section());
                     (alt, false)
                 }
                 (StepWord::Catch | StepWord::Finally, None, Some(tried)) => {
-                    fragments[tried].sections.push(section(word.name()));
+                    fragments[tried].sections.push(section());
                     (tried, false)
                 }
                 _ => {
@@ -275,7 +265,9 @@ impl Builder<'_> {
                     // sometimes happen, which is what it means.
                     let kind = FragmentKind::of(word).unwrap_or(FragmentKind::Opt);
                     // An `alt` has only its branches' parts.
-                    let sections = if kind == FragmentKind::Alt { Vec::new() } else { vec![section("")] };
+                    // A branch astray starts the block it is drawn as: no word.
+                    let first = ViewSection { branch: None, ..section() };
+                    let sections = if kind == FragmentKind::Alt { Vec::new() } else { vec![first] };
                     fragments.push(ViewFragment { kind, depth, sections });
                     (fragments.len() - 1, true)
                 }
@@ -304,12 +296,7 @@ impl Builder<'_> {
             }
             // Something astray in an `alt` is a part of it all the same.
             if own && let Some(alt) = alt {
-                fragments[alt].sections.push(ViewSection {
-                    word: String::new(),
-                    title: String::new(),
-                    first: from,
-                    end: steps.len(),
-                });
+                fragments[alt].sections.push(ViewSection::plain(from, steps.len()));
             }
         }
     }
@@ -332,10 +319,11 @@ impl Builder<'_> {
                 let exact = self.model.relations.iter().find(|r| r.source == source && r.target == target);
                 // Nothing inside an element speaks for a step it takes alone.
                 exact.or_else(|| {
-                    self.model.relations.iter().filter(|_| source != target).find(|r| {
-                        self.model.is_ancestor_or_self(source, r.source)
-                            && self.model.is_ancestor_or_self(target, r.target)
-                    })
+                    self.model
+                        .relations
+                        .iter()
+                        .filter(|_| source != target)
+                        .find(|r| self.model.joins(r, source, target))
                 })
             })
             .flatten();

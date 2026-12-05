@@ -92,11 +92,8 @@ impl Builder<'_> {
 
     fn element(&mut self, def: &ElementDef, scope: Scope) {
         let (tree, parent) = (scope.tree, scope.inside);
-        let fqn = match parent {
-            Some(p) => format!("{}.{}", self.model.tree(tree).elements[p].fqn, def.name),
-            None => def.name.clone(),
-        };
-        if self.model.tree(tree).by_fqn.contains_key(&fqn) {
+        let fqn = self.model.tree(tree).name_in(parent, &def.name);
+        if self.model.tree(tree).index_of(&fqn).is_some() {
             let what = tree.noun();
             let hint = match &def.instance_of {
                 Some(of) if of.spans.last() == Some(&def.span) => {
@@ -123,10 +120,7 @@ impl Builder<'_> {
             None => {
                 let known: Vec<_> = specs.keys().cloned().collect();
                 // What it is called, and how its kind is specified.
-                let (what, word) = match tree {
-                    TreeKind::Logical => (tree.noun(), "element"),
-                    TreeKind::Deployment => (tree.noun(), "deploymentNode"),
-                };
+                let (what, word) = (tree.noun(), tree.kind_word());
                 let hint = if known.is_empty() {
                     format!("Add it: specification {{ {word} {} }}.", def.kind)
                 } else {
@@ -311,12 +305,9 @@ impl Builder<'_> {
             .collect();
         // How deep the innermost node around both is.
         let together = |a: usize, b: usize| {
-            let around = |mut i: usize| {
-                let mut chain = Vec::new();
-                while let Some(p) = deployment.elements[i].parent {
-                    chain.push(p);
-                    i = p;
-                }
+            // What is around each, the outermost first.
+            let around = |i: usize| {
+                let mut chain: Vec<usize> = deployment.ancestors(i).collect();
                 chain.reverse();
                 chain
             };
@@ -358,12 +349,8 @@ impl Builder<'_> {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    let fqn = match scope.inside {
-                        Some(p) => format!("{}.{}", self.model.tree(scope.tree).elements[p].fqn, def.name),
-                        None => def.name.clone(),
-                    };
                     // A duplicate was reported and dropped, and its body with it.
-                    if let Some(&i) = self.model.tree(scope.tree).by_fqn.get(&fqn) {
+                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
                         self.relations(&def.items, scope.within(i));
                     }
                 }
@@ -463,11 +450,7 @@ impl Builder<'_> {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    let fqn = match scope.inside {
-                        Some(p) => format!("{}.{}", self.model.tree(scope.tree).elements[p].fqn, def.name),
-                        None => def.name.clone(),
-                    };
-                    if let Some(&i) = self.model.tree(scope.tree).by_fqn.get(&fqn) {
+                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
                         self.extend_relations(&def.items, scope.within(i));
                     }
                 }

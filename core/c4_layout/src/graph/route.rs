@@ -4,7 +4,7 @@
 
 use c4_model::Direction;
 
-use super::build::Inputs;
+use super::build::{Inputs, Placed};
 use super::{
     CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, Graph, InEdge, Kind, LABEL_GAP, LOOP, MARGIN, Output, Rect, Route,
     STUB,
@@ -194,17 +194,21 @@ impl<'a> Router<'a> {
 impl Graph {
     /// Where each input node is: a box, or a group's border.
     pub(super) fn rects(&self, inputs: &Inputs, turn: Turn) -> Vec<Rect> {
-        let mut out_nodes: Vec<Rect> = Vec::with_capacity(inputs.node_of.len());
-        for i in 0..inputs.node_of.len() {
-            out_nodes.push(if inputs.node_of[i] != usize::MAX {
-                let n = &self.nodes[inputs.node_of[i]];
-                turn.rect(n.x - n.wl, n.y - n.h / 2.0, n.x + n.wr - inputs.room[i], n.y + n.h / 2.0)
-            } else {
-                let c = &self.clusters[inputs.cluster_of[i]];
-                turn.rect(c.left, c.top, c.right, c.bottom)
-            });
-        }
-        out_nodes
+        inputs
+            .placed
+            .iter()
+            .zip(&inputs.room)
+            .map(|(placed, room)| match *placed {
+                Placed::Box(node) => {
+                    let n = &self.nodes[node];
+                    turn.rect(n.x - n.wl, n.y - n.h / 2.0, n.x + n.wr - room, n.y + n.h / 2.0)
+                }
+                Placed::Group(cluster) => {
+                    let c = &self.clusters[cluster];
+                    turn.rect(c.left, c.top, c.right, c.bottom)
+                }
+            })
+            .collect()
     }
 
     /// The route of each input edge that is not a loop; `bands` are the top
@@ -314,12 +318,15 @@ impl Graph {
             let edge = &edges[input];
             let on_box = inputs.loops.iter().filter(|&&j| edges[j].source == edge.source).count();
             let nth = inputs.loops[..k].iter().filter(|&&j| edges[j].source == edge.source).count();
-            let (right, top, h) = if inputs.node_of[edge.source] != usize::MAX {
-                let n = &self.nodes[inputs.node_of[edge.source]];
-                (n.x + n.wr - inputs.room[edge.source], n.y - n.h / 2.0, n.h)
-            } else {
-                let c = &self.clusters[inputs.cluster_of[edge.source]];
-                (c.right, c.top, c.bottom - c.top)
+            let (right, top, h) = match inputs.placed[edge.source] {
+                Placed::Box(node) => {
+                    let n = &self.nodes[node];
+                    (n.x + n.wr - inputs.room[edge.source], n.y - n.h / 2.0, n.h)
+                }
+                Placed::Group(cluster) => {
+                    let c = &self.clusters[cluster];
+                    (c.right, c.top, c.bottom - c.top)
+                }
             };
             let slice = h / on_box as f64;
             let middle = top + slice * (nth as f64 + 0.5);

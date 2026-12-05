@@ -8,12 +8,35 @@ use super::{
     NODE_SEP, RANK_SEP, ROOT,
 };
 
+/// What an input node became.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Placed {
+    /// A box: this one of the graph's nodes.
+    Box(usize),
+    /// A group: this one of its clusters.
+    Group(usize),
+}
+
+impl Placed {
+    fn as_box(self) -> Option<usize> {
+        match self {
+            Placed::Box(node) => Some(node),
+            Placed::Group(_) => None,
+        }
+    }
+
+    fn as_group(self) -> Option<usize> {
+        match self {
+            Placed::Group(cluster) => Some(cluster),
+            Placed::Box(_) => None,
+        }
+    }
+}
+
 /// Where what came in went.
 pub(super) struct Inputs {
-    /// For each input node: its cluster (a group) or its node (a box), and
-    /// `usize::MAX` for the other.
-    pub(super) cluster_of: Vec<usize>,
-    pub(super) node_of: Vec<usize>,
+    /// For each input node.
+    pub(super) placed: Vec<Placed>,
     /// The input edges from a box to itself.
     pub(super) loops: Vec<usize>,
     /// How much further each input box reaches to the side, for its loops.
@@ -66,21 +89,21 @@ impl Graph {
             // Turned: the title's side becomes the left.
             Direction::LeftRight | Direction::RightLeft => [GROUP_PAD_TITLE, GROUP_PAD, GROUP_PAD, GROUP_PAD],
         };
-        // For each input node: its cluster (a group) or its node (a box).
-        let mut cluster_of = vec![usize::MAX; nodes.len()];
-        let mut node_of = vec![usize::MAX; nodes.len()];
-        for (i, input) in nodes.iter().enumerate() {
-            let parent = input.parent.map(|p| cluster_of[p]).filter(|&c| c != usize::MAX).unwrap_or(ROOT);
-            if input.group {
+        // Parents come before what is in them.
+        let mut placed: Vec<Placed> = Vec::with_capacity(nodes.len());
+        for input in nodes {
+            let around = input.parent.and_then(|p| placed.get(p)).and_then(|p| p.as_group());
+            let parent = around.unwrap_or(ROOT);
+            placed.push(if input.group {
                 let index = g.clusters.len();
                 let min_w = if horizontal { 0.0 } else { input.w };
                 g.clusters.push(Cluster::new(parent, g.clusters[parent].depth + 1, pad, min_w, index as f64));
                 g.clusters[parent].children.push(index);
-                cluster_of[i] = index;
+                Placed::Group(index)
             } else {
                 let (w, h) = if horizontal { (input.h, input.w) } else { (input.w, input.h) };
-                node_of[i] = g.add(Kind::Real, parent, w / 2.0, w / 2.0, h);
-            }
+                Placed::Box(g.add(Kind::Real, parent, w / 2.0, w / 2.0, h))
+            });
         }
         let real_count = g.nodes.len();
         // A line from a box to itself is a loop out of its side. It takes no
@@ -95,18 +118,18 @@ impl Graph {
             room[edge.source] = f64::max(room[edge.source], need);
         }
         for (i, &extra) in room.iter().enumerate() {
-            if node_of[i] != usize::MAX {
-                g.nodes[node_of[i]].wr += extra;
+            if let Placed::Box(node) = placed[i] {
+                g.nodes[node].wr += extra;
             }
         }
         for (i, edge) in edges.iter().enumerate().filter(|(_, e)| e.source != e.target) {
             let end = |g: &mut Graph, input: usize, late: bool| -> usize {
-                if node_of[input] != usize::MAX {
-                    return node_of[input];
-                }
                 // A group: the line ends at an anchor inside it, held above
                 // (or below) every box in the group.
-                let cluster = cluster_of[input];
+                let cluster = match placed[input] {
+                    Placed::Box(node) => return node,
+                    Placed::Group(cluster) => cluster,
+                };
                 let anchor = g.add(Kind::Anchor { late }, cluster, 0.0, 0.0, 0.0);
                 for member in 0..real_count {
                     if g.in_cluster(member, cluster) {
@@ -136,17 +159,17 @@ impl Graph {
                 chain: Vec::new(),
             });
         }
-        (g, Inputs { cluster_of, node_of, loops, room })
+        (g, Inputs { placed, loops, room })
     }
 
     /// Puts the boxes each `rank` names in one row.
-    pub(super) fn rank_together(&mut self, ranks: &[InRank], node_of: &[usize]) {
+    pub(super) fn rank_together(&mut self, ranks: &[InRank], placed: &[Placed]) {
         // What `rank` says: the boxes of one block rank as one. Blocks that
         // share a box are one block; every `min` and `source` is one block, on
         // the first row, and every `max` and `sink` one on the last.
         self.set = (0..self.nodes.len()).collect();
         for rule in ranks {
-            let mut members = rule.nodes.iter().map(|&i| node_of[i]).filter(|&n| n != usize::MAX);
+            let mut members = rule.nodes.iter().filter_map(|&i| placed[i].as_box());
             let Some(one) = members.next() else { continue };
             for other in members {
                 self.join(one, other);
