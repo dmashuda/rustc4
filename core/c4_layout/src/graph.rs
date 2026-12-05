@@ -658,7 +658,7 @@ impl Graph {
         }
     }
 
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
+    /// Puts each row in the order that crosses fewest lines.
     fn order(&mut self) {
         let n = self.nodes.len();
         let mut up: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -677,40 +677,14 @@ impl Graph {
             }
         }
 
-        let mut pos = vec![0.0f64; n];
-        let set_pos = |ranks: &[Vec<usize>], pos: &mut Vec<f64>| {
-            for row in ranks {
-                for (i, &node) in row.iter().enumerate() {
-                    pos[node] = i as f64;
-                }
-            }
-        };
-        let rank_of: Vec<usize> = self.nodes.iter().map(|node| node.rank as usize).collect();
-        let crossings = |ranks: &[Vec<usize>], pos: &[f64]| -> usize {
-            let mut per_row: Vec<Vec<(f64, f64)>> = vec![Vec::new(); ranks.len()];
-            for &(a, b) in &segments {
-                per_row[rank_of[a]].push((pos[a], pos[b]));
-            }
-            let mut total = 0;
-            for row in &per_row {
-                for (i, p) in row.iter().enumerate() {
-                    for q in &row[i + 1..] {
-                        if (p.0 < q.0 && p.1 > q.1) || (p.0 > q.0 && p.1 < q.1) {
-                            total += 1;
-                        }
-                    }
-                }
-            }
-            total
-        };
-
         // Start with groups together, in the order things were written.
-        set_pos(&self.ranks, &mut pos);
+        let mut pos = vec![0.0f64; n];
+        number(&self.ranks, &mut pos);
         for r in 0..self.ranks.len() {
             self.ranks[r] = self.arrange(&self.ranks[r], &pos);
         }
-        set_pos(&self.ranks, &mut pos);
-        let mut best = (crossings(&self.ranks, &pos), self.ranks.clone());
+        number(&self.ranks, &mut pos);
+        let mut best = (self.crossings(&segments, &pos), self.ranks.clone());
 
         for sweep in 0..24 {
             if best.0 == 0 {
@@ -738,7 +712,7 @@ impl Graph {
                 }
             }
             self.rekey(&pos);
-            let count = crossings(&self.ranks, &pos);
+            let count = self.crossings(&segments, &pos);
             if count < best.0 {
                 best = (count, self.ranks.clone());
             }
@@ -747,21 +721,45 @@ impl Graph {
         // Settle on the best, and make every row agree on which way round
         // sibling groups go: positions depend on it.
         self.ranks = best.1;
-        set_pos(&self.ranks, &mut pos);
+        number(&self.ranks, &mut pos);
         self.rekey(&pos);
         for r in 0..self.ranks.len() {
             self.ranks[r] = self.arrange(&self.ranks[r], &pos);
         }
-        set_pos(&self.ranks, &mut pos);
+        number(&self.ranks, &mut pos);
+        self.swap_neighbours(&segments, &mut pos);
+    }
 
-        // Then two neighbours in a row change places wherever their lines
-        // cross fewer times that way. Only two of one group: groups stay
-        // whole and in their order.
-        let mut ends: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for &(a, b) in &segments {
+    /// How many times the lines between neighbouring rows cross, with the
+    /// nodes at `pos` in their rows.
+    fn crossings(&self, segments: &[(usize, usize)], pos: &[f64]) -> usize {
+        let mut per_row: Vec<Vec<(f64, f64)>> = vec![Vec::new(); self.ranks.len()];
+        for &(a, b) in segments {
+            per_row[self.nodes[a].rank as usize].push((pos[a], pos[b]));
+        }
+        let mut total = 0;
+        for row in &per_row {
+            for (i, p) in row.iter().enumerate() {
+                for q in &row[i + 1..] {
+                    if (p.0 < q.0 && p.1 > q.1) || (p.0 > q.0 && p.1 < q.1) {
+                        total += 1;
+                    }
+                }
+            }
+        }
+        total
+    }
+
+    /// Two neighbours in a row change places wherever their lines cross
+    /// fewer times that way. Only two of one group: groups stay whole and
+    /// in their order.
+    fn swap_neighbours(&mut self, segments: &[(usize, usize)], pos: &mut [f64]) {
+        let mut ends: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        for &(a, b) in segments {
             ends[a].push(b);
             ends[b].push(a);
         }
+        let rank_of: Vec<i32> = self.nodes.iter().map(|node| node.rank).collect();
         // How often lines from `u` cross lines from `v`, `u` being first.
         let crossed = |pos: &[f64], u: usize, v: usize| -> usize {
             let mut total = 0;
@@ -780,7 +778,7 @@ impl Graph {
                 for i in 0..self.ranks[r].len().saturating_sub(1) {
                     let (u, v) = (self.ranks[r][i], self.ranks[r][i + 1]);
                     if self.nodes[u].cluster == self.nodes[v].cluster
-                        && crossed(&pos, v, u) < crossed(&pos, u, v)
+                        && crossed(pos, v, u) < crossed(pos, u, v)
                     {
                         self.ranks[r].swap(i, i + 1);
                         pos.swap(u, v);
@@ -1145,3 +1143,12 @@ fn project(
 #[cfg(test)]
 #[path = "../tests/graph.rs"]
 mod tests;
+
+/// Each node's place in its row, counted from the left.
+fn number(ranks: &[Vec<usize>], pos: &mut [f64]) {
+    for row in ranks {
+        for (i, &node) in row.iter().enumerate() {
+            pos[node] = i as f64;
+        }
+    }
+}

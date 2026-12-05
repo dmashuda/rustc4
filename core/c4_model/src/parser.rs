@@ -792,7 +792,6 @@ impl Parser {
         Ok(())
     }
 
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn view_item(&mut self, view: &mut ViewDef) -> Res<()> {
         if matches!(self.peek(), Tok::Hash(_)) {
             self.tags(&mut view.tags);
@@ -834,33 +833,8 @@ impl Parser {
             }
             // `rank same { a, b }`: which row things are put in.
             "rank" => {
-                let at = self.span();
-                let rank = if *self.peek() == Tok::LBrace {
-                    Rank::Same
-                } else {
-                    let how = self.ident("'same', 'min', 'max', 'source' or 'sink'")?;
-                    match how.as_str() {
-                        "same" => Rank::Same,
-                        "min" => Rank::Min,
-                        "max" => Rank::Max,
-                        "source" => Rank::Source,
-                        "sink" => Rank::Sink,
-                        _ => {
-                            return self.fail(
-                                at,
-                                format!("Unknown rank '{how}': use same, min, max, source or sink."),
-                            );
-                        }
-                    }
-                };
-                self.expect(Tok::LBrace)?;
-                let mut targets = Vec::new();
-                while *self.peek() != Tok::RBrace {
-                    targets.push(self.reference()?);
-                    self.eat(&Tok::Comma);
-                }
-                self.next();
-                view.rules.push(ViewRule::Rank { rank, targets });
+                let rule = self.rank_rule()?;
+                view.rules.push(rule);
             }
             "routing" => {
                 let at = self.span();
@@ -891,51 +865,8 @@ impl Parser {
                 view.rules.push(rule);
             }
             "autoLayout" => {
-                let at = self.span();
-                let dir = self.ident("a direction")?;
-                let direction = match dir.as_str() {
-                    "TopBottom" => Direction::TopBottom,
-                    "BottomTop" => Direction::BottomTop,
-                    "LeftRight" => Direction::LeftRight,
-                    "RightLeft" => Direction::RightLeft,
-                    _ => {
-                        return self.fail(
-                            at,
-                            format!(
-                                "Unknown direction '{dir}': use TopBottom, BottomTop, LeftRight or RightLeft."
-                            ),
-                        );
-                    }
-                };
-                // Then, if it says: how far apart rows are, and how far
-                // apart the boxes in a row.
-                let mut gaps = [None, None];
-                for gap in &mut gaps {
-                    if let Tok::Num(text) = self.peek().clone() {
-                        let at = self.span();
-                        self.next();
-                        match text.parse::<f64>() {
-                            Ok(n) if n > 0.0 && n <= 2000.0 => *gap = Some(n),
-                            _ => {
-                                return self.fail(
-                                    at,
-                                    format!("'{text}' is not a distance: use a number of pixels, like 120."),
-                                );
-                            }
-                        }
-                    }
-                }
-                // Lines here are always curves.
-                if self.is_word("ortho") {
-                    self.errors.push(Problem::warning(
-                        self.span(),
-                        "'ortho' routing is not supported yet; lines are drawn as curves.",
-                    ));
-                }
-                if self.is_word("ortho") || self.is_word("spline") {
-                    self.next();
-                }
-                view.rules.push(ViewRule::AutoLayout { direction, rank_gap: gaps[0], node_gap: gaps[1] });
+                let rule = self.auto_layout()?;
+                view.rules.push(rule);
             }
             _ => {
                 return self.fail(
@@ -947,6 +878,83 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    /// From after the word `rank`: which row, and what is put in it.
+    fn rank_rule(&mut self) -> Res<ViewRule> {
+        let at = self.span();
+        let rank = if *self.peek() == Tok::LBrace {
+            Rank::Same
+        } else {
+            let how = self.ident("'same', 'min', 'max', 'source' or 'sink'")?;
+            match how.as_str() {
+                "same" => Rank::Same,
+                "min" => Rank::Min,
+                "max" => Rank::Max,
+                "source" => Rank::Source,
+                "sink" => Rank::Sink,
+                _ => {
+                    return self
+                        .fail(at, format!("Unknown rank '{how}': use same, min, max, source or sink."));
+                }
+            }
+        };
+        self.expect(Tok::LBrace)?;
+        let mut targets = Vec::new();
+        while *self.peek() != Tok::RBrace {
+            targets.push(self.reference()?);
+            self.eat(&Tok::Comma);
+        }
+        self.next();
+        Ok(ViewRule::Rank { rank, targets })
+    }
+
+    /// From after the word `autoLayout`: the direction, then, if it says,
+    /// how far apart things are.
+    fn auto_layout(&mut self) -> Res<ViewRule> {
+        let at = self.span();
+        let dir = self.ident("a direction")?;
+        let direction = match dir.as_str() {
+            "TopBottom" => Direction::TopBottom,
+            "BottomTop" => Direction::BottomTop,
+            "LeftRight" => Direction::LeftRight,
+            "RightLeft" => Direction::RightLeft,
+            _ => {
+                return self.fail(
+                    at,
+                    format!("Unknown direction '{dir}': use TopBottom, BottomTop, LeftRight or RightLeft."),
+                );
+            }
+        };
+        // Then, if it says: how far apart rows are, and how far
+        // apart the boxes in a row.
+        let mut gaps = [None, None];
+        for gap in &mut gaps {
+            if let Tok::Num(text) = self.peek().clone() {
+                let at = self.span();
+                self.next();
+                match text.parse::<f64>() {
+                    Ok(n) if n > 0.0 && n <= 2000.0 => *gap = Some(n),
+                    _ => {
+                        return self.fail(
+                            at,
+                            format!("'{text}' is not a distance: use a number of pixels, like 120."),
+                        );
+                    }
+                }
+            }
+        }
+        // Lines here are always curves.
+        if self.is_word("ortho") {
+            self.errors.push(Problem::warning(
+                self.span(),
+                "'ortho' routing is not supported yet; lines are drawn as curves.",
+            ));
+        }
+        if self.is_word("ortho") || self.is_word("spline") {
+            self.next();
+        }
+        Ok(ViewRule::AutoLayout { direction, rank_gap: gaps[0], node_gap: gaps[1] })
     }
 
     /// A warning: something LikeC4 reads that is not drawn here yet.
