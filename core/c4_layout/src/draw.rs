@@ -37,8 +37,111 @@ pub(crate) fn line_of(line: Line) -> LineStyle {
     }
 }
 
+/// A node's icon, in a square at a place.
+fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
+    node.icon.as_ref().map(|href| Icon {
+        href: href.clone(),
+        x: round(x),
+        y: round(y),
+        width: side,
+        height: side,
+    })
+}
+
+/// What a group says at its top: its title, after its icon.
+fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
+    // A group's icon is before its title.
+    let before = if node.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
+    let icon = picture(node, rect.x + 16.0, rect.y + 27.0 - 12.5, GROUP_ICON);
+    let room = (rect.w - 2.0 * 16.0 - before).max(20.0);
+    let title = Label {
+        x: rect.x + 16.0 + before,
+        y: rect.y + 27.0,
+        text: text::fit(&node.title, room, GROUP_TITLE_SIZE, true),
+        size: GROUP_TITLE_SIZE,
+        bold: true,
+        color: swatch.fill.clone(),
+        anchor: Anchor::Start,
+        role: TextRole::GroupTitle,
+    };
+    (vec![title], icon)
+}
+
+/// What a box says, a line under a line, and its icon beside or over them.
+fn box_words(
+    node: &ViewNode,
+    rect: graph::Rect,
+    s: &Sized,
+    swatch: &theme::Swatch,
+) -> (Vec<Label>, Option<Icon>) {
+    let mut labels = Vec::new();
+    let mut icon = None;
+    // The middle of what the shape leaves for words, and the
+    // words and icon together in the middle of that.
+    let mid_x = rect.x + s.inset[0] + (rect.w - s.inset[0] - s.inset[1]) / 2.0;
+    let mid_y = rect.y + s.inset[2] + (rect.h - s.inset[2] - s.inset[3]) / 2.0;
+    let (left, above) = (mid_x - s.content_w / 2.0, mid_y - s.content_h / 2.0);
+    let (mut cx, mut top) = (mid_x, mid_y - s.text_h / 2.0);
+    if s.icon > 0.0 {
+        let beside = s.icon + ICON_GAP;
+        match node.icon_position {
+            IconPosition::Left => {
+                icon = picture(node, left, mid_y - s.icon / 2.0, s.icon);
+                cx = left + beside + s.text_w / 2.0;
+            }
+            IconPosition::Right => {
+                icon = picture(node, left + s.text_w + ICON_GAP, mid_y - s.icon / 2.0, s.icon);
+                cx = left + s.text_w / 2.0;
+            }
+            IconPosition::Top => {
+                icon = picture(node, mid_x - s.icon / 2.0, above, s.icon);
+                top = above + beside;
+            }
+            IconPosition::Bottom => {
+                icon = picture(node, mid_x - s.icon / 2.0, above + s.text_h + ICON_GAP, s.icon);
+                top = above;
+            }
+        }
+    }
+    // (gap above, text, size, line height, bold, color, role)
+    let mut lines: Vec<(f64, &str, f64, f64, bool, &str, TextRole)> = Vec::new();
+    let m = s.scale;
+    for t in &s.title {
+        lines.push((0.0, t, TITLE_SIZE * m, TITLE_LINE * m, true, &swatch.text, TextRole::Title));
+    }
+    if !s.technology.is_empty() {
+        lines.push((
+            2.0,
+            &s.technology,
+            TECH_SIZE * m,
+            TECH_LINE * m,
+            false,
+            &swatch.text_soft,
+            TextRole::Technology,
+        ));
+    }
+    for (k, t) in s.description.iter().enumerate() {
+        let gap = if k == 0 { 6.0 } else { 0.0 };
+        lines.push((gap, t, DESC_SIZE * m, DESC_LINE * m, false, &swatch.text_soft, TextRole::Description));
+    }
+    for (gap, text, size, line_h, bold, color, role) in lines {
+        top += gap;
+        labels.push(Label {
+            x: round(cx),
+            y: round(top + line_h / 2.0 + size * 0.35),
+            text: text.to_string(),
+            size: round(size),
+            bold,
+            color: color.to_string(),
+            anchor: Anchor::Middle,
+            role,
+        });
+        top += line_h;
+    }
+    (labels, icon)
+}
+
 /// One box where it was placed, or one group round what is in it.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub(crate) fn node(
     node: &ViewNode,
     mut rect: graph::Rect,
@@ -55,113 +158,15 @@ pub(crate) fn node(
         behind.push(Point { x: round(rect.x + STACK), y: round(rect.y + STACK) });
     }
     let swatch = theme::element(&node.color, colors);
-    let mut labels = Vec::new();
-    let mut icon = None;
-    let picture = |x: f64, y: f64, side: f64| {
-        node.icon.as_ref().map(|href| Icon {
-            href: href.clone(),
-            x: round(x),
-            y: round(y),
-            width: side,
-            height: side,
-        })
+    let (labels, icon) = match sized {
+        None => group_title(node, rect, &swatch),
+        Some(s) => box_words(node, rect, s, &swatch),
     };
-    let (fill_opacity, stroke);
-    match sized {
-        None => {
-            // A group's icon is before its title.
-            let before = if node.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
-            icon = picture(rect.x + 16.0, rect.y + 27.0 - 12.5, GROUP_ICON);
-            let room = (rect.w - 2.0 * 16.0 - before).max(20.0);
-            labels.push(Label {
-                x: rect.x + 16.0 + before,
-                y: rect.y + 27.0,
-                text: text::fit(&node.title, room, GROUP_TITLE_SIZE, true),
-                size: GROUP_TITLE_SIZE,
-                bold: true,
-                color: swatch.fill.clone(),
-                anchor: Anchor::Start,
-                role: TextRole::GroupTitle,
-            });
-            // A tint, so what is inside stays the subject.
-            fill_opacity = if node.opacity < 1.0 { node.opacity } else { 0.07 };
-            stroke = swatch.fill.clone();
-        }
-        Some(s) => {
-            // The middle of what the shape leaves for words, and the
-            // words and icon together in the middle of that.
-            let mid_x = rect.x + s.inset[0] + (rect.w - s.inset[0] - s.inset[1]) / 2.0;
-            let mid_y = rect.y + s.inset[2] + (rect.h - s.inset[2] - s.inset[3]) / 2.0;
-            let (left, above) = (mid_x - s.content_w / 2.0, mid_y - s.content_h / 2.0);
-            let (mut cx, mut top) = (mid_x, mid_y - s.text_h / 2.0);
-            if s.icon > 0.0 {
-                let beside = s.icon + ICON_GAP;
-                match node.icon_position {
-                    IconPosition::Left => {
-                        icon = picture(left, mid_y - s.icon / 2.0, s.icon);
-                        cx = left + beside + s.text_w / 2.0;
-                    }
-                    IconPosition::Right => {
-                        icon = picture(left + s.text_w + ICON_GAP, mid_y - s.icon / 2.0, s.icon);
-                        cx = left + s.text_w / 2.0;
-                    }
-                    IconPosition::Top => {
-                        icon = picture(mid_x - s.icon / 2.0, above, s.icon);
-                        top = above + beside;
-                    }
-                    IconPosition::Bottom => {
-                        icon = picture(mid_x - s.icon / 2.0, above + s.text_h + ICON_GAP, s.icon);
-                        top = above;
-                    }
-                }
-            }
-            // (gap above, text, size, line height, bold, color, role)
-            let mut lines: Vec<(f64, &str, f64, f64, bool, &str, TextRole)> = Vec::new();
-            let m = s.scale;
-            for t in &s.title {
-                lines.push((0.0, t, TITLE_SIZE * m, TITLE_LINE * m, true, &swatch.text, TextRole::Title));
-            }
-            if !s.technology.is_empty() {
-                lines.push((
-                    2.0,
-                    &s.technology,
-                    TECH_SIZE * m,
-                    TECH_LINE * m,
-                    false,
-                    &swatch.text_soft,
-                    TextRole::Technology,
-                ));
-            }
-            for (k, t) in s.description.iter().enumerate() {
-                let gap = if k == 0 { 6.0 } else { 0.0 };
-                lines.push((
-                    gap,
-                    t,
-                    DESC_SIZE * m,
-                    DESC_LINE * m,
-                    false,
-                    &swatch.text_soft,
-                    TextRole::Description,
-                ));
-            }
-            for (gap, text, size, line_h, bold, color, role) in lines {
-                top += gap;
-                labels.push(Label {
-                    x: round(cx),
-                    y: round(top + line_h / 2.0 + size * 0.35),
-                    text: text.to_string(),
-                    size: round(size),
-                    bold,
-                    color: color.to_string(),
-                    anchor: Anchor::Middle,
-                    role,
-                });
-                top += line_h;
-            }
-            fill_opacity = 1.0;
-            stroke = swatch.stroke.clone();
-        }
-    }
+    let (fill_opacity, stroke) = match sized {
+        // A tint, so what is inside stays the subject.
+        None => (if node.opacity < 1.0 { node.opacity } else { 0.07 }, swatch.fill.clone()),
+        Some(_) => (1.0, swatch.stroke.clone()),
+    };
     Node {
         id: node.id.clone(),
         parent: node.parent.clone(),
