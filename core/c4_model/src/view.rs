@@ -17,7 +17,8 @@ use crate::style::{
     Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
 };
 
-#[derive(Debug, Clone)]
+/// One box of a view. The default is a plain one that says nothing.
+#[derive(Debug, Clone, Default)]
 pub struct ViewNode {
     /// The element's fully qualified name.
     pub id: String,
@@ -52,7 +53,7 @@ pub struct ViewNode {
     pub frame: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ViewEdge {
     pub id: String,
     pub source: String,
@@ -246,6 +247,9 @@ enum RelFilter {
 }
 
 struct Computing<'a> {
+    /// The whole model, and the view of it being computed.
+    whole: &'a Model,
+    view: &'a View,
     /// What the view is of: the elements, or the deployment model.
     model: &'a Tree,
     deployment: bool,
@@ -394,16 +398,7 @@ impl Model {
         }
         let tree = c.model;
         let slot = |i: usize| shown.iter().position(|&s| s == i).expect("a shown element has a node");
-        let near = |i: usize| {
-            let mut at = tree.elements[i].parent;
-            while let Some(p) = at {
-                if c.visible[p] {
-                    return Some(p);
-                }
-                at = tree.elements[p].parent;
-            }
-            None
-        };
+        let near = |i: usize| tree.elements[i].parent.and_then(|p| c.nearest_shown(p));
         // For each group, what it is directly around, and the node all of
         // those are in (none, among elements).
         let count = c.groups.len();
@@ -456,24 +451,12 @@ impl Model {
                 parent,
                 kind: "group".into(),
                 title: frame.title.trim().to_string(),
-                description: String::new(),
-                technology: String::new(),
-                notation: String::new(),
-                tags: Vec::new(),
-                shape: Shape::Rectangle,
                 color: style.color,
                 border: style.border,
                 opacity: style.opacity,
-                size: Size::Medium,
-                padding: Size::Medium,
-                text_size: Size::Medium,
-                multiple: false,
-                icon: None,
-                icon_size: Size::Medium,
-                icon_position: IconPosition::Left,
                 group: true,
-                navigate_to: None,
                 frame: true,
+                ..ViewNode::default()
             });
         }
         // A node that had its own members taken into a frame inside it is
@@ -510,20 +493,7 @@ impl Model {
 
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
         let view = self.view_def(id)?;
-        let tree = if view.kind.is_deployment() { &self.deployment } else { &self.logical };
-        let mut c = Computing {
-            model: tree,
-            deployment: view.kind.is_deployment(),
-            scope: view.of,
-            visible: vec![false; tree.elements.len()],
-            implicit: vec![false; tree.elements.len()],
-            groups: Vec::new(),
-            group_of: vec![None; tree.elements.len()],
-            touched: Vec::new(),
-            overrides: BTreeMap::new(),
-            excluded: Vec::new(),
-            restyled: Vec::new(),
-        };
+        let mut c = Computing::new(self, view);
         let rules = self.rules_of(view);
         // A sequence reads across, unless the view says otherwise.
         let mut direction = if view.kind.is_dynamic() { Direction::LeftRight } else { Direction::TopBottom };
@@ -537,11 +507,9 @@ impl Model {
                 Rule::Style { .. } | Rule::Global { .. } | Rule::Rank { .. } => {}
             }
         }
-
         if view.kind.is_deployment() {
             c.show_implicit(view.include_ancestors);
         }
-
         // Whatever a step is between is there, whatever else was said.
         for step in &view.steps {
             c.visible[step.source] = true;
@@ -549,102 +517,139 @@ impl Model {
         }
 
         // Nodes, in the model's order (parents first).
-        let shown: Vec<usize> = (0..tree.elements.len()).filter(|&i| c.visible[i]).collect();
-        let nearest_shown = |mut i: usize| -> Option<usize> {
-            loop {
-                if c.visible[i] {
-                    return Some(i);
-                }
-                i = tree.elements[i].parent?;
+        let shown: Vec<usize> = (0..c.model.elements.len()).filter(|&i| c.visible[i]).collect();
+        let nodes = shown.iter().map(|&i| c.node(i, &rules, &shown)).collect();
+        let nodes = self.framed(&c, &shown, nodes, view.kind.is_deployment());
+        // Lines: the steps of a dynamic view; of any other, the
+        // relationships.
+        let mut edges = c.steps();
+        if !view.kind.is_dynamic() {
+            edges.extend(c.lifted());
+        }
+        Some(ComputedView {
+            id: view.id.clone(),
+            title: view.title.clone(),
+            description: view.description.clone(),
+            direction,
+            rank_gap,
+            node_gap,
+            ranks: c.ranks(&rules),
+            kind: view.kind,
+            nodes,
+            edges,
+            // A step is an edge, in the same order.
+            fragments: view.fragments.clone(),
+        })
+    }
+}
+
+/// What a `with { }` says in words, over what was there.
+fn said(words: &Option<String>, had: &mut String) {
+    if let Some(words) = words {
+        had.clone_from(words);
+    }
+}
+
+impl<'a> Computing<'a> {
+    /// A view with nothing in it yet.
+    fn new(whole: &'a Model, view: &'a View) -> Computing<'a> {
+        let tree = if view.kind.is_deployment() { &whole.deployment } else { &whole.logical };
+        Computing {
+            whole,
+            view,
+            model: tree,
+            deployment: view.kind.is_deployment(),
+            scope: view.of,
+            visible: vec![false; tree.elements.len()],
+            implicit: vec![false; tree.elements.len()],
+            groups: Vec::new(),
+            group_of: vec![None; tree.elements.len()],
+            touched: Vec::new(),
+            overrides: BTreeMap::new(),
+            excluded: Vec::new(),
+            restyled: Vec::new(),
+        }
+    }
+
+    /// The nearest thing showing that `i` is or is in.
+    fn nearest_shown(&self, mut i: usize) -> Option<usize> {
+        loop {
+            if self.visible[i] {
+                return Some(i);
             }
-        };
-        let mut nodes: Vec<ViewNode> = Vec::new();
-        for &i in &shown {
-            let el = &tree.elements[i];
-            let parent = el.parent.and_then(nearest_shown);
-            let mut style = el.style.clone();
-            let mut node = ViewNode {
-                id: el.fqn.clone(),
-                parent: parent.map(|p| tree.elements[p].fqn.clone()),
-                kind: el.kind.clone(),
-                title: el.title.clone(),
-                description: el.summary_or_description().to_string(),
-                technology: el.technology.clone(),
-                notation: el.notation.clone(),
-                tags: el.tags.clone(),
-                shape: style.shape,
-                color: String::new(),
-                border: style.border,
-                opacity: style.opacity,
-                size: style.size,
-                padding: style.padding,
-                text_size: style.text_size,
-                multiple: style.multiple,
-                icon: None,
-                icon_size: style.size,
-                icon_position: style.icon_position,
-                group: false,
-                // A view is of an element: nothing is a view of a node.
-                navigate_to: self
-                    .views
-                    .iter()
-                    .chain(&self.generated_views)
-                    .filter(|_| !view.kind.is_deployment())
-                    .find(|v| v.of == Some(i) && v.id != view.id)
-                    .map(|v| v.id.clone()),
-                frame: false,
-            };
-            // Style rules in order, then what `include x with { }` said.
-            for rule in &rules {
-                if let Rule::Style { targets, style: props } = rule
-                    && targets.iter().any(|t| c.matches(t, i))
-                {
-                    props.apply(&mut style);
-                }
+            i = self.model.elements[i].parent?;
+        }
+    }
+
+    /// Whether a line can go to a view: one there is, other than this one.
+    fn goes(&self, id: &str) -> bool {
+        id != self.view.id && self.whole.view_def(id).is_some()
+    }
+
+    /// The box of something that shows: as the model has it, then as the
+    /// view's style rules say, in order, then as `include x with { }` does.
+    fn node(&self, i: usize, rules: &[&Rule], shown: &[usize]) -> ViewNode {
+        let tree = self.model;
+        let el = &tree.elements[i];
+        let mut style = el.style.clone();
+        for rule in rules {
+            if let Rule::Style { targets, style: props } = rule
+                && targets.iter().any(|t| self.matches(t, i))
+            {
+                props.apply(&mut style);
             }
+        }
+        let around = el.parent.and_then(|p| self.nearest_shown(p));
+        let mut node = ViewNode {
+            id: el.fqn.clone(),
+            parent: around.map(|p| tree.elements[p].fqn.clone()),
+            kind: el.kind.clone(),
+            title: el.title.clone(),
+            description: el.summary_or_description().to_string(),
+            technology: el.technology.clone(),
             // What a style says it is, over what its kind does; what
             // `with` says, below, over both.
-            if let Some(notation) = &style.notation {
-                node.notation = notation.clone();
+            notation: style.notation.clone().unwrap_or_else(|| el.notation.clone()),
+            tags: el.tags.clone(),
+            group: shown.iter().any(|&other| tree.is_ancestor(i, other)),
+            // A view is of an element: nothing is a view of a node.
+            navigate_to: self
+                .whole
+                .views
+                .iter()
+                .chain(&self.whole.generated_views)
+                .filter(|_| !self.deployment)
+                .find(|v| v.of == Some(i) && v.id != self.view.id)
+                .map(|v| v.id.clone()),
+            ..ViewNode::default()
+        };
+        for with in self.overrides.get(&i).into_iter().flatten() {
+            with.look.apply(&mut style);
+            said(&with.title, &mut node.title);
+            said(&with.description, &mut node.description);
+            said(&with.technology, &mut node.technology);
+            said(&with.notation, &mut node.notation);
+            if let Some(to) = with.navigate_to.as_ref().filter(|id| self.whole.view_def(id).is_some()) {
+                node.navigate_to = Some(to.clone());
             }
-            for with in c.overrides.get(&i).into_iter().flatten() {
-                with.look.apply(&mut style);
-                let said = |words: &Option<String>, had: &mut String| {
-                    if let Some(words) = words {
-                        had.clone_from(words);
-                    }
-                };
-                said(&with.title, &mut node.title);
-                said(&with.description, &mut node.description);
-                said(&with.technology, &mut node.technology);
-                said(&with.notation, &mut node.notation);
-                if let Some(to) = with.navigate_to.as_ref().filter(|id| self.view_def(id).is_some()) {
-                    node.navigate_to = Some(to.clone());
-                }
-            }
-            node.shape = style.shape;
-            node.color = style.color;
-            node.border = style.border;
-            node.opacity = style.opacity;
-            (node.size, node.padding, node.text_size) = (style.size, style.padding, style.text_size);
-            node.multiple = style.multiple;
-            node.icon_size = style.icon_size.unwrap_or(style.size);
-            node.icon_position = style.icon_position;
-            node.icon = style.icon;
-            nodes.push(node);
         }
-        let ids: Vec<String> = nodes.iter().map(|n| n.id.clone()).collect();
-        for node in &mut nodes {
-            node.group = nodes_have_child(&ids, &shown, tree, &node.id);
-        }
-        let nodes = self.framed(&c, &shown, nodes, view.kind.is_deployment());
+        node.shape = style.shape;
+        node.color = style.color;
+        node.border = style.border;
+        node.opacity = style.opacity;
+        (node.size, node.padding, node.text_size) = (style.size, style.padding, style.text_size);
+        node.multiple = style.multiple;
+        node.icon_size = style.icon_size.unwrap_or(style.size);
+        node.icon_position = style.icon_position;
+        node.icon = style.icon;
+        node
+    }
 
-        // Edges: each relationship, lifted to what is showing.
-        // A line goes to a view there is, other than the one it is in.
-        let goes = |id: &str| id != view.id && self.view_def(id).is_some();
-        let mut edges: Vec<ViewEdge> = Vec::new();
-        let mut by_ends: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-        for step in &view.steps {
+    /// A line for each step of the view, in order.
+    fn steps(&self) -> Vec<ViewEdge> {
+        let tree = self.model;
+        let mut edges = Vec::new();
+        for step in &self.view.steps {
             let (s, t) = (&tree.elements[step.source].fqn, &tree.elements[step.target].fqn);
             let relations = (0..tree.relations.len())
                 .filter(|&r| {
@@ -675,18 +680,29 @@ impl Model {
                 step: step.number.clone(),
                 notes: step.notes.clone(),
                 notation: step.notation.clone(),
-                navigate_to: step.navigate_to.clone().filter(|id| goes(id)),
+                navigate_to: step.navigate_to.clone().filter(|id| self.goes(id)),
             });
         }
-        let lifted = if view.kind.is_dynamic() { &[][..] } else { &tree.relations[..] };
-        for (r, rel) in lifted.iter().enumerate() {
-            let (Some(source), Some(target)) = (nearest_shown(rel.source), nearest_shown(rel.target)) else {
+        edges
+    }
+
+    /// A line for each two things showing with a relationship between
+    /// them, or between what is inside them: each relationship is lifted
+    /// to what is showing.
+    fn lifted(&self) -> Vec<ViewEdge> {
+        let tree = self.model;
+        let mut edges: Vec<ViewEdge> = Vec::new();
+        let mut by_ends: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for (r, rel) in tree.relations.iter().enumerate() {
+            let (Some(source), Some(target)) =
+                (self.nearest_shown(rel.source), self.nearest_shown(rel.target))
+            else {
                 continue;
             };
             if tree.is_ancestor_or_self(source, target) || tree.is_ancestor(target, source) {
                 continue;
             }
-            if c.excluded.iter().any(|(f, cond)| c.filter_takes(f, cond.as_ref(), rel)) {
+            if self.excluded.iter().any(|(f, cond)| self.filter_takes(f, cond.as_ref(), rel)) {
                 continue;
             }
             let index = *by_ends.entry((source, target)).or_insert_with(|| {
@@ -695,83 +711,75 @@ impl Model {
                     id: format!("{s}->{t}"),
                     source: s.clone(),
                     target: t.clone(),
-                    label: String::new(),
-                    technology: String::new(),
-                    relations: Vec::new(),
-                    color: String::new(),
-                    line: Line::Dashed,
-                    head: Arrow::Normal,
-                    tail: Arrow::None,
-                    step: String::new(),
-                    notes: String::new(),
-                    notation: String::new(),
-                    navigate_to: None,
+                    ..ViewEdge::default()
                 });
                 edges.len() - 1
             });
             edges[index].relations.push(r);
         }
-        for edge in edges.iter_mut().filter(|e| e.step.is_empty()) {
-            let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
-            // Drawn like the relationship written between exactly these two,
-            // if there is one; otherwise like the first.
-            let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
-            let lead = rels
-                .iter()
-                .find(|r| Some(r.source) == source && Some(r.target) == target)
-                .unwrap_or(&rels[0]);
-            let mut style = lead.style.clone();
-            edge.notation = lead.notation.clone();
-            // Where the one drawn goes, or else the first that goes anywhere.
-            edge.navigate_to = std::iter::once(lead)
-                .chain(&rels)
-                .filter_map(|r| r.navigate_to.as_ref())
-                .find(|id| goes(id))
-                .cloned();
-            let mut titles: Vec<&str> =
-                rels.iter().map(|r| r.title.as_str()).filter(|t| !t.is_empty()).collect();
-            titles.dedup();
-            let unique = titles.iter().all(|t| *t == titles[0]);
-            edge.label = match titles.len() {
-                0 => String::new(),
-                _ if unique => titles[0].to_string(),
-                // Several different things go on between these two: say so,
-                // and leave the list to whoever asks for the details.
-                _ => "[...]".to_string(),
-            };
-            if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
-                edge.technology = rels[0].technology.clone();
-            }
-            // Then what the view says of this line: `include a -> b with { }`.
-            for (filter, cond, with) in &c.restyled {
-                if !rels.iter().any(|rel| c.filter_takes(filter, cond.as_ref(), rel)) {
-                    continue;
-                }
-                with.look.apply(&mut style);
-                let said = |words: &Option<String>, had: &mut String| {
-                    if let Some(words) = words {
-                        had.clone_from(words);
-                    }
-                };
-                said(&with.title, &mut edge.label);
-                said(&with.technology, &mut edge.technology);
-                said(&with.notation, &mut edge.notation);
-                if let Some(to) = with.navigate_to.as_ref().filter(|id| goes(id)) {
-                    edge.navigate_to = Some(to.clone());
-                }
-            }
-            let RelationStyle { color, line, head, tail } = style;
-            (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
+        for edge in &mut edges {
+            self.draw(edge);
         }
+        edges
+    }
 
-        // What `rank` names, as far as it is still in the view.
+    /// What a line says and how it looks, from the relationships it draws
+    /// and then from what the view says of it.
+    fn draw(&self, edge: &mut ViewEdge) {
+        let tree = self.model;
+        let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
+        // Drawn like the relationship written between exactly these two,
+        // if there is one; otherwise like the first.
+        let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
+        let lead =
+            rels.iter().find(|r| Some(r.source) == source && Some(r.target) == target).unwrap_or(&rels[0]);
+        let mut style = lead.style.clone();
+        edge.notation = lead.notation.clone();
+        // Where the one drawn goes, or else the first that goes anywhere.
+        edge.navigate_to = std::iter::once(lead)
+            .chain(&rels)
+            .filter_map(|r| r.navigate_to.as_ref())
+            .find(|id| self.goes(id))
+            .cloned();
+        let mut titles: Vec<&str> = rels.iter().map(|r| r.title.as_str()).filter(|t| !t.is_empty()).collect();
+        titles.dedup();
+        let unique = titles.iter().all(|t| *t == titles[0]);
+        edge.label = match titles.len() {
+            0 => String::new(),
+            _ if unique => titles[0].to_string(),
+            // Several different things go on between these two: say so,
+            // and leave the list to whoever asks for the details.
+            _ => "[...]".to_string(),
+        };
+        if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
+            edge.technology = rels[0].technology.clone();
+        }
+        // Then what the view says of this line: `include a -> b with { }`.
+        for (filter, cond, with) in &self.restyled {
+            if !rels.iter().any(|rel| self.filter_takes(filter, cond.as_ref(), rel)) {
+                continue;
+            }
+            with.look.apply(&mut style);
+            said(&with.title, &mut edge.label);
+            said(&with.technology, &mut edge.technology);
+            said(&with.notation, &mut edge.notation);
+            if let Some(to) = with.navigate_to.as_ref().filter(|id| self.goes(id)) {
+                edge.navigate_to = Some(to.clone());
+            }
+        }
+        let RelationStyle { color, line, head, tail } = style;
+        (edge.color, edge.line, edge.head, edge.tail) = (color, line, head, tail);
+    }
+
+    /// What each `rank` names, as far as it is still in the view.
+    fn ranks(&self, rules: &[&Rule]) -> Vec<ViewRank> {
         let mut ranks: Vec<ViewRank> = Vec::new();
-        for rule in &rules {
+        for rule in rules {
             let Rule::Rank { rank, targets } = rule else { continue };
             let mut named: Vec<String> = Vec::new();
             for target in targets {
-                let Some(i) = c.find(target).filter(|&i| c.visible[i]) else { continue };
-                let id = &tree.elements[i].fqn;
+                let Some(i) = self.find(target).filter(|&i| self.visible[i]) else { continue };
+                let id = &self.model.elements[i].fqn;
                 if !named.contains(id) {
                     named.push(id.clone());
                 }
@@ -780,31 +788,9 @@ impl Model {
                 ranks.push(ViewRank { rank: *rank, nodes: named });
             }
         }
-
-        Some(ComputedView {
-            id: view.id.clone(),
-            title: view.title.clone(),
-            description: view.description.clone(),
-            direction,
-            rank_gap,
-            node_gap,
-            ranks,
-            kind: view.kind,
-            nodes,
-            edges,
-            // A step is an edge, in the same order.
-            fragments: view.fragments.clone(),
-        })
+        ranks
     }
-}
 
-fn nodes_have_child(ids: &[String], shown: &[usize], model: &Tree, id: &str) -> bool {
-    let Some(me) = model.index_of(id) else { return false };
-    debug_assert_eq!(ids.len(), shown.len());
-    shown.iter().any(|&other| model.is_ancestor(me, other))
-}
-
-impl<'a> Computing<'a> {
     fn find(&self, reference: &Ref) -> Option<usize> {
         self.model.resolve(&reference.parts, self.scope)
     }
