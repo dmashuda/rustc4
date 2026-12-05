@@ -607,7 +607,7 @@ impl C4Ui {
         // What is showing is of the deployment model in a deployment
         // view, of the elements in any other.
         let whole = model;
-        let deployment = model.view_def(&self.view).is_some_and(|v| v.deployment);
+        let deployment = model.view_def(&self.view).is_some_and(|v| v.kind.is_deployment());
         let model = model.tree_of(&self.view);
         match self.selected.split_once('.')? {
             ("node", fqn) => {
@@ -676,7 +676,7 @@ impl C4Ui {
                 let in_views: Vec<Item> = whole
                     .views
                     .iter()
-                    .filter(|v| v.id != self.view && v.deployment == deployment)
+                    .filter(|v| v.id != self.view && v.kind.is_deployment() == deployment)
                     .filter(|v| {
                         whole.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn))
                     })

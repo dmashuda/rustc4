@@ -331,7 +331,7 @@ pub fn element(model: &Model, asked: &str) -> Result<String, String> {
     let views: Vec<String> = model
         .views
         .iter()
-        .filter(|v| !v.deployment)
+        .filter(|v| !v.kind.is_deployment())
         .filter(|v| model.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == el.fqn)))
         .map(|v| v.id.clone())
         .collect();
@@ -537,10 +537,10 @@ pub fn views(model: &Model) -> String {
         .iter()
         .map(|v| {
             let mut line = format!("- {}: {}", v.id, v.title);
-            if v.dynamic {
+            if v.kind.is_dynamic() {
                 line.push_str(" (dynamic: steps in order)");
             }
-            if v.deployment {
+            if v.kind.is_deployment() {
                 line.push_str(" (deployment: where things run)");
             }
             if let Some(of) = v.of {
@@ -600,7 +600,7 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
         }
         lines.push(line);
     }
-    let (one, many) = if view.deployment {
+    let (one, many) = if view.kind.is_deployment() {
         ("deployment node or instance", "deployment nodes and instances")
     } else {
         ("element", "elements")
@@ -634,7 +634,7 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
                     .iter()
                     .filter_map(|f| {
                         let part = f.sections.iter().find(|s| s.first <= at && at < s.end)?;
-                        let mut said = f.kind.clone();
+                        let mut said = f.kind.name().to_string();
                         for more in [part.word.clone(), part.title.clone()] {
                             if !more.is_empty() {
                                 said.push_str(&format!(" {more}"));
@@ -666,7 +666,7 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     if !lines.is_empty() {
         out.push_str(&format!(
             "\n\n{}:\n{}",
-            if view.dynamic {
+            if view.kind.is_dynamic() {
                 plural(lines.len(), "step, in order", "steps, in order")
             } else {
                 plural(lines.len(), "relationship", "relationships")

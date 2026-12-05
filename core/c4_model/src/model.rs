@@ -2,14 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{self, ElementDef, ModelItem, Ref, SpecItem, StyleProps, ViewDef, ViewRule};
+use crate::ast::{
+    self, ElementDef, GlobalKind, ModelItem, Ref, SpecItem, StepWord, StyleProps, ViewDef, ViewKind, ViewRule,
+};
 use crate::lexer::Span;
 use crate::parser;
 use crate::style::{
     Arrow, ElementPatch, ElementStyle, IconPosition, Line, RelationPatch, RelationStyle, Shape, Size,
     THEME_COLORS, one_of,
 };
-use crate::view::{ElementWith, Predicate, RelationWith, Rule, ViewFragment, ViewSection};
+use crate::view::{ElementWith, FragmentKind, Predicate, RelationWith, Rule, ViewFragment, ViewSection};
 
 /// One source file: a name to report problems against, and its text.
 #[derive(Debug, Clone)]
@@ -119,9 +121,9 @@ pub struct Relation {
     pub origin: Origin,
 }
 
-/// A view as written, with its element references resolved lazily when it
-/// is computed (see `view.rs`).
-#[derive(Debug)]
+/// A view as written. What its rules name is found when it is computed
+/// (see `view.rs`), from the element it is of.
+#[derive(Debug, Default)]
 pub struct View {
     pub id: String,
     pub title: String,
@@ -136,19 +138,13 @@ pub struct View {
     pub(crate) rules: Vec<Rule>,
     /// The view whose rules come before this one's, and where that was written.
     pub(crate) extends: Option<(String, Span)>,
-    /// A `dynamic view`: it shows its steps, in order, rather than the
-    /// model's relationships.
-    pub dynamic: bool,
-    /// Drawn as a sequence: a line down from each participant, the steps
-    /// one under another.
-    pub sequence: bool,
+    /// Whether it shows elements, its steps, or the deployment model.
+    pub kind: ViewKind,
+    /// Of a dynamic view.
     pub(crate) steps: Vec<Step>,
     /// The blocks its steps are written in, by their places in `steps`.
     pub(crate) fragments: Vec<ViewFragment>,
-    /// A `deployment view`: it shows the deployment model, and what it
-    /// names are deployment nodes and instances.
-    pub deployment: bool,
-    /// Every node around what it shows is shown too.
+    /// Of a deployment view: every node around what it shows is shown too.
     pub(crate) include_ancestors: bool,
 }
 
@@ -233,8 +229,8 @@ pub struct Model {
     pub node_kinds: BTreeMap<String, Kind>,
     /// `specification { relationship name }`, in the order of their names.
     pub relation_kinds: Vec<String>,
-    /// What `global { }` blocks named, by (is it a style, its name).
-    pub(crate) globals: BTreeMap<(bool, String), Vec<Rule>>,
+    /// What `global { }` blocks named.
+    pub(crate) globals: BTreeMap<(GlobalKind, String), Vec<Rule>>,
 }
 
 impl std::ops::Deref for Model {
@@ -295,6 +291,14 @@ pub struct Kind {
     pub origin: Origin,
 }
 
+impl View {
+    /// A view nobody wrote: `include *`, of an element or of the model.
+    fn of_everything(id: String, title: String, of: Option<usize>) -> View {
+        let everything = Predicate::Element { expr: ast::ElementExpr::Wildcard, cond: None, with: None };
+        View { id, title, of, rules: vec![Rule::Include(vec![everything])], ..View::default() }
+    }
+}
+
 impl Workspace {
     pub fn has_errors(&self) -> bool {
         self.diagnostics.iter().any(|d| d.severity == Severity::Error)
@@ -303,8 +307,8 @@ impl Workspace {
 
 impl Model {
     /// The names `global { }` blocks give: of styles, or of predicates.
-    pub fn global_names(&self, style: bool) -> impl Iterator<Item = &str> {
-        self.globals.keys().filter(move |(s, _)| *s == style).map(|(_, name)| name.as_str())
+    pub fn global_names(&self, kind: GlobalKind) -> impl Iterator<Item = &str> {
+        self.globals.keys().filter(move |(k, _)| *k == kind).map(|(_, name)| name.as_str())
     }
 
     pub fn view_def(&self, id: &str) -> Option<&View> {
@@ -315,7 +319,7 @@ impl Model {
     /// model for a deployment view, the elements for any other.
     pub fn tree_of(&self, view: &str) -> &Tree {
         match self.view_def(view) {
-            Some(v) if v.deployment => &self.deployment,
+            Some(v) if v.kind.is_deployment() => &self.deployment,
             _ => &self.logical,
         }
     }
@@ -717,8 +721,8 @@ pub fn load(sources: &[Source]) -> Workspace {
             }
         }
         for global in &file.globals {
-            let what = if global.style { "style" } else { "predicate group" };
-            let key = (global.style, global.name.clone());
+            let what = global.kind.noun();
+            let key = (global.kind, global.name.clone());
             if b.model.globals.contains_key(&key) {
                 b.error(global.span, format!("There is already a global {what} '{}'.", global.name));
                 continue;
@@ -727,42 +731,27 @@ pub fn load(sources: &[Source]) -> Workspace {
             b.model.globals.insert(key, rules);
         }
     }
+    // Every view, then what each extends, and only then their rules: what a
+    // rule names is looked for from the element its view is of, which a
+    // view that extends another may have from that one.
+    let mut written: Vec<Vec<(usize, &ViewDef)>> = Vec::new();
     for file in &files {
+        written.push(file.views.iter().filter_map(|def| Some((b.view(def)?, def))).collect());
+    }
+    b.extends();
+    for (file, views) in files.iter().zip(&written) {
         // What each `views` block says of all its views.
         let shared: Vec<Vec<Rule>> = file
             .view_styles
             .iter()
             .map(|block| block.iter().map(|rule| b.rule(rule, None)).collect())
             .collect();
-        for view in &file.views {
-            b.view(view, &shared[view.block]);
+        for &(at, def) in views {
+            b.view_rules(at, def, &shared[def.block]);
         }
     }
-    b.extends();
-    let everything = || {
-        vec![Rule::Include(vec![Predicate::Element {
-            expr: ast::ElementExpr::Wildcard,
-            cond: None,
-            with: None,
-        }])]
-    };
     if b.model.views.is_empty() && !b.model.elements.is_empty() {
-        b.model.views.push(View {
-            id: "index".into(),
-            title: "Landscape".into(),
-            description: String::new(),
-            of: None,
-            origin: None,
-            shared: Vec::new(),
-            rules: everything(),
-            extends: None,
-            dynamic: false,
-            sequence: false,
-            steps: Vec::new(),
-            fragments: Vec::new(),
-            deployment: false,
-            include_ancestors: false,
-        });
+        b.model.views.push(View::of_everything("index".into(), "Landscape".into(), None));
     }
     // Anything with something inside it can be looked into, whether or not
     // someone wrote a view of it: a model scraped together from a hundred
@@ -776,22 +765,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         while b.model.view_def(&id).is_some() {
             id.push('_');
         }
-        let view = View {
-            id,
-            title: el.title.clone(),
-            description: String::new(),
-            of: Some(i),
-            origin: None,
-            shared: Vec::new(),
-            rules: everything(),
-            extends: None,
-            dynamic: false,
-            sequence: false,
-            steps: Vec::new(),
-            fragments: Vec::new(),
-            deployment: false,
-            include_ancestors: false,
-        };
+        let view = View::of_everything(id, el.title.clone(), Some(i));
         b.model.generated_views.push(view);
     }
     for (view, span) in std::mem::take(&mut b.goes_to) {
@@ -1766,29 +1740,11 @@ impl Builder<'_> {
         }
     }
 
-    fn view(&mut self, def: &ViewDef, shared_styles: &[Rule]) {
-        // What a `views` block says of all its views, and what `global`
-        // blocks name, are about elements: LikeC4 has neither in a
-        // deployment view.
-        let mut rules = def.rules.clone();
-        let mut shared_styles = shared_styles;
-        if def.deployment {
-            shared_styles = &[];
-            let mut found = Vec::new();
-            without_globals(&mut rules, &mut found);
-            for span in found {
-                self.report(
-                    span,
-                    Severity::Warning,
-                    "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
-                );
-            }
-        }
+    /// A view as it is written, but for its rules (see `view_rules`): its
+    /// place among the views, unless it cannot be one of them.
+    fn view(&mut self, def: &ViewDef) -> Option<usize> {
         let of = match &def.of {
-            Some(reference) => match self.find(reference, None) {
-                Some(i) => Some(i),
-                None => return,
-            },
+            Some(reference) => Some(self.find(reference, None)?),
             None => None,
         };
         let id = match (&def.id, of) {
@@ -1799,19 +1755,14 @@ impl Builder<'_> {
         };
         if self.model.views.iter().any(|v| v.id == id) {
             self.error(def.span, format!("There is already a view '{id}'."));
-            return;
+            return None;
         }
         let title = match (&def.title, of) {
             (Some(title), _) => tidy(title),
             (None, Some(i)) => self.model.elements[i].title.clone(),
-            (None, None) if id == "index" && !def.deployment => "Landscape".to_string(),
+            (None, None) if id == "index" && !def.kind.is_deployment() => "Landscape".to_string(),
             (None, None) => id.clone(),
         };
-        // Check what the rules name now, so a typo is reported where it is
-        // written rather than silently showing nothing.
-        self.deploying = def.deployment;
-        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, of)).collect();
-        self.deploying = false;
         let mut steps = Vec::new();
         let mut fragments = Vec::new();
         self.step_items(&def.steps, &mut steps, &mut fragments, &mut Numbers::default(), None, 0);
@@ -1826,16 +1777,45 @@ impl Builder<'_> {
             description: tidy(def.description.as_deref().unwrap_or_default()),
             of,
             origin: Some(self.origin(def.span, def.end)),
-            shared: shared_styles.to_vec(),
-            rules,
+            shared: Vec::new(),
+            rules: Vec::new(),
             extends: def.extends.clone(),
-            dynamic: def.dynamic,
-            sequence: def.sequence,
+            kind: def.kind,
             steps,
             fragments,
-            deployment: def.deployment,
             include_ancestors: def.include_ancestors,
         });
+        Some(self.model.views.len() - 1)
+    }
+
+    /// The rules of the view at `at`, once every view is known and has
+    /// what it extends: each name in them is looked for from the element
+    /// the view is of, as it will be when the view is computed.
+    fn view_rules(&mut self, at: usize, def: &ViewDef, shared: &[Rule]) {
+        // What a `views` block says of all its views, and what `global`
+        // blocks name, are about elements: LikeC4 has neither in a
+        // deployment view.
+        let mut rules = def.rules.clone();
+        let mut shared = shared;
+        if def.kind.is_deployment() {
+            shared = &[];
+            let mut found = Vec::new();
+            without_globals(&mut rules, &mut found);
+            for span in found {
+                self.report(
+                    span,
+                    Severity::Warning,
+                    "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                );
+            }
+        }
+        let of = self.model.views[at].of;
+        self.deploying = def.kind.is_deployment();
+        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, of)).collect();
+        self.deploying = false;
+        let view = &mut self.model.views[at];
+        view.shared = shared.to_vec();
+        view.rules = rules;
     }
 
     /// The steps written in `items`, in order, and the blocks they are in.
@@ -1847,11 +1827,11 @@ impl Builder<'_> {
         steps: &mut Vec<Step>,
         fragments: &mut Vec<ViewFragment>,
         numbers: &mut Numbers,
-        inside: Option<(&str, usize)>,
+        inside: Option<(Option<FragmentKind>, usize)>,
         depth: usize,
     ) {
         const ONLY_BRANCHES: &str = "Only 'when' and 'else' go in an 'alt': write this inside one of them, as in alt { when 'ok' { a -> b } else { a -> c } }.";
-        let alt = inside.filter(|(kind, _)| *kind == "alt").map(|(_, at)| at);
+        let alt = inside.filter(|(kind, _)| *kind == Some(FragmentKind::Alt)).map(|(_, at)| at);
         // The `try` a `catch` or `finally` written next carries on.
         let mut trying: Option<usize> = None;
         for item in items {
@@ -1877,7 +1857,7 @@ impl Builder<'_> {
                 }
                 ast::StepItem::Block(block) => block,
             };
-            let word = block.word.as_str();
+            let word = block.word;
             let title = tidy(block.title.as_deref().unwrap_or_default());
             let section = |word: &str| ViewSection {
                 word: word.to_string(),
@@ -1888,26 +1868,26 @@ impl Builder<'_> {
             // Where its steps go: a part of the block it is in or follows,
             // or a block of its own.
             let (fragment, own) = match (word, alt, trying) {
-                ("when" | "else", Some(alt), _) => {
-                    fragments[alt].sections.push(section(if word == "else" { "else" } else { "" }));
+                (StepWord::When | StepWord::Else, Some(alt), _) => {
+                    fragments[alt].sections.push(section(if word == StepWord::Else { "else" } else { "" }));
                     (alt, false)
                 }
-                ("catch" | "finally", None, Some(tried)) => {
-                    fragments[tried].sections.push(section(word));
+                (StepWord::Catch | StepWord::Finally, None, Some(tried)) => {
+                    fragments[tried].sections.push(section(word.name()));
                     (tried, false)
                 }
                 _ => {
                     match word {
                         _ if alt.is_some() => self.error(block.span, ONLY_BRANCHES.into()),
-                        "when" | "else" => self.error(
+                        StepWord::When | StepWord::Else => self.error(
                             block.span,
-                            format!("'{word}' is a branch of 'alt': write it inside 'alt {{ }}', or use 'opt' for steps that only sometimes happen."),
+                            format!("'{}' is a branch of 'alt': write it inside 'alt {{ }}', or use 'opt' for steps that only sometimes happen.", word.name()),
                         ),
-                        "catch" | "finally" => self.error(
+                        StepWord::Catch | StepWord::Finally => self.error(
                             block.span,
-                            format!("'{word}' carries on a 'try': write it right after the '}}' of a 'try {{ }}'."),
+                            format!("'{}' carries on a 'try': write it right after the '}}' of a 'try {{ }}'.", word.name()),
                         ),
-                        "parallel" if matches!(inside, Some(("parallel", _))) => self.error(
+                        StepWord::Parallel if matches!(inside, Some((Some(FragmentKind::Parallel), _))) => self.error(
                             block.span,
                             "A 'parallel' block cannot be directly inside another: its steps already happen at once. Take the inner 'parallel' away.".into(),
                         ),
@@ -1915,34 +1895,31 @@ impl Builder<'_> {
                     }
                     // A branch that is astray is drawn as steps that only
                     // sometimes happen, which is what it means.
-                    let kind = match word {
-                        "when" | "else" | "catch" | "finally" => "opt",
-                        other => other,
-                    };
+                    let kind = FragmentKind::of(word).unwrap_or(FragmentKind::Opt);
                     // An `alt` has only its branches' parts.
-                    let sections = if kind == "alt" { Vec::new() } else { vec![section("")] };
-                    fragments.push(ViewFragment { kind: kind.to_string(), depth, sections });
+                    let sections = if kind == FragmentKind::Alt { Vec::new() } else { vec![section("")] };
+                    fragments.push(ViewFragment { kind, depth, sections });
                     (fragments.len() - 1, true)
                 }
             };
-            let kind = fragments[fragment].kind.clone();
-            trying = (kind == "try").then_some(fragment);
+            let kind = fragments[fragment].kind;
+            trying = (kind == FragmentKind::Try).then_some(fragment);
             // The steps of a `parallel` share a number: `3.1`, `3.2`.
-            let together = kind == "parallel" && numbers.part.is_none();
+            let together = kind == FragmentKind::Parallel && numbers.part.is_none();
             if together {
                 numbers.part = Some(0);
             }
             // What is in a branch is one block deeper than its `alt`.
             let deeper = fragments[fragment].depth + 1;
             // What is written in a branch is in the branch, not in its `alt`.
-            let around = if own { kind.as_str() } else { "" };
+            let around = own.then_some(kind);
             self.step_items(&block.items, steps, fragments, numbers, Some((around, fragment)), deeper);
             if together {
                 numbers.part = None;
             }
             // The part these steps went to ends here. (An `alt`'s parts
             // are its branches', which ended as each was read.)
-            if !(own && kind == "alt")
+            if !(own && kind == FragmentKind::Alt)
                 && let Some(last) = fragments[fragment].sections.last_mut()
             {
                 last.end = steps.len();
@@ -2062,7 +2039,7 @@ impl Builder<'_> {
                 let style = self.element_patch(style);
                 let mut inside = Vec::new();
                 for inner in rules {
-                    if let ViewRule::Global { style: true, span, .. } = inner {
+                    if let ViewRule::Global { kind: GlobalKind::Style, span, .. } = inner {
                         self.error(
                             *span,
                             "A group holds what it includes: use 'global predicate' here, and 'global style' in the view itself.".into(),
@@ -2094,10 +2071,10 @@ impl Builder<'_> {
                 }
                 Rule::Rank { rank: *rank, targets: targets.clone() }
             }
-            ViewRule::Global { name, style, span } => {
-                if !self.model.globals.contains_key(&(*style, name.clone())) {
-                    let what = if *style { "style" } else { "predicate group" };
-                    let known: Vec<&str> = self.model.global_names(*style).collect();
+            ViewRule::Global { name, kind, span } => {
+                if !self.model.globals.contains_key(&(*kind, name.clone())) {
+                    let what = kind.noun();
+                    let known: Vec<&str> = self.model.global_names(*kind).collect();
                     let hint = if known.is_empty() {
                         "Define it in a 'global { }' block.".to_string()
                     } else {
@@ -2105,7 +2082,7 @@ impl Builder<'_> {
                     };
                     self.error(*span, format!("There is no global {what} '{name}'. {hint}"));
                 }
-                Rule::Global { name: name.clone(), style: *style }
+                Rule::Global { name: name.clone(), kind: *kind }
             }
         }
     }

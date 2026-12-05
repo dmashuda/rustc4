@@ -13,14 +13,14 @@ mod parser;
 mod style;
 mod view;
 
-pub use ast::{Direction, Rank};
+pub use ast::{Direction, GlobalKind, Rank, ViewKind};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use model::{
     Diagnostic, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree, View,
     Workspace, load,
 };
 pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
-pub use view::{ComputedView, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
+pub use view::{ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
 /// `#rrggbb` or `#rgb` as red, green and blue.
 pub fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {

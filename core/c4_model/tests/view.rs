@@ -192,7 +192,7 @@ fn a_dynamic_view_shows_its_steps_in_order() {
     );
     assert!(ws.model.view_ids().contains(&"checkout"));
     let view = ws.model.compute_view("checkout").unwrap();
-    assert!(view.dynamic && view.sequence);
+    assert_eq!(view.kind, crate::ViewKind::Dynamic { sequence: true });
     assert_eq!((view.title.as_str(), view.direction), ("Checking out", crate::Direction::LeftRight));
     let (nodes, edges) = summary(&view);
     // The ends of every step, and the group that was asked for; not
@@ -1202,7 +1202,7 @@ fn deployed() -> crate::Workspace {
 
 fn deployment_shows(ws: &crate::Workspace, view: &str) -> (Vec<String>, Vec<String>) {
     let view = ws.model.compute_view(view).expect("the view is there");
-    assert!(view.deployment);
+    assert!(view.kind.is_deployment());
     (
         view.nodes.iter().map(|n| n.id.clone()).collect(),
         view.edges.iter().map(|e| format!("{} {}", e.id, e.label)).collect(),
@@ -1349,7 +1349,7 @@ fn a_deployment_view_shows_nodes_and_instances() {
 
     // The other views know nothing of it, nor it of them.
     assert_eq!(ws.model.generated_views.len(), 2);
-    assert!(!ws.model.compute_view("cloud").unwrap().deployment);
+    assert_eq!(ws.model.compute_view("cloud").unwrap().kind, crate::ViewKind::Element);
 }
 
 #[test]
@@ -1679,7 +1679,7 @@ fn blocks_of_steps_are_fragments_of_the_view() {
         .iter()
         .map(|f| {
             let sections = f.sections.iter().map(|s| (s.word.clone(), s.title.clone(), s.first, s.end));
-            (f.kind.clone(), f.depth, sections.collect())
+            (f.kind.name().to_string(), f.depth, sections.collect())
         })
         .collect();
     let part = |word: &str, title: &str, first, end| (word.to_string(), title.to_string(), first, end);
@@ -1729,7 +1729,7 @@ fn a_block_of_steps_in_the_wrong_place_is_said_and_still_drawn() {
         alt.sections.iter().map(|s| (s.first, s.end)).collect::<Vec<_>>(),
         [(1, 3), (3, 4), (4, 5), (5, 6)]
     );
-    let kinds: Vec<(&str, usize)> = view.fragments.iter().map(|f| (f.kind.as_str(), f.depth)).collect();
+    let kinds: Vec<(&str, usize)> = view.fragments.iter().map(|f| (f.kind.name(), f.depth)).collect();
     assert_eq!(
         kinds,
         [
@@ -1837,4 +1837,52 @@ views {
     assert_eq!((a.shape, a.opacity, a.multiple, a.color.as_str()), (crate::Shape::Queue, 0.4, true, "red"));
     assert_eq!(view.nodes.iter().find(|n| n.id == "b").unwrap().color, "red");
     assert_eq!((view.edges[0].head, view.edges[0].line), (Arrow::Crow, crate::Line::Dashed));
+}
+
+#[test]
+fn a_view_that_extends_another_names_things_from_where_that_one_is() {
+    // Two things are called `api`: which one a view means depends on what
+    // the view is of, and `b` is of `shop` because `a` is.
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element system; element component }
+model {
+  shop = system 'Shop' { api = component 'API'; db = component 'DB' }
+  bank = system 'Bank' { api = component 'API' }
+}
+views {
+  view b extends a { exclude api }
+  view a of shop { include * }
+  view c extends a { exclude ledger }
+}"
+        .into(),
+    }]);
+    // What is said of a name is what is drawn: `api` is found, as it is
+    // when the view is computed; `ledger` is nowhere.
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(messages, ["9:There is no element 'ledger'."]);
+    assert_eq!(summary(&ws.model.compute_view("b").unwrap()).0, ["shop", "shop.db"]);
+    // And the name is noted as meaning that one, for an editor.
+    let api = ws.model.index_of("shop.api").unwrap();
+    assert!(ws.references.iter().any(|r| r.line == 7 && r.to == crate::Target::Element(api)));
+}
+
+#[test]
+fn a_block_of_steps_is_written_with_one_of_its_words() {
+    use crate::FragmentKind;
+    use crate::ast::StepWord;
+    // Every word starts a block of its own or carries one on.
+    let starts: Vec<&str> = StepWord::NAMES
+        .iter()
+        .filter(|w| FragmentKind::of(StepWord::parse(w).unwrap()).is_some())
+        .copied()
+        .collect();
+    let mut kinds = FragmentKind::NAMES.to_vec();
+    kinds.sort_unstable();
+    let mut sorted = starts.clone();
+    sorted.sort_unstable();
+    assert_eq!(sorted, kinds);
+    assert_eq!(StepWord::parse("par"), Some(StepWord::Parallel));
+    assert_eq!(StepWord::parse("if").map(StepWord::name), Some("when"));
+    assert_eq!(FragmentKind::of(StepWord::Else), None);
 }

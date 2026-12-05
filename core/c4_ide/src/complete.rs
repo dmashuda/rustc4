@@ -10,7 +10,8 @@
 use std::collections::BTreeSet;
 
 use c4_model::{
-    Arrow, IconPosition, Lexeme, LexemeKind, Line, Model, Shape, Size, THEME_COLORS, Tree, Workspace, lexemes,
+    Arrow, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Shape, Size, THEME_COLORS, Tree,
+    Workspace, lexemes,
 };
 
 /// What a suggestion is, for an editor's icon beside it.
@@ -194,8 +195,8 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         Some("instanceOf") => out.elements(&model.logical),
         Some("extend") => out.elements(tree),
         Some("global") if in_view => out.words(&["style", "predicate"], CompletionKind::Keyword),
-        Some("style") if prev2 == Some("global") => out.globals(true),
-        Some("predicate") if prev2 == Some("global") => out.globals(false),
+        Some("style") if prev2 == Some("global") => out.globals(GlobalKind::Style),
+        Some("predicate") if prev2 == Some("global") => out.globals(GlobalKind::Predicate),
         Some("dynamic" | "deployment") if block == Some(Block::Views) => {
             out.words(&["view"], CompletionKind::Keyword)
         }
@@ -472,9 +473,9 @@ impl Out<'_> {
         }
     }
 
-    fn globals(&mut self, style: bool) {
+    fn globals(&mut self, kind: GlobalKind) {
         let model = self.model;
-        for name in model.global_names(style) {
+        for name in model.global_names(kind) {
             self.add(name, CompletionKind::Global, String::new());
         }
     }

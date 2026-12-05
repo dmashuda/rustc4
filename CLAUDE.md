@@ -82,6 +82,17 @@ One Rust core, thin bindings, renderers that only draw.
   `include ... with { }`); computing a view reads no property. Each word
   a look is written as stands once, in `style.rs`: a new shape is a line
   there, and its drawing.
+- **What a view is, is a type, not a flag or a word**: `ViewKind`
+  (`Element`, `Dynamic { sequence }`, `Deployment`) on the written view,
+  the `View` and the `ComputedView`; `FragmentKind` for a block of steps
+  (its `name()` is what its frame says); `GlobalKind` for what a `global`
+  names. The parser reads a block's word into `StepWord` once.
+- **What a view's rules name is looked for from the element the view is
+  of**, when `load` checks them and when the view is computed alike. A
+  view that extends another is of what that one is of, so `load` settles
+  every view and what it extends (`Builder::view`, `extends`) before it
+  reads any view's rules (`view_rules`). What a `views` block or a
+  `global` says for many views is checked from nowhere in particular.
 - **A model may come from many repositories.** Nothing may assume one file
   or one specification: names and view ids are global, identical kind
   specifications may repeat, and every element and relationship keeps its
