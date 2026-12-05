@@ -814,81 +814,14 @@ impl Graph {
 
     // ---------------------------------------------------------- 4. place --
 
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     fn place_x(&mut self) {
         let n = self.nodes.len();
         let left_of = |c: usize| n + 2 * c;
         let right_of = |c: usize| n + 2 * c + 1;
         let vars = n + 2 * self.clusters.len();
 
-        // What must be left of what, and by how much.
-        let mut cons: Vec<(usize, usize, f64)> = Vec::new();
-        for c in 1..self.clusters.len() {
-            let cluster = &self.clusters[c];
-            cons.push((left_of(c), right_of(c), cluster.min_w));
-            if cluster.parent != ROOT {
-                let outer = &self.clusters[cluster.parent];
-                cons.push((left_of(cluster.parent), left_of(c), outer.pad[0]));
-                cons.push((right_of(c), right_of(cluster.parent), outer.pad[1]));
-            }
-        }
-        for (i, node) in self.nodes.iter().enumerate() {
-            if node.cluster != ROOT {
-                let cluster = &self.clusters[node.cluster];
-                cons.push((left_of(node.cluster), i, cluster.pad[0] + node.wl));
-                cons.push((i, right_of(node.cluster), node.wr + cluster.pad[1]));
-            }
-        }
-        let node_sep = self.node_sep;
-        let sep = |kind: Kind| if matches!(kind, Kind::Dummy | Kind::Label) { EDGE_SEP } else { node_sep };
-        for row in &self.ranks {
-            for pair in row.windows(2) {
-                let (a, b) = (&self.nodes[pair[0]], &self.nodes[pair[1]]);
-                if a.cluster == b.cluster {
-                    cons.push((pair[0], pair[1], a.wr + (sep(a.kind) + sep(b.kind)) / 2.0 + b.wl));
-                    continue;
-                }
-                let shared = self.common(a.cluster, b.cluster);
-                let (left, reach_l) = if a.cluster == shared {
-                    (pair[0], a.wr)
-                } else {
-                    (right_of(self.child_toward(shared, a.cluster)), 0.0)
-                };
-                let (right, reach_r) = if b.cluster == shared {
-                    (pair[1], b.wl)
-                } else {
-                    (left_of(self.child_toward(shared, b.cluster)), 0.0)
-                };
-                cons.push((left, right, reach_l + GROUP_SEP + reach_r));
-            }
-        }
-
-        let mut ins: Vec<Vec<usize>> = vec![Vec::new(); vars];
-        let mut outs: Vec<Vec<usize>> = vec![Vec::new(); vars];
-        for (i, &(l, r, _)) in cons.iter().enumerate() {
-            outs[l].push(i);
-            ins[r].push(i);
-        }
-        let mut waiting: Vec<usize> = ins.iter().map(|v| v.len()).collect();
-        let mut topo: Vec<usize> = (0..vars).filter(|&v| waiting[v] == 0).collect();
-        let mut at = 0;
-        while at < topo.len() {
-            let v = topo[at];
-            at += 1;
-            for &c in &outs[v] {
-                let r = cons[c].1;
-                waiting[r] -= 1;
-                if waiting[r] == 0 {
-                    topo.push(r);
-                }
-            }
-        }
-        // Cannot happen while rows agree on the order of groups; if it ever
-        // did, an overlap is better than no drawing.
-        if topo.len() < vars {
-            let seen: std::collections::BTreeSet<usize> = topo.iter().copied().collect();
-            topo.extend((0..vars).filter(|v| !seen.contains(v)));
-        }
+        let cons = self.separations();
+        let (ins, topo) = sorted(&cons, vars);
 
         // Start packed to the left.
         let mut x = vec![0.0f64; vars];
@@ -898,31 +831,7 @@ impl Graph {
             }
         }
 
-        // What pulls on what: lines, more strongly between two placeholders
-        // so long lines run straight. An anchor is drawn to the middle of
-        // its group without pulling back.
-        let mut pulls: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        let soft = |kind: Kind| matches!(kind, Kind::Dummy | Kind::Label);
-        for edge in &self.edges {
-            if edge.input.is_some() {
-                for pair in edge.chain.windows(2) {
-                    let w = match (soft(self.nodes[pair[0]].kind), soft(self.nodes[pair[1]].kind)) {
-                        (true, true) => 24.0,
-                        (false, false) => 1.0,
-                        _ => 2.0,
-                    };
-                    pulls[pair[0]].push((pair[1], w));
-                    pulls[pair[1]].push((pair[0], w));
-                }
-            } else {
-                let (anchor, member) = if matches!(self.nodes[edge.from].kind, Kind::Anchor { .. }) {
-                    (edge.from, edge.to)
-                } else {
-                    (edge.to, edge.from)
-                };
-                pulls[anchor].push((member, 0.25));
-            }
-        }
+        let pulls = self.pulls();
         let mut by_depth: Vec<usize> = (1..self.clusters.len()).collect();
         by_depth.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
         let mut members: Vec<Vec<usize>> = vec![Vec::new(); self.clusters.len()];
@@ -1002,6 +911,84 @@ impl Graph {
             cluster.left = left;
             cluster.right = right;
         }
+    }
+
+    /// What must be left of what, and by how much: `(left, right, gap)`
+    /// over the nodes and then each group's two borders.
+    fn separations(&self) -> Vec<(usize, usize, f64)> {
+        let n = self.nodes.len();
+        let left_of = |c: usize| n + 2 * c;
+        let right_of = |c: usize| n + 2 * c + 1;
+        let mut cons: Vec<(usize, usize, f64)> = Vec::new();
+        for c in 1..self.clusters.len() {
+            let cluster = &self.clusters[c];
+            cons.push((left_of(c), right_of(c), cluster.min_w));
+            if cluster.parent != ROOT {
+                let outer = &self.clusters[cluster.parent];
+                cons.push((left_of(cluster.parent), left_of(c), outer.pad[0]));
+                cons.push((right_of(c), right_of(cluster.parent), outer.pad[1]));
+            }
+        }
+        for (i, node) in self.nodes.iter().enumerate() {
+            if node.cluster != ROOT {
+                let cluster = &self.clusters[node.cluster];
+                cons.push((left_of(node.cluster), i, cluster.pad[0] + node.wl));
+                cons.push((i, right_of(node.cluster), node.wr + cluster.pad[1]));
+            }
+        }
+        let node_sep = self.node_sep;
+        let sep = |kind: Kind| if matches!(kind, Kind::Dummy | Kind::Label) { EDGE_SEP } else { node_sep };
+        for row in &self.ranks {
+            for pair in row.windows(2) {
+                let (a, b) = (&self.nodes[pair[0]], &self.nodes[pair[1]]);
+                if a.cluster == b.cluster {
+                    cons.push((pair[0], pair[1], a.wr + (sep(a.kind) + sep(b.kind)) / 2.0 + b.wl));
+                    continue;
+                }
+                let shared = self.common(a.cluster, b.cluster);
+                let (left, reach_l) = if a.cluster == shared {
+                    (pair[0], a.wr)
+                } else {
+                    (right_of(self.child_toward(shared, a.cluster)), 0.0)
+                };
+                let (right, reach_r) = if b.cluster == shared {
+                    (pair[1], b.wl)
+                } else {
+                    (left_of(self.child_toward(shared, b.cluster)), 0.0)
+                };
+                cons.push((left, right, reach_l + GROUP_SEP + reach_r));
+            }
+        }
+        cons
+    }
+
+    /// What pulls on what: lines, more strongly between two placeholders
+    /// so long lines run straight. An anchor is drawn to the middle of
+    /// its group without pulling back.
+    fn pulls(&self) -> Vec<Vec<(usize, f64)>> {
+        let mut pulls: Vec<Vec<(usize, f64)>> = vec![Vec::new(); self.nodes.len()];
+        let soft = |kind: Kind| matches!(kind, Kind::Dummy | Kind::Label);
+        for edge in &self.edges {
+            if edge.input.is_some() {
+                for pair in edge.chain.windows(2) {
+                    let w = match (soft(self.nodes[pair[0]].kind), soft(self.nodes[pair[1]].kind)) {
+                        (true, true) => 24.0,
+                        (false, false) => 1.0,
+                        _ => 2.0,
+                    };
+                    pulls[pair[0]].push((pair[1], w));
+                    pulls[pair[1]].push((pair[0], w));
+                }
+            } else {
+                let (anchor, member) = if matches!(self.nodes[edge.from].kind, Kind::Anchor { .. }) {
+                    (edge.from, edge.to)
+                } else {
+                    (edge.to, edge.from)
+                };
+                pulls[anchor].push((member, 0.25));
+            }
+        }
+        pulls
     }
 
     /// Top-to-bottom positions; returns each row's top and bottom.
@@ -1151,4 +1138,36 @@ fn number(ranks: &[Vec<usize>], pos: &mut [f64]) {
             pos[node] = i as f64;
         }
     }
+}
+
+/// Which constraints end at each variable, and the variables in an order
+/// that has each after everything that must be left of it.
+fn sorted(cons: &[(usize, usize, f64)], vars: usize) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let mut ins: Vec<Vec<usize>> = vec![Vec::new(); vars];
+    let mut outs: Vec<Vec<usize>> = vec![Vec::new(); vars];
+    for (i, &(l, r, _)) in cons.iter().enumerate() {
+        outs[l].push(i);
+        ins[r].push(i);
+    }
+    let mut waiting: Vec<usize> = ins.iter().map(|v| v.len()).collect();
+    let mut topo: Vec<usize> = (0..vars).filter(|&v| waiting[v] == 0).collect();
+    let mut at = 0;
+    while at < topo.len() {
+        let v = topo[at];
+        at += 1;
+        for &c in &outs[v] {
+            let r = cons[c].1;
+            waiting[r] -= 1;
+            if waiting[r] == 0 {
+                topo.push(r);
+            }
+        }
+    }
+    // Cannot happen while rows agree on the order of groups; if it ever
+    // did, an overlap is better than no drawing.
+    if topo.len() < vars {
+        let seen: std::collections::BTreeSet<usize> = topo.iter().copied().collect();
+        topo.extend((0..vars).filter(|v| !seen.contains(v)));
+    }
+    (ins, topo)
 }

@@ -127,205 +127,236 @@ pub fn lex(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>) {
 }
 
 /// The same, and where the comments are: for coloring the source.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
 pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, Vec<Comment>) {
-    let mut comments = Vec::new();
-    let chars: Vec<char> = text.chars().collect();
-    let mut tokens = Vec::new();
-    let mut errors = Vec::new();
-    let (mut i, mut line, mut col) = (0usize, 1u32, 1u32);
-    let mut spaced = true;
+    let mut lexer = Lexer {
+        file,
+        chars: text.chars().collect(),
+        i: 0,
+        line: 1,
+        col: 1,
+        spaced: true,
+        tokens: Vec::new(),
+        errors: Vec::new(),
+        comments: Vec::new(),
+    };
+    while lexer.i < lexer.chars.len() {
+        lexer.token();
+    }
+    let end = lexer.here();
+    lexer.tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true });
+    (lexer.tokens, lexer.errors, lexer.comments)
+}
 
-    macro_rules! advance {
-        () => {{
-            if chars[i] == '\n' {
-                line += 1;
-                col = 1;
-            } else {
-                col += 1;
-            }
-            i += 1;
-        }};
+/// The text, how far into it the reading is, and what was read so far.
+struct Lexer {
+    file: usize,
+    chars: Vec<char>,
+    i: usize,
+    line: u32,
+    col: u32,
+    /// Whether whitespace or a comment came right before here.
+    spaced: bool,
+    tokens: Vec<Token>,
+    errors: Vec<Problem>,
+    comments: Vec<Comment>,
+}
+
+impl Lexer {
+    fn here(&self) -> Span {
+        Span { file: self.file, line: self.line, col: self.col }
     }
 
-    while i < chars.len() {
-        let c = chars[i];
-        let next = chars.get(i + 1).copied().unwrap_or('\0');
+    /// The character `ahead` of here, if the text goes on that far.
+    fn at(&self, ahead: usize) -> Option<char> {
+        self.chars.get(self.i + ahead).copied()
+    }
+
+    fn more(&self) -> bool {
+        self.i < self.chars.len()
+    }
+
+    /// Whether `what` is written `ahead` of here.
+    fn starts(&self, ahead: usize, what: &str) -> bool {
+        what.chars().enumerate().all(|(k, w)| self.at(ahead + k) == Some(w))
+    }
+
+    fn advance(&mut self) {
+        if self.chars[self.i] == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        self.i += 1;
+    }
+
+    /// Takes characters for as long as `wanted` says, and gives them.
+    fn take_while(&mut self, wanted: impl Fn(&Lexer) -> bool) -> String {
+        let mut s = String::new();
+        while self.more() && wanted(self) {
+            s.push(self.chars[self.i]);
+            self.advance();
+        }
+        s
+    }
+
+    /// Called once the token's characters are taken: where it ends is
+    /// where the lexer is.
+    fn push(&mut self, tok: Tok, span: Span) {
+        self.tokens.push(Token { tok, span, end: self.here(), spaced: self.spaced });
+        self.spaced = false;
+    }
+
+    /// Reads what is here: whitespace, a comment or one token.
+    fn token(&mut self) {
+        let c = self.chars[self.i];
+        let next = self.at(1).unwrap_or('\0');
         if c.is_whitespace() {
-            advance!();
-            spaced = true;
-            continue;
+            self.advance();
+            self.spaced = true;
+            return;
         }
         if c == '/' && next == '/' {
-            let start = Span { file, line, col };
-            while i < chars.len() && chars[i] != '\n' {
-                advance!();
-            }
-            comments.push(Comment { span: start, end: Span { file, line, col } });
-            spaced = true;
-            continue;
+            let start = self.here();
+            self.take_while(|l| l.chars[l.i] != '\n');
+            self.comments.push(Comment { span: start, end: self.here() });
+            self.spaced = true;
+            return;
         }
         if c == '/' && next == '*' {
-            let start = Span { file, line, col };
-            advance!();
-            advance!();
-            let from = i;
-            let mut closed = false;
-            while i < chars.len() {
-                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
-                    advance!();
-                    advance!();
-                    closed = true;
-                    break;
-                }
-                advance!();
-            }
-            if !closed {
-                errors.push(Problem::error(start, "This comment is never closed."));
-            }
-            comments.push(Comment { span: start, end: Span { file, line, col } });
-            // How LikeC4's editor saves a view arranged by hand.
-            if chars[from..i].iter().collect::<String>().contains("@likec4-generated") {
-                errors.push(Problem::warning(
-                    start,
-                    "Manual layout is not supported yet; this view is laid out automatically.",
-                ));
-            }
-            spaced = true;
-            continue;
+            self.block_comment();
+            return;
         }
-
-        let span = Span { file, line, col };
-        // Called once the token's characters are taken: where it ends is
-        // where the lexer is.
-        macro_rules! push {
-            ($tok:expr) => {{
-                tokens.push(Token { tok: $tok, span, end: Span { file, line, col }, spaced });
-                spaced = false;
-            }};
-        }
-
-        // Strings, in either quote, over as many lines as they like.
+        let span = self.here();
         if c == '\'' || c == '"' {
-            // Three of them open a string that ends at the next three, so
-            // that it can hold quotes of its own: Markdown, usually.
-            let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
-            advance!();
-            if triple {
-                advance!();
-                advance!();
-            }
-            let mut s = String::new();
-            let mut closed = false;
-            while i < chars.len() {
-                let d = chars[i];
-                if triple {
-                    if d == c && chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c) {
-                        advance!();
-                        advance!();
-                        advance!();
-                        closed = true;
-                        break;
-                    }
-                    s.push(d);
-                    advance!();
-                    continue;
-                }
-                if d == '\\' && i + 1 < chars.len() {
-                    advance!();
-                    s.push(match chars[i] {
-                        'n' => '\n',
-                        't' => '\t',
-                        other => other,
-                    });
-                    advance!();
-                    continue;
-                }
-                advance!();
-                if d == c {
-                    closed = true;
-                    break;
-                }
-                s.push(d);
-            }
-            if !closed {
-                errors.push(Problem::error(span, "This string is never closed."));
-            }
-            push!(Tok::Str(s));
-            continue;
-        }
-
-        // A URL (`https://...`) or a relative path (`./docs`, `../docs`), verbatim.
-        let rest_starts =
-            |at: usize, what: &str| what.chars().enumerate().all(|(k, w)| chars.get(at + k) == Some(&w));
-        let scheme_end = {
-            let mut k = i;
-            while k < chars.len() && chars[k].is_ascii_alphabetic() {
-                k += 1;
-            }
-            k
-        };
-        let is_url = scheme_end > i && rest_starts(scheme_end, "://");
-        // `@/x.svg` is a path too: from wherever images are kept.
-        let is_path = rest_starts(i, "./") || rest_starts(i, "../") || rest_starts(i, "@/");
-        if is_url || is_path {
-            let mut s = String::new();
-            while i < chars.len() && !chars[i].is_whitespace() {
-                s.push(chars[i]);
-                advance!();
-            }
+            let tok = self.string(c, span);
+            self.push(tok, span);
+        } else if self.is_raw() {
+            let mut s = self.take_while(|l| !l.chars[l.i].is_whitespace());
             // `icon ./a.svg; color red`: what ends the line is not part of it.
             while s.ends_with([';', ',']) {
                 s.pop();
             }
-            push!(Tok::Raw(s));
-            continue;
+            self.push(Tok::Raw(s), span);
+        } else if is_ident_start(c) {
+            // A hyphen belongs to the name only when the name goes on
+            // after it: `api-gateway`, but not the `-` of `a->b`.
+            let s = self.take_while(|l| {
+                let d = l.chars[l.i];
+                is_ident_char(d) || (d == '-' && l.at(1).is_some_and(is_ident_char))
+            });
+            self.push(Tok::Ident(s), span);
+        } else if c.is_ascii_digit() {
+            let s = self.take_while(|l| {
+                let d = l.chars[l.i];
+                d.is_ascii_alphanumeric() || d == '.' || d == '%'
+            });
+            self.push(Tok::Num(s), span);
+        } else if c == '#' {
+            self.advance();
+            let s = self.take_while(|l| is_ident_char(l.chars[l.i]) || l.chars[l.i] == '-');
+            self.push(Tok::Hash(s), span);
+        } else {
+            self.symbol(c, next, span);
         }
+    }
 
-        if is_ident_start(c) {
-            let mut s = String::new();
-            while i < chars.len() {
-                let d = chars[i];
-                // A hyphen belongs to the name only when the name goes on
-                // after it: `api-gateway`, but not the `-` of `a->b`.
-                let hyphen = d == '-' && chars.get(i + 1).is_some_and(|&e| is_ident_char(e));
-                if !(is_ident_char(d) || hyphen) {
+    /// `/* ... */`, over as many lines as it likes.
+    fn block_comment(&mut self) {
+        let start = self.here();
+        self.advance();
+        self.advance();
+        let from = self.i;
+        let mut closed = false;
+        while self.more() {
+            if self.starts(0, "*/") {
+                self.advance();
+                self.advance();
+                closed = true;
+                break;
+            }
+            self.advance();
+        }
+        if !closed {
+            self.errors.push(Problem::error(start, "This comment is never closed."));
+        }
+        self.comments.push(Comment { span: start, end: self.here() });
+        // How LikeC4's editor saves a view arranged by hand.
+        if self.chars[from..self.i].iter().collect::<String>().contains("@likec4-generated") {
+            self.errors.push(Problem::warning(
+                start,
+                "Manual layout is not supported yet; this view is laid out automatically.",
+            ));
+        }
+        self.spaced = true;
+    }
+
+    /// A string, in either quote, over as many lines as it likes.
+    fn string(&mut self, quote: char, span: Span) -> Tok {
+        // Three of them open a string that ends at the next three, so
+        // that it can hold quotes of its own: Markdown, usually.
+        let three: String = [quote; 3].iter().collect();
+        let triple = self.starts(0, &three);
+        self.advance();
+        if triple {
+            self.advance();
+            self.advance();
+        }
+        let mut s = String::new();
+        let mut closed = false;
+        while self.more() {
+            let d = self.chars[self.i];
+            if triple {
+                if self.starts(0, &three) {
+                    self.advance();
+                    self.advance();
+                    self.advance();
+                    closed = true;
                     break;
                 }
                 s.push(d);
-                advance!();
+                self.advance();
+                continue;
             }
-            push!(Tok::Ident(s));
-            continue;
-        }
-
-        if c.is_ascii_digit() {
-            let mut s = String::new();
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '.' || chars[i] == '%')
-            {
-                s.push(chars[i]);
-                advance!();
+            if d == '\\' && self.i + 1 < self.chars.len() {
+                self.advance();
+                s.push(match self.chars[self.i] {
+                    'n' => '\n',
+                    't' => '\t',
+                    other => other,
+                });
+                self.advance();
+                continue;
             }
-            push!(Tok::Num(s));
-            continue;
-        }
-
-        if c == '#' {
-            advance!();
-            let mut s = String::new();
-            while i < chars.len() && (is_ident_char(chars[i]) || chars[i] == '-') {
-                s.push(chars[i]);
-                advance!();
+            self.advance();
+            if d == quote {
+                closed = true;
+                break;
             }
-            push!(Tok::Hash(s));
-            continue;
+            s.push(d);
         }
+        if !closed {
+            self.errors.push(Problem::error(span, "This string is never closed."));
+        }
+        Tok::Str(s)
+    }
 
+    /// Whether a URL (`https://...`) or a relative path (`./docs`,
+    /// `../docs`) begins here: it is read verbatim.
+    fn is_raw(&self) -> bool {
+        let scheme = self.chars[self.i..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
+        let is_url = scheme > 0 && self.starts(scheme, "://");
+        // `@/x.svg` is a path too: from wherever images are kept.
+        is_url || self.starts(0, "./") || self.starts(0, "../") || self.starts(0, "@/")
+    }
+
+    /// An arrow, a brace or another mark; anything else cannot be read.
+    fn symbol(&mut self, c: char, next: char, span: Span) {
         let (tok, len) = match (c, next) {
             ('-', '>') => (Tok::Arrow, 2),
             ('-', '[') => (Tok::ArrowOpen, 2),
-            (']', '-') if chars.get(i + 2) == Some(&'>') => (Tok::ArrowClose, 3),
-            ('<', '-') if chars.get(i + 2) == Some(&'>') => (Tok::BiArrow, 3),
+            (']', '-') if self.at(2) == Some('>') => (Tok::ArrowClose, 3),
+            ('<', '-') if self.at(2) == Some('>') => (Tok::BiArrow, 3),
             ('<', '-') => (Tok::BackArrow, 2),
             ('!', '=') => (Tok::Ne, 2),
             ('=', '=') => (Tok::Eq, 2),
@@ -342,19 +373,16 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
             (';', _) => (Tok::Semi, 1),
             (',', _) => (Tok::Comma, 1),
             _ => {
-                errors.push(Problem::error(span, format!("Unexpected character '{c}'.")));
-                advance!();
-                continue;
+                self.errors.push(Problem::error(span, format!("Unexpected character '{c}'.")));
+                self.advance();
+                return;
             }
         };
         for _ in 0..len {
-            advance!();
+            self.advance();
         }
-        push!(tok);
+        self.push(tok, span);
     }
-    let end = Span { file, line, col };
-    tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true });
-    (tokens, errors, comments)
 }
 
 /// A piece of source as the lexer reads it: what an editor colors.
