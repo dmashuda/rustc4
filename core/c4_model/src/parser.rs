@@ -886,16 +886,11 @@ impl Parser {
         let rank = if *self.peek() == Tok::LBrace {
             Rank::Same
         } else {
-            let how = self.ident("'same', 'min', 'max', 'source' or 'sink'")?;
-            match how.as_str() {
-                "same" => Rank::Same,
-                "min" => Rank::Min,
-                "max" => Rank::Max,
-                "source" => Rank::Source,
-                "sink" => Rank::Sink,
-                _ => {
-                    return self
-                        .fail(at, format!("Unknown rank '{how}': use same, min, max, source or sink."));
+            let how = self.ident(&any_of(Rank::NAMES, "'"))?;
+            match Rank::parse(&how) {
+                Some(rank) => rank,
+                None => {
+                    return self.fail(at, format!("Unknown rank '{how}': use {}.", any_of(Rank::NAMES, "")));
                 }
             }
         };
@@ -914,17 +909,9 @@ impl Parser {
     fn auto_layout(&mut self) -> Res<ViewRule> {
         let at = self.span();
         let dir = self.ident("a direction")?;
-        let direction = match dir.as_str() {
-            "TopBottom" => Direction::TopBottom,
-            "BottomTop" => Direction::BottomTop,
-            "LeftRight" => Direction::LeftRight,
-            "RightLeft" => Direction::RightLeft,
-            _ => {
-                return self.fail(
-                    at,
-                    format!("Unknown direction '{dir}': use TopBottom, BottomTop, LeftRight or RightLeft."),
-                );
-            }
+        let Some(direction) = Direction::parse(&dir) else {
+            return self
+                .fail(at, format!("Unknown direction '{dir}': use {}.", any_of(Direction::NAMES, "")));
         };
         // Then, if it says: how far apart rows are, and how far
         // apart the boxes in a row.
@@ -1064,13 +1051,12 @@ impl Parser {
         if self.is_word("variant") {
             self.next();
             let at = self.span();
-            let variant = self.ident("'diagram' or 'sequence'")?;
-            let sequence = match variant.as_str() {
-                "sequence" => true,
-                "diagram" => false,
-                _ => return self.fail(at, format!("Unknown variant '{variant}': use diagram or sequence.")),
+            let variant = self.ident(&any_of(Variant::NAMES, "'"))?;
+            let Some(how) = Variant::parse(&variant) else {
+                return self
+                    .fail(at, format!("Unknown variant '{variant}': use {}.", any_of(Variant::NAMES, "")));
             };
-            view.kind = ViewKind::Dynamic { sequence };
+            view.kind = ViewKind::Dynamic { sequence: how == Variant::Sequence };
             return Ok(());
         }
         self.view_item(view)

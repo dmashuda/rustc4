@@ -160,25 +160,49 @@ pub struct RelationDef {
     pub links: Vec<(String, Option<String>)>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    TopBottom,
-    BottomTop,
-    LeftRight,
-    RightLeft,
+words! {
+    /// Which way an `autoLayout` goes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Direction {
+        TopBottom = "TopBottom",
+        BottomTop = "BottomTop",
+        LeftRight = "LeftRight",
+        RightLeft = "RightLeft",
+    }
 }
 
-/// What a `rank` block asks of the boxes it names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Rank {
-    /// On one row.
-    Same,
-    /// On the first row, or the last.
-    Min,
-    Max,
-    /// The same, and nothing else on that row.
-    Source,
-    Sink,
+words! {
+    /// What a `rank` block asks of the boxes it names.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Rank {
+        /// On one row.
+        Same = "same",
+        /// On the first row, or the last.
+        Min = "min",
+        Max = "max",
+        /// The same, and nothing else on that row.
+        Source = "source",
+        Sink = "sink",
+    }
+}
+
+words! {
+    /// How a dynamic view is drawn: what `variant` says.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    Variant {
+        Diagram = "diagram",
+        Sequence = "sequence",
+    }
+}
+
+/// `a, b or c`: every one of a few words, for saying which there are.
+/// Each between `quote`s, if any.
+pub(crate) fn any_of(words: &[&str], quote: &str) -> String {
+    let quoted: Vec<String> = words.iter().map(|w| format!("{quote}{w}{quote}")).collect();
+    match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    }
 }
 
 #[derive(Debug)]

@@ -14,7 +14,7 @@ mod parser;
 mod style;
 mod view;
 
-pub use ast::{Direction, GlobalKind, Rank, ViewKind};
+pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use load::load;
 pub use model::{

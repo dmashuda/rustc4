@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use c4_model::{
-    Arrow, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Shape, Size, THEME_COLORS, Tree,
-    TreeKind, Workspace, lexemes,
+    Arrow, Direction, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Rank, Shape, Size, StepWord,
+    THEME_COLORS, Tree, TreeKind, Variant, Workspace, lexemes,
 };
 
 /// What a suggestion is, for an editor's icon beside it.
@@ -63,7 +63,6 @@ enum Block {
 
 // What a look may be (a shape, a line, an arrow, a size, a side, a color)
 // is the model's own list of it.
-const DIRECTIONS: &[&str] = &["TopBottom", "BottomTop", "LeftRight", "RightLeft"];
 const STYLE: &[&str] = &[
     "shape",
     "color",
@@ -253,9 +252,9 @@ fn values(word: &str) -> Option<&'static [&'static str]> {
         "iconPosition" => IconPosition::NAMES,
         "multiple" => &["true", "false"],
         "icon" => &["none"],
-        "autoLayout" => DIRECTIONS,
-        "variant" => &["diagram", "sequence"],
-        "rank" => &["same", "min", "max", "source", "sink"],
+        "autoLayout" => Direction::NAMES,
+        "variant" => Variant::NAMES,
+        "rank" => Rank::NAMES,
         _ => return None,
     })
 }
@@ -346,11 +345,7 @@ fn block(parent: Option<Block>, words: &[&str], arrow: bool) -> Block {
         {
             Block::With
         }
-        (
-            Some(Block::DynamicBody),
-            "parallel" | "par" | "opt" | "loop" | "alt" | "when" | "if" | "else" | "break" | "try" | "catch"
-            | "finally" | "critical",
-        ) => Block::DynamicBody,
+        (Some(Block::DynamicBody), word) if StepWord::parse(word).is_some() => Block::DynamicBody,
         (
             Some(
                 Block::DynamicBody | Block::Model | Block::ElementBody | Block::Deployment | Block::NodeBody,
@@ -439,10 +434,7 @@ impl Out<'_> {
             Some(Block::DynamicBody) => {
                 self.words(&["title", "description", "link"], CompletionKind::Property);
                 self.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
-                self.words(
-                    &["parallel", "opt", "loop", "alt", "when", "else", "break", "try", "catch", "finally"],
-                    CompletionKind::Keyword,
-                );
+                self.words(StepWord::NAMES, CompletionKind::Keyword);
                 self.elements(tree);
             }
             Some(Block::With) => {
