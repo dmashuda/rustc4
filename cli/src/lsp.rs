@@ -303,87 +303,99 @@ impl Server {
 
     /// One message in; the messages to send back (a reply, notifications),
     /// and whether to stop.
-    #[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
     pub fn handle(&mut self, message: &Value) -> (Vec<Value>, bool) {
         let params = &message["params"];
         let method = message["method"].as_str().unwrap_or_default();
         let id = message.get("id").filter(|id| !id.is_null()).cloned();
-        let document = &params["textDocument"];
         let mut out = Vec::new();
         let result = match method {
-            "initialize" => {
-                if self.roots.is_empty() {
-                    let folders = params["workspaceFolders"].as_array().cloned().unwrap_or_default();
-                    let uris: Vec<&str> = if folders.is_empty() {
-                        params["rootUri"].as_str().into_iter().collect()
-                    } else {
-                        folders.iter().filter_map(|f| f["uri"].as_str()).collect()
-                    };
-                    self.roots = uris
-                        .into_iter()
-                        .filter(|u| u.starts_with("file:"))
-                        .map(|u| uri_name(u).into())
-                        .collect();
-                }
-                self.read_disk();
-                self.rebuild();
-                Ok(json!({
-                    "capabilities": {
-                        "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
-                        "documentSymbolProvider": true,
-                        "hoverProvider": true,
-                        "definitionProvider": true,
-                        "referencesProvider": true,
-                        // After a dot, what is inside; after `#`, the tags.
-                        "completionProvider": { "triggerCharacters": [".", "#"] },
-                        "renameProvider": { "prepareProvider": true },
-                        "semanticTokensProvider": {
-                            "legend": {
-                                "tokenTypes": TokenKind::ALL.map(token_type),
-                                "tokenModifiers": ["declaration"],
-                            },
-                            "full": true,
-                        },
-                    },
-                    "serverInfo": { "name": "rustc4", "version": "0.1.0" },
-                }))
-            }
-            "initialized" => {
-                out.extend(self.diagnostics());
-                return (out, false);
-            }
+            "initialize" => Ok(self.initialize(params)),
+            "initialized" => return (self.diagnostics(), false),
             "shutdown" => Ok(Value::Null),
             "exit" => return (out, true),
             "textDocument/didOpen" | "textDocument/didChange" => {
-                let uri = document["uri"].as_str().unwrap_or_default().to_string();
-                // A whole document each time: the server asked for that.
-                let text = if method == "textDocument/didOpen" {
-                    document["text"].as_str()
-                } else {
-                    params["contentChanges"]
-                        .as_array()
-                        .and_then(|c| c.last())
-                        .and_then(|c| c["text"].as_str())
-                };
-                if let Some(text) = text {
-                    self.open.insert(uri_name(&uri), (uri, text.to_string()));
-                }
-                if method == "textDocument/didOpen" {
-                    self.read_disk();
-                }
-                self.rebuild();
-                out.extend(self.diagnostics());
-                return (out, false);
+                self.changed(method, params);
+                return (self.diagnostics(), false);
             }
             "textDocument/didClose" | "textDocument/didSave" | "workspace/didChangeWatchedFiles" => {
                 if method == "textDocument/didClose" {
-                    self.open.remove(&uri_name(document["uri"].as_str().unwrap_or_default()));
+                    self.open.remove(&uri_name(params["textDocument"]["uri"].as_str().unwrap_or_default()));
                 }
                 self.read_disk();
                 self.rebuild();
-                out.extend(self.diagnostics());
-                return (out, false);
+                return (self.diagnostics(), false);
             }
+            other => self.answer(other, params),
+        };
+        // A notification is never answered.
+        if let Some(id) = id {
+            out.push(match result {
+                Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
+            });
+        }
+        (out, false)
+    }
+
+    /// The folders to read, and what this server can be asked.
+    fn initialize(&mut self, params: &Value) -> Value {
+        if self.roots.is_empty() {
+            let folders = params["workspaceFolders"].as_array().cloned().unwrap_or_default();
+            let uris: Vec<&str> = if folders.is_empty() {
+                params["rootUri"].as_str().into_iter().collect()
+            } else {
+                folders.iter().filter_map(|f| f["uri"].as_str()).collect()
+            };
+            self.roots =
+                uris.into_iter().filter(|u| u.starts_with("file:")).map(|u| uri_name(u).into()).collect();
+        }
+        self.read_disk();
+        self.rebuild();
+        json!({
+            "capabilities": {
+                "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
+                "documentSymbolProvider": true,
+                "hoverProvider": true,
+                "definitionProvider": true,
+                "referencesProvider": true,
+                // After a dot, what is inside; after `#`, the tags.
+                "completionProvider": { "triggerCharacters": [".", "#"] },
+                "renameProvider": { "prepareProvider": true },
+                "semanticTokensProvider": {
+                    "legend": {
+                        "tokenTypes": TokenKind::ALL.map(token_type),
+                        "tokenModifiers": ["declaration"],
+                    },
+                    "full": true,
+                },
+            },
+            "serverInfo": { "name": "rustc4", "version": "0.1.0" },
+        })
+    }
+
+    /// A document was opened or typed in: its text is what the editor has.
+    fn changed(&mut self, method: &str, params: &Value) {
+        let document = &params["textDocument"];
+        let uri = document["uri"].as_str().unwrap_or_default().to_string();
+        // A whole document each time: the server asked for that.
+        let text = if method == "textDocument/didOpen" {
+            document["text"].as_str()
+        } else {
+            params["contentChanges"].as_array().and_then(|c| c.last()).and_then(|c| c["text"].as_str())
+        };
+        if let Some(text) = text {
+            self.open.insert(uri_name(&uri), (uri, text.to_string()));
+        }
+        if method == "textDocument/didOpen" {
+            self.read_disk();
+        }
+        self.rebuild();
+    }
+
+    /// What a request is answered with, or the error.
+    fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
+        let document = &params["textDocument"];
+        match method {
             "textDocument/documentSymbol" => Ok(self.outline(document["uri"].as_str().unwrap_or_default())),
             "textDocument/hover" => {
                 Ok(self.hover(document["uri"].as_str().unwrap_or_default(), &params["position"]))
@@ -411,15 +423,7 @@ impl Server {
                 params["newName"].as_str().unwrap_or_default(),
             ),
             other => Err(json!({ "code": -32601, "message": format!("no method '{other}'") })),
-        };
-        // A notification is never answered.
-        if let Some(id) = id {
-            out.push(match result {
-                Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-                Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
-            });
         }
-        (out, false)
     }
 }
 
