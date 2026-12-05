@@ -275,7 +275,12 @@ fn many_boxes_do_not_overlap() {
         assert!(out.edges.iter().all(|e| e.points.len() >= 2));
         // No line goes through a box it is not a line of, and no
         // line's words lie over a box or over another line's.
-        let within = |r: &Rect| [r.x + 1.0, r.y + 1.0, r.x + r.w - 1.0, r.y + r.h - 1.0];
+        let within = |r: &Rect| Bounds {
+            left: r.x + 1.0,
+            top: r.y + 1.0,
+            right: r.x + r.w - 1.0,
+            bottom: r.y + r.h - 1.0,
+        };
         for (e, route) in out.edges.iter().enumerate() {
             for other in (4..n.len()).filter(|&i| i != edges[e].source && i != edges[e].target) {
                 for pair in route.points.windows(2) {
@@ -303,12 +308,12 @@ fn a_long_line_is_straight_where_nothing_is_in_its_way() {
     assert_eq!((first.1, last.1), (n[0].y + n[0].h, n[3].y));
     // Not through the boxes it passes, nor nearer them than it may be.
     for passed in [&n[1], &n[2]] {
-        let near = [
-            passed.x - CLEAR_BOX + 1.0,
-            passed.y - CLEAR_BOX + 1.0,
-            passed.x + passed.w + CLEAR_BOX - 1.0,
-            passed.y + passed.h + CLEAR_BOX - 1.0,
-        ];
+        let near = Bounds {
+            left: passed.x - CLEAR_BOX + 1.0,
+            top: passed.y - CLEAR_BOX + 1.0,
+            right: passed.x + passed.w + CLEAR_BOX - 1.0,
+            bottom: passed.y + passed.h + CLEAR_BOX - 1.0,
+        };
         assert!(pts.windows(2).all(|w| !crosses(w[0], w[1], near)), "{pts:?}");
     }
     // And little longer than the straight line between its ends.

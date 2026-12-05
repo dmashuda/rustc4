@@ -191,6 +191,13 @@ words! {
     }
 }
 
+impl Direction {
+    /// Whether its rows are side by side, its lines going across.
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Direction::LeftRight | Direction::RightLeft)
+    }
+}
+
 words! {
     /// What a `rank` block asks of the boxes it names.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

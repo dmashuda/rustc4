@@ -69,6 +69,12 @@ impl Element {
     pub fn summary_or_description(&self) -> &str {
         if self.summary.is_empty() { &self.description } else { &self.summary }
     }
+
+    /// What is said of it at length: the description, or the summary if it
+    /// has none.
+    pub fn description_or_summary(&self) -> &str {
+        if self.description.is_empty() { &self.summary } else { &self.description }
+    }
 }
 
 /// Where something was written: in a model gathered from many
@@ -315,8 +321,13 @@ impl View {
 }
 
 impl Workspace {
+    /// The problems that are errors, in order.
+    pub fn errors(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.diagnostics.iter().filter(|d| d.severity == Severity::Error)
+    }
+
     pub fn has_errors(&self) -> bool {
-        self.diagnostics.iter().any(|d| d.severity == Severity::Error)
+        self.errors().next().is_some()
     }
 }
 
@@ -324,6 +335,26 @@ impl Model {
     /// The names `global { }` blocks give: of styles, or of predicates.
     pub fn global_names(&self, kind: GlobalKind) -> impl Iterator<Item = &str> {
         self.globals.keys().filter(move |(k, _)| *k == kind).map(|(_, name)| name.as_str())
+    }
+
+    /// How big it is: its elements, its relationships and its written
+    /// views, each counted (`3 elements`, `1 view`).
+    pub fn counts(&self) -> [String; 3] {
+        [
+            crate::plural(self.elements.len(), "element", "elements"),
+            crate::plural(self.relations.len(), "relationship", "relationships"),
+            crate::plural(self.views.len(), "view", "views"),
+        ]
+    }
+
+    /// The written views of a tree that show what is called `fqn` in it,
+    /// in the order written. Each is computed to find out.
+    pub fn views_showing(&self, tree: TreeKind, fqn: &str) -> Vec<&View> {
+        self.views
+            .iter()
+            .filter(|v| v.kind.tree() == tree)
+            .filter(|v| self.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn)))
+            .collect()
     }
 
     /// Every view there is: the written ones, then the generated.

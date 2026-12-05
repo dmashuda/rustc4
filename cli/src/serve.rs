@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use c4_model::{Source, Workspace};
 
-use crate::{collect, plural, read_sources, report, site};
+use crate::{collect, read_sources, report, site};
 
 /// How often the files are looked at.
 const POLL: Duration = Duration::from_millis(250);
@@ -70,13 +70,7 @@ fn named(sources: &[Source], ws: &Workspace) -> Vec<String> {
 }
 
 fn counts(ws: &Workspace) -> String {
-    let m = &ws.model;
-    format!(
-        "{}, {}, {}",
-        plural(m.elements.len(), "element", "elements"),
-        plural(m.relations.len(), "relationship", "relationships"),
-        plural(m.views.len(), "view", "views")
-    )
+    ws.model.counts().join(", ")
 }
 
 pub struct Server {

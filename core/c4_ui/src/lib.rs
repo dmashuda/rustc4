@@ -28,7 +28,7 @@
 //! | `file.remove` | removes the source file showing, if it is not the only one |
 
 use c4_layout::Diagram;
-use c4_model::{Severity, Source, Workspace, plural};
+use c4_model::{Severity, Source, TreeKind, Workspace, plural};
 use serde::Serialize;
 
 /// What is selected: a box or a line of the diagram showing, by its id
@@ -106,6 +106,13 @@ pub struct Section {
 pub struct Link {
     pub url: String,
     pub text: String,
+}
+
+impl Link {
+    /// A link says its title, or where it goes if it has none.
+    fn new(url: &str, title: &str) -> Link {
+        Link { url: url.to_string(), text: if title.is_empty() { url } else { title }.to_string() }
+    }
 }
 
 /// The panel about what is selected.
@@ -443,7 +450,7 @@ impl C4Ui {
             .last()
             .and_then(|id| model.view_def(id))
             .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.title)));
-        let errors = self.workspace.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
+        let errors = self.workspace.errors().count();
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
             description: showing.map(|v| v.description.clone()).unwrap_or_default(),
@@ -488,16 +495,7 @@ impl C4Ui {
     /// How big the model is, or how much is wrong with it.
     fn status(&self, errors: usize) -> String {
         let model = &self.workspace.model;
-        if errors > 0 {
-            plural(errors, "problem", "problems")
-        } else {
-            format!(
-                "{} · {} · {}",
-                plural(model.elements.len(), "element", "elements"),
-                plural(model.relations.len(), "relationship", "relationships"),
-                plural(model.views.len(), "view", "views")
-            )
-        }
+        if errors > 0 { plural(errors, "problem", "problems") } else { model.counts().join(" · ") }
     }
 
     /// What to say where the diagram would be, when there is none or it
@@ -642,7 +640,7 @@ impl C4Ui {
         // What is showing is of the deployment model in a deployment
         // view, of the elements in any other.
         let model = whole.tree_of(&self.view);
-        let deployment = whole.view_def(&self.view).is_some_and(|v| v.kind.is_deployment());
+        let tree = whole.view_def(&self.view).map_or(TreeKind::Logical, |v| v.kind.tree());
         let index = model.index_of(fqn)?;
         let el = &model.elements[index];
         let mut actions = Vec::new();
@@ -675,10 +673,9 @@ impl C4Ui {
             sections.push(Section { title: "Contains".into(), rows });
         }
         let in_views: Vec<Item> = whole
-            .views
-            .iter()
-            .filter(|v| v.id != self.view && v.kind.is_deployment() == deployment)
-            .filter(|v| whole.compute_view(&v.id).is_some_and(|c| c.nodes.iter().any(|n| n.id == fqn)))
+            .views_showing(tree, fqn)
+            .into_iter()
+            .filter(|v| v.id != self.view)
             .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(&v.description))
             .collect();
         if !in_views.is_empty() {
@@ -697,16 +694,9 @@ impl C4Ui {
                 None => format!("{} · {}", el.kind, el.fqn),
             },
             technology: el.technology.clone(),
-            description: if el.description.is_empty() { &el.summary } else { &el.description }.clone(),
+            description: el.description_or_summary().to_string(),
             tags: el.tags.clone(),
-            links: el
-                .links
-                .iter()
-                .map(|(url, title)| Link {
-                    url: url.clone(),
-                    text: if title.is_empty() { url.clone() } else { title.clone() },
-                })
-                .collect(),
+            links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
             sections,
             close: Item::new("details.close", "Close"),
@@ -754,10 +744,7 @@ impl C4Ui {
         let mut links: Vec<Link> = Vec::new();
         for (url, title) in edge.relations.iter().flat_map(|&r| &model.relations[r].links) {
             if !links.iter().any(|l| l.url == *url) {
-                links.push(Link {
-                    url: url.clone(),
-                    text: if title.is_empty() { url.clone() } else { title.clone() },
-                });
+                links.push(Link::new(url, title));
             }
         }
         let mut sections = Vec::new();

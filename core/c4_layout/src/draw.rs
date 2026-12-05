@@ -112,7 +112,7 @@ fn box_words(
         top += gap;
         labels.push(Label {
             x: round(cx),
-            y: round(top + line_h / 2.0 + size * 0.35),
+            y: baseline(top, line_h, size),
             text: text.to_string(),
             size: round(size),
             bold,
@@ -202,7 +202,7 @@ pub(crate) fn edge(
         for line in &words.lines {
             labels.push(Label {
                 x: round(x),
-                y: round(top + EDGE_LABEL_LINE / 2.0 + EDGE_LABEL_SIZE * 0.35),
+                y: baseline(top, EDGE_LABEL_LINE, EDGE_LABEL_SIZE),
                 text: line.clone(),
                 size: EDGE_LABEL_SIZE,
                 bold: false,
@@ -215,7 +215,7 @@ pub(crate) fn edge(
         if !words.technology.is_empty() {
             labels.push(Label {
                 x: round(x),
-                y: round(top + EDGE_LABEL_LINE / 2.0 + EDGE_TECH_SIZE * 0.35),
+                y: baseline(top, EDGE_LABEL_LINE, EDGE_TECH_SIZE),
                 text: words.technology.clone(),
                 size: EDGE_TECH_SIZE,
                 bold: false,
@@ -244,7 +244,7 @@ pub(crate) fn edge(
 fn frame_label(x: f64, top: f64, text: String, bold: bool) -> Label {
     Label {
         x: round(x),
-        y: round(top + sequence::FRAME_HEAD / 2.0 + FRAME_TEXT_SIZE * 0.35),
+        y: baseline(top, sequence::FRAME_HEAD, FRAME_TEXT_SIZE),
         text,
         size: FRAME_TEXT_SIZE,
         bold,
@@ -311,6 +311,12 @@ pub(crate) fn lifelines(view: &ComputedView, lines_down: &[sequence::Lifeline]) 
 }
 
 /// Two decimals: plenty for a pixel, and short in SVG and JSON.
+/// Where the baseline of text of a size is, for it to stand in the middle
+/// of a line that starts at `top`.
+fn baseline(top: f64, line: f64, size: f64) -> f64 {
+    round(top + line / 2.0 + size * 0.35)
+}
+
 pub(crate) fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }

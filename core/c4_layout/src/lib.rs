@@ -13,7 +13,7 @@ pub mod theme;
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, Direction, ViewEdge};
+use c4_model::{ComputedView, ViewEdge};
 
 pub use diagram::{
     Anchor, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Marker, Node, Point,
@@ -111,7 +111,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         .map(|(i, node)| draw::node(node, placed.nodes[i], sized[i].as_ref(), depth_of(i), colors))
         .collect();
     // Words go over a step's line, centered, as under a line going across.
-    let horizontal = sequence || matches!(view.direction, Direction::LeftRight | Direction::RightLeft);
+    let horizontal = sequence || view.direction.is_horizontal();
     let edges = lines
         .iter()
         .zip(&placed.edges)

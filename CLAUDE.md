@@ -135,6 +135,10 @@ One Rust core, thin bindings, renderers that only draw.
   (`Model::tree`, `kinds_of`, `Target::tree`, `ViewKind::tree`), not by a
   `bool`. What is asked of a tree's shape is `Tree`'s to answer (`child`,
   `roots`, `ancestors`, `depth`, `joins`), not a loop over `parent`.
+- **What is said of a model in more than one place is the model's to
+  say**: how big it is (`Model::counts`), which views show a thing
+  (`Model::views_showing`), what went wrong (`Workspace::errors`). The
+  UI, `c4_query` and the CLI join or count those, and word nothing anew.
 - **A view's `group` is a node of the computed view** that is not an
   element: `ViewNode::frame`, with an id of its own (`@group1`, in the
   order written), `group` set, and its members' `parent`. Layout and
@@ -260,7 +264,8 @@ leave it, the one at the last to arrive. A line between two boxes of one
 set gets a single placeholder in the row below and goes round under them.
 
 Groups are not nodes: a group is a pair of border variables in the x
-constraints and a span of rows. A line to a group as a whole ends at an
+constraints and a span of rows. The groups round a box or a group are
+`Graph::groups_from`; a rectangle to keep clear of is a `Bounds`. A line to a group as a whole ends at an
 invisible anchor inside it and is clipped at the border.
 
 ## Origin

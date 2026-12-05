@@ -7,6 +7,7 @@
 //!
 //! Coordinates are pixels from the top left of the diagram.
 
+use crate::draw::round;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -226,4 +227,41 @@ pub struct Diagram {
     pub frames: Vec<Frame>,
     /// There when it was asked for and the view has something to explain.
     pub legend: Option<Legend>,
+}
+
+impl Diagram {
+    /// Moves everything drawn so far down, and makes the diagram that
+    /// much higher. A legend stays where it is: it is put over the rest.
+    pub(crate) fn move_down(&mut self, by: f64) {
+        let label = |l: &mut Label| l.y = round(l.y + by);
+        let point = |p: &mut Point| p.y = round(p.y + by);
+        for node in &mut self.nodes {
+            node.y = round(node.y + by);
+            node.behind.iter_mut().for_each(point);
+            node.labels.iter_mut().for_each(label);
+            if let Some(icon) = &mut node.icon {
+                icon.y = round(icon.y + by);
+            }
+        }
+        for edge in &mut self.edges {
+            edge.path.iter_mut().for_each(point);
+            edge.labels.iter_mut().for_each(label);
+            for marker in &mut edge.markers {
+                marker.points.iter_mut().for_each(point);
+            }
+        }
+        for lifeline in &mut self.lifelines {
+            point(&mut lifeline.from);
+            point(&mut lifeline.to);
+        }
+        for frame in &mut self.frames {
+            frame.y = round(frame.y + by);
+            frame.labels.iter_mut().for_each(label);
+            for divider in &mut frame.dividers {
+                point(&mut divider.from);
+                point(&mut divider.to);
+            }
+        }
+        self.height += by;
+    }
 }

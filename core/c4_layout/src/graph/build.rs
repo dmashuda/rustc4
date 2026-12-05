@@ -71,7 +71,7 @@ impl Graph {
         rank_gap: Option<f64>,
         node_gap: Option<f64>,
     ) -> (Graph, Inputs) {
-        let horizontal = matches!(direction, Direction::LeftRight | Direction::RightLeft);
+        let horizontal = direction.is_horizontal();
         let mut g = Graph {
             nodes: Vec::new(),
             clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, 0.0)],

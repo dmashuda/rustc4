@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn crossing_a_rectangle_and_rounding_a_corner() {
-    let r = [10.0, 10.0, 20.0, 20.0];
+    let r = Bounds { left: 10.0, top: 10.0, right: 20.0, bottom: 20.0 };
     assert!(crosses((0.0, 0.0), (30.0, 30.0), r));
     assert!(crosses((15.0, 0.0), (15.0, 12.0), r));
     assert!(!crosses((0.0, 0.0), (9.0, 30.0), r));

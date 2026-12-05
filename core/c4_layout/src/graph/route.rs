@@ -6,8 +6,8 @@ use c4_model::Direction;
 
 use super::build::{Inputs, Placed};
 use super::{
-    CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, Graph, InEdge, Kind, LABEL_GAP, LOOP, MARGIN, Output, Rect, Route,
-    STUB,
+    Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, Graph, InEdge, Kind, LABEL_GAP, LOOP, MARGIN, Output, Rect,
+    Route, STUB,
 };
 
 /// Everything is worked out as if lines ran top to bottom: this turns it
@@ -25,9 +25,9 @@ impl Turn {
         }
     }
 
-    fn rect(self, x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
-        let (ax, ay) = self.point(x0, y0);
-        let (bx, by) = self.point(x1, y1);
+    fn rect(self, of: Bounds) -> Rect {
+        let (ax, ay) = self.point(of.left, of.top);
+        let (bx, by) = self.point(of.right, of.bottom);
         Rect { x: ax.min(bx), y: ay.min(by), w: (ax - bx).abs(), h: (ay - by).abs() }
     }
 }
@@ -52,43 +52,27 @@ struct Draft {
 struct Router<'a> {
     g: &'a Graph,
     turn: Turn,
-    /// What a line must stay clear of: (left, top, right, bottom), and the
-    /// box, or the placeholder with a line's words, it is.
-    boxes: Vec<([f64; 4], usize)>,
+    /// What a line must stay clear of, and the box, or the placeholder
+    /// with a line's words, it is.
+    boxes: Vec<(Bounds, usize)>,
     /// The same of each group.
-    groups: Vec<[f64; 4]>,
+    groups: Vec<Bounds>,
     /// Every line as it now stands.
     lines: Vec<Vec<(f64, f64)>>,
 }
 
 impl<'a> Router<'a> {
     fn new(g: &'a Graph, turn: Turn, lines: Vec<Vec<(f64, f64)>>) -> Router<'a> {
-        // What a line must stay clear of: (left, top, right, bottom), and the
-        // box, or after the boxes the group, it is.
-        let mut boxes: Vec<([f64; 4], usize)> = Vec::new();
+        let mut boxes: Vec<(Bounds, usize)> = Vec::new();
         for (i, n) in g.nodes.iter().enumerate() {
             match n.kind {
-                Kind::Real => boxes.push((
-                    [
-                        n.x - n.wl - CLEAR_BOX,
-                        n.y - n.h / 2.0 - CLEAR_BOX,
-                        n.x + n.wr + CLEAR_BOX,
-                        n.y + n.h / 2.0 + CLEAR_BOX,
-                    ],
-                    i,
-                )),
+                Kind::Real => boxes.push((n.bounds().grown(CLEAR_BOX), i)),
                 // The words of a line, beside it.
-                Kind::Label => boxes.push(([n.x + 2.0, n.y - n.h / 2.0, n.x + n.wr, n.y + n.h / 2.0], i)),
+                Kind::Label => boxes.push((Bounds { left: n.x + 2.0, ..n.bounds() }, i)),
                 _ => {}
             }
         }
-        let groups: Vec<[f64; 4]> = g
-            .clusters
-            .iter()
-            .map(|c| {
-                [c.left - CLEAR_GROUP, c.top - CLEAR_GROUP, c.right + CLEAR_GROUP, c.bottom + CLEAR_GROUP]
-            })
-            .collect();
+        let groups: Vec<Bounds> = g.clusters.iter().map(|c| c.bounds().grown(CLEAR_GROUP)).collect();
         Router { g, turn, boxes, groups, lines }
     }
 
@@ -138,24 +122,20 @@ impl<'a> Router<'a> {
                 let free = self.straighten(&pts, &kept, a, b, *m);
                 let (top, bottom) = (node.y - node.h / 2.0, node.y + node.h / 2.0);
                 let x = x_at(&free, top).max(x_at(&free, bottom));
-                let place = [x + 2.0, top, x + node.wr, bottom];
-                let over =
-                    |r: [f64; 4]| place[0] < r[2] && r[0] < place[2] && place[1] < r[3] && r[1] < place[3];
-                let within = |r: [f64; 4]| {
-                    place[0] >= r[0] && place[2] <= r[2] && place[1] >= r[1] && place[3] <= r[3]
-                };
-                let pad = [place[0] - 3.0, place[1] - 3.0, place[2] + 3.0, place[3] + 3.0];
-                let fits = self.boxes.iter().all(|&(r, n)| n == *m || !over(r))
+                let place = Bounds { left: x + 2.0, top, right: x + node.wr, bottom };
+                let pad = place.grown(3.0);
+                // Clear of every border, or well inside it.
+                let fits = self.boxes.iter().all(|&(r, n)| n == *m || !place.overlaps(r))
                     && self.g.clusters.iter().skip(1).all(|c| {
-                        !over([c.left - 4.0, c.top - 4.0, c.right + 4.0, c.bottom + 4.0])
-                            || within([c.left + 4.0, c.top + 4.0, c.right - 4.0, c.bottom - 4.0])
+                        !place.overlaps(c.bounds().grown(4.0)) || place.within(c.bounds().grown(-4.0))
                     })
                     && self.lines.iter().enumerate().all(|(other, line)| {
                         other == at || line.windows(2).all(|w| !crosses(w[0], w[1], pad))
                     });
                 if fits {
                     moved = Some((free, *m, place));
-                    label = Some(self.turn.rect(x + LABEL_GAP, top, x + node.wr - LABEL_GAP, bottom));
+                    let words = Bounds { left: x + LABEL_GAP, top, right: x + node.wr - LABEL_GAP, bottom };
+                    label = Some(self.turn.rect(words));
                 }
             }
             if let Some((free, m, place)) = moved {
@@ -200,13 +180,11 @@ impl Graph {
             .zip(&inputs.room)
             .map(|(placed, room)| match *placed {
                 Placed::Box(node) => {
-                    let n = &self.nodes[node];
-                    turn.rect(n.x - n.wl, n.y - n.h / 2.0, n.x + n.wr - room, n.y + n.h / 2.0)
+                    // Without the room kept beside it for its loops.
+                    let all = self.nodes[node].bounds();
+                    turn.rect(Bounds { right: all.right - room, ..all })
                 }
-                Placed::Group(cluster) => {
-                    let c = &self.clusters[cluster];
-                    turn.rect(c.left, c.top, c.right, c.bottom)
-                }
+                Placed::Group(cluster) => turn.rect(self.clusters[cluster].bounds()),
             })
             .collect()
     }
@@ -277,12 +255,12 @@ impl Graph {
             if node.kind == Kind::Label {
                 let from = if bottom - top > 0.5 && !flat { pts.len() - 2 } else { pts.len() - 1 };
                 words = Some((m, (from..pts.len()).collect()));
-                label = Some(turn.rect(
-                    node.x + LABEL_GAP,
-                    node.y - node.h / 2.0,
-                    node.x + node.wr - LABEL_GAP,
-                    node.y + node.h / 2.0,
-                ));
+                let all = node.bounds();
+                label = Some(turn.rect(Bounds {
+                    left: node.x + LABEL_GAP,
+                    right: node.x + node.wr - LABEL_GAP,
+                    ..all
+                }));
             }
         }
         if flat {
@@ -335,7 +313,12 @@ impl Graph {
                 if horizontal { (edge.label_h, edge.label_w) } else { (edge.label_w, edge.label_h) };
             let label = (words_w > 0.0).then(|| {
                 let x = right + LOOP + LABEL_GAP;
-                turn.rect(x, middle - words_h / 2.0, x + words_w, middle + words_h / 2.0)
+                turn.rect(Bounds {
+                    left: x,
+                    top: middle - words_h / 2.0,
+                    right: x + words_w,
+                    bottom: middle + words_h / 2.0,
+                })
             });
             let pts = [
                 (right, middle - half),
@@ -422,13 +405,12 @@ fn x_at(pts: &[(f64, f64)], y: f64) -> f64 {
     pts.last().map_or(0.0, |p| p.0)
 }
 
-/// Whether the straight line from `p` to `q` touches the rectangle
-/// (left, top, right, bottom).
-pub(super) fn crosses(p: (f64, f64), q: (f64, f64), r: [f64; 4]) -> bool {
+/// Whether the straight line from `p` to `q` touches a rectangle.
+pub(super) fn crosses(p: (f64, f64), q: (f64, f64), r: Bounds) -> bool {
     let (dx, dy) = (q.0 - p.0, q.1 - p.1);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     // For each side: how far along the line it is crossed, going in or out.
-    for (d, near, far) in [(dx, r[0] - p.0, r[2] - p.0), (dy, r[1] - p.1, r[3] - p.1)] {
+    for (d, near, far) in [(dx, r.left - p.0, r.right - p.0), (dy, r.top - p.1, r.bottom - p.1)] {
         if d.abs() < 1e-9 {
             if near > 0.0 || far < 0.0 {
                 return false;
