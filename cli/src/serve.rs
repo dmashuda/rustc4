@@ -73,9 +73,9 @@ fn counts(ws: &Workspace) -> String {
     let m = &ws.model;
     format!(
         "{}, {}, {}",
-        plural(m.elements.len(), "element"),
-        plural(m.relations.len(), "relationship"),
-        plural(m.views.len(), "view")
+        plural(m.elements.len(), "element", "elements"),
+        plural(m.relations.len(), "relationship", "relationships"),
+        plural(m.views.len(), "view", "views")
     )
 }
 

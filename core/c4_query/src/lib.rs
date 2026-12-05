@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{Model, Relation};
+use c4_model::{Model, Relation, plural};
 
 /// Which way to follow relationships from an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,10 +27,6 @@ pub enum Direction {
 
 /// No answer runs longer than this many list lines; the rest are counted.
 const MAX_LINES: usize = 60;
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
-}
 
 /// `shop.api (API, service)`
 fn name(model: &Model, i: usize) -> String {

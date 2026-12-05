@@ -28,7 +28,7 @@
 //! | `file.remove` | removes the source file showing, if it is not the only one |
 
 use c4_layout::Diagram;
-use c4_model::{Severity, Source, Workspace};
+use c4_model::{Severity, Source, Workspace, plural};
 use serde::Serialize;
 
 /// Something to tap. `hint` says what it does, for a tooltip or a screen
@@ -204,10 +204,6 @@ pub struct C4Ui {
     /// Whether the legend is wanted, and whether this view would have one.
     legend: bool,
     has_legend: bool,
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 impl C4Ui {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::tests::{FLEET, deployed};
 
 const TEXT: &str = "specification {
   element system
@@ -109,4 +110,298 @@ fn an_element_and_a_kind_know_where_their_names_are() {
     assert_eq!((api.origin.line, api.origin.col), (7, 5));
     let service = &ws.model.kinds["service"];
     assert_eq!((service.origin.file.as_str(), service.origin.line, service.origin.col), ("a.c4", 3, 11));
+}
+
+#[test]
+fn text_over_several_lines_loses_its_indentation() {
+    let ws = load(&[Source {
+        name: "t.c4".into(),
+        text: "specification { element box }
+                model {
+                    a = box '  A  ' {
+                        description '
+                            First line
+                              and the second
+
+                            after a gap
+                        '
+                    }
+                    b = box ''
+                }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty());
+    let a = ws.model.element("a").unwrap();
+    assert_eq!(a.title, "A");
+    assert_eq!(a.description, "First line\nand the second\n\nafter a gap");
+    assert_eq!(ws.model.element("b").unwrap().title, "b", "an empty title is no title");
+}
+
+#[test]
+fn files_may_repeat_a_specification_but_not_contradict_it() {
+    let file = |name: &str, text: &str| Source { name: name.into(), text: text.into() };
+    let spec = "specification { element box { style { color green } } relationship async { line dotted } }";
+    let ws = load(&[
+        file("one/a.c4", &format!("{spec} model {{ a = box }}")),
+        file("two/b.c4", &format!("{spec} model {{ b = box; b -[async]-> a }}")),
+        file("three/c.c4", "specification { element box { style { color red } } }"),
+    ]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| d.to_string()).collect();
+    assert_eq!(
+        messages,
+        ["three/c.c4:1:25: error: The element kind 'box' is specified twice, and differently."]
+    );
+    assert_eq!(ws.model.relations.len(), 1);
+    // Each remembers the file it was written in.
+    assert_eq!(ws.model.element("b").unwrap().origin.to_string(), "two/b.c4:1");
+    assert_eq!(ws.model.relations[0].origin.file, "two/b.c4");
+}
+
+#[test]
+fn mistakes_are_explained() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box { style { shape circle; color pink } } }
+model {
+  a = box
+  a = box
+  b = widget
+  a -> a
+}
+views { view v of missing { include * } }"
+            .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(messages.len(), 6, "{messages:#?}");
+    assert!(messages[0].starts_with("1:Unknown shape 'circle'"));
+    assert!(messages[1].starts_with("1:Unknown color 'pink'"));
+    assert_eq!(messages[2], "4:There is already an element 'a'.");
+    assert_eq!(messages[3], "5:Unknown element kind 'widget'. The kinds specified are: box.");
+    assert_eq!(messages[4], "6:A relationship needs two different elements.");
+    assert_eq!(messages[5], "8:There is no element 'missing'.");
+}
+
+/// What LikeC4 reads and this does not draw is said, never dropped
+/// quietly, and none of it stops the model.
+#[test]
+fn what_is_not_supported_is_a_warning() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box { style { icon tech:rust } } }
+likec4lib { icons { } }
+model {
+  a = box { icon aws:lambda; style { iconColor red } }
+  b = box { style { sizing fixed; icon @/b.svg } }
+  c = box { icon ./c.bmp }
+  a -> b
+}
+views {
+  /** @likec4-generated(v1) abc */
+  view v { include *
+    autoLayout LeftRight 120 110 ortho }
+}"
+        .into(),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert!(ws.diagnostics.iter().all(|d| d.severity == Severity::Warning), "{messages:#?}");
+    assert_eq!(
+        messages,
+        [
+            "1:Bundled icons ('tech:rust') are not supported yet; use a URL, or the path of an image file like './rust.svg'.",
+            "2:'likec4lib' blocks are not supported yet; this one is ignored.",
+            "4:Bundled icons ('aws:lambda') are not supported yet; use a URL, or the path of an image file like './lambda.svg'.",
+            "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
+            "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
+            "5:Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.",
+            "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL.",
+            "10:Manual layout is not supported yet; this view is laid out automatically.",
+            "12:'ortho' routing is not supported yet; lines are drawn as curves.",
+        ]
+    );
+    assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 1));
+}
+
+#[test]
+fn an_icon_is_an_image_that_is_not_text() {
+    let model = Source {
+        name: "shop/m.c4".into(),
+        text: "specification { element box }
+model {
+  a = box { icon ./logo.png }
+  b = box { icon ./photo.JPG }
+}"
+        .into(),
+    };
+    let ws = load(std::slice::from_ref(&model));
+    assert_eq!(ws.wanted, ["shop/logo.png", "shop/photo.JPG"]);
+    assert_eq!(ws.diagnostics.len(), 2);
+
+    // Whoever reads files gives an image's bytes in base64.
+    let png = Source::from_bytes("shop/logo.png", &[0x89, b'P', b'N', b'G']).unwrap();
+    assert_eq!(png.text, "iVBORw==");
+    assert_eq!(Source::from_bytes("a.c4", b"model {}").unwrap().text, "model {}");
+    assert!(Source::from_bytes("a.c4", &[0xff]).is_none());
+    let ws = load(&[model, png, Source::from_bytes("shop/photo.JPG", b"jpg").unwrap()]);
+    assert!(ws.wanted.is_empty() && ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let icon = |name: &str| ws.model.element(name).unwrap().style.icon.clone();
+    assert_eq!(icon("a").as_deref(), Some("data:image/png;base64,iVBORw=="));
+    assert_eq!(icon("b").as_deref(), Some("data:image/jpeg;base64,anBn"));
+}
+
+#[test]
+fn a_description_can_be_kept_in_a_file() {
+    let model = Source {
+        name: "arch/m.c4".into(),
+        text: "specification { element box }
+model {
+  a = box { descriptionFile ./docs/a.md }
+  b = box { descriptionFile ../shared.txt; description 'Said here' }
+  c = box { descriptionFile ./c.docx }
+  d = box { style { border none } }
+}"
+        .into(),
+    };
+    let ws = load(std::slice::from_ref(&model));
+    assert_eq!(ws.wanted, ["arch/docs/a.md"]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        [
+            "3:There is no file 'arch/docs/a.md' for this description: check the path, or write the text as its description.",
+            "5:A description from a file like './c.docx' is not supported yet; use a .md or .txt file.",
+        ]
+    );
+    // With the file, it is one more source, and not read as a model.
+    let text = Source { name: "arch/docs/a.md".into(), text: "\n  # A\n\n  Does **things**.\n".into() };
+    let ws = load(&[model, text]);
+    assert_eq!(ws.diagnostics.len(), 1, "{:?}", ws.diagnostics);
+    assert!(ws.wanted.is_empty());
+    assert_eq!(ws.model.elements.len(), 4);
+    assert_eq!(ws.model.element("a").unwrap().description, "# A\n\nDoes **things**.");
+    // Written out, it is what is written.
+    assert_eq!(ws.model.element("b").unwrap().description, "Said here");
+    assert_eq!(ws.model.element("d").unwrap().style.border, crate::Line::None);
+}
+
+#[test]
+fn a_condition_that_cannot_be_read_says_how_to_write_it() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: format!(
+            "{FLEET}
+views {{
+  view a {{ include * where source.kind is service }}
+  view b {{ include * where name is api }}
+  view c {{ include * where kind service }}
+  view d {{ include * where (kind is service }}
+}}"
+        ),
+    }]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "'source.' and 'target.' ask about a relationship's ends: use them after a relationship, like '-> a where source.kind is x'.",
+            "Expected 'kind', 'tag' or 'metadata' in a 'where' condition, found 'name'.",
+            "Expected 'is' or 'is not', found 'service'.",
+            "Expected ')', found '}'.",
+        ]
+    );
+}
+
+#[test]
+fn an_import_names_what_is_already_in_the_model() {
+    let ws = load(&[
+        Source { name: "fleet.c4".into(), text: FLEET.into() },
+        Source {
+            name: "mine.c4".into(),
+            text: "import { api, ghost } from 'fleet'
+model { mine = service 'Mine' { -> api 'calls' } }"
+                .into(),
+        },
+    ]);
+    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
+    assert_eq!(
+        messages,
+        ["1:There is no element 'ghost' to import: read the files that define it along with these."]
+    );
+    assert_eq!(ws.model.relations.len(), 5);
+}
+
+// ------------------------------------------------------- deployment --
+
+#[test]
+fn a_deployment_is_a_tree_of_its_own() {
+    let ws = deployed();
+    let model = &ws.model;
+    // The elements are as they were: nothing deployed is among them.
+    assert_eq!((model.elements.len(), model.relations.len()), (6, 4));
+    let names: Vec<&str> = model.deployment.elements.iter().map(|e| e.fqn.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "prod",
+            "prod.eu",
+            "prod.eu.zone1",
+            "prod.eu.zone1.ui",
+            "prod.eu.zone1.api",
+            "prod.eu.zone2",
+            "prod.eu.zone2.ui",
+            "prod.eu.zone2.api",
+            "prod.eu.db",
+            "prod.backup",
+            "prod.backup.db",
+        ]
+    );
+    let node = |fqn: &str| model.deployment.element(fqn).expect(fqn);
+    let prod = node("prod");
+    assert_eq!(
+        (prod.kind.as_str(), prod.title.as_str(), prod.instance_of),
+        ("environment", "Production", None)
+    );
+    assert_eq!(node("prod.backup").technology, "VMware");
+    assert_eq!(node("prod.eu").style.color, "green");
+    // An instance is what its element is...
+    let ui = node("prod.eu.zone1.ui");
+    assert_eq!(ui.instance_of, model.index_of("cloud.ui"));
+    assert_eq!((ui.kind.as_str(), ui.title.as_str(), ui.technology.as_str()), ("component", "UI", "React"));
+    assert_eq!(ui.summary_or_description(), "What is seen");
+    assert_eq!(ui.tags, ["next"]);
+    // ...except where it says otherwise: tags are both, metadata its own.
+    assert_eq!(node("prod.eu.zone2.ui").tags, ["next", "live"]);
+    let api = node("prod.eu.zone2.api");
+    assert_eq!((api.title.as_str(), api.technology.as_str()), ("API, again", "Rust"));
+    assert_eq!(api.style.color, "red");
+    assert_eq!(api.metadata, [("owner".to_string(), "edge".to_string())]);
+    assert_eq!(node("prod.eu.zone1.api").metadata, [("owner".to_string(), "core".to_string())]);
+}
+
+#[test]
+fn instances_are_related_as_their_elements_are() {
+    let ws = deployed();
+    let tree = &ws.model.deployment;
+    let said: Vec<String> = tree
+        .relations
+        .iter()
+        .map(|r| format!("{} -> {} {}", tree.elements[r.source].fqn, tree.elements[r.target].fqn, r.title))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            // Written in the deployment, of its kind.
+            "prod.eu.db -> prod.backup.db replicates",
+            // Each UI calls the API beside it, not the one in the other zone.
+            "prod.eu.zone1.ui -> prod.eu.zone1.api calls",
+            "prod.eu.zone2.ui -> prod.eu.zone2.api calls",
+            // Both read the database in their region, not the standby;
+            // nothing reaches that but what the deployment says.
+            "prod.eu.zone1.api -> prod.eu.db reads",
+            "prod.eu.zone2.api -> prod.eu.db reads",
+            // What is inside an element comes with its instance.
+            "prod.eu.zone1.api -> prod.eu.db appends to",
+            "prod.eu.zone2.api -> prod.eu.db appends to",
+        ]
+    );
+    assert_eq!(tree.relations[0].style.line, crate::Line::Dotted);
+    // Nobody deployed the customer: nothing comes from it.
 }

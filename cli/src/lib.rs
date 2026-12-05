@@ -5,7 +5,7 @@ use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
-use c4_model::{Severity, Source, Workspace};
+use c4_model::{Severity, Source, Workspace, plural};
 use c4_render::SvgOptions;
 
 mod lsp;
@@ -206,10 +206,6 @@ pub fn read_sources(paths: &[PathBuf]) -> Result<Vec<Source>, String> {
     Ok(sources)
 }
 
-fn plural(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
 /// Prints the problems; returns whether any is an error.
 fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
     for diagnostic in &ws.diagnostics {
@@ -217,7 +213,7 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
     }
     let errors = ws.diagnostics.iter().filter(|d| d.severity == Severity::Error).count();
     if errors > 0 {
-        let _ = writeln!(err, "{}", plural(errors, "error"));
+        let _ = writeln!(err, "{}", plural(errors, "error", "errors"));
     }
     errors > 0
 }
@@ -348,7 +344,7 @@ fn export_view(
         let _ = writeln!(
             err,
             "warning: {id}.png is without {}: a PNG has only icons from SVG files, not from URLs.",
-            plural(fetched.count(), "icon")
+            plural(fetched.count(), "icon", "icons")
         );
     }
     let bytes = match (format, &renderer) {
@@ -370,7 +366,13 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     }
     let (sources, ws, failed) = read(&o.paths, err)?;
     let written = site::write(&o.out, &sources, &ws, o.legend)?;
-    let _ = writeln!(out, "{}: {} files, {}", o.out.display(), written, plural(ws.model.views.len(), "view"));
+    let _ = writeln!(
+        out,
+        "{}: {} files, {}",
+        o.out.display(),
+        written,
+        plural(ws.model.views.len(), "view", "views")
+    );
     Ok(i32::from(failed))
 }
 
@@ -385,7 +387,7 @@ fn bundle(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     std::fs::write(&o.out, site::bundle(&sources)?).map_err(|e| format!("{}: {e}", o.out.display()))?;
-    let _ = writeln!(out, "{}: {}", o.out.display(), plural(sources.len(), "file"));
+    let _ = writeln!(out, "{}: {}", o.out.display(), plural(sources.len(), "file", "files"));
     Ok(i32::from(failed))
 }
 

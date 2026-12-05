@@ -159,6 +159,23 @@ pub struct ComputedView {
     pub fragments: Vec<ViewFragment>,
 }
 
+impl ComputedView {
+    /// What a sequence of this view shows: only who takes part in a step,
+    /// side by side in the order they come into it. No groups, and nobody
+    /// who only stands by.
+    pub fn taking_part(&self) -> ComputedView {
+        let mut nodes: Vec<ViewNode> = Vec::new();
+        for end in self.edges.iter().flat_map(|e| [&e.source, &e.target]) {
+            if !nodes.iter().any(|n| n.id == *end)
+                && let Some(node) = self.nodes.iter().find(|n| n.id == *end)
+            {
+                nodes.push(ViewNode { parent: None, group: false, ..node.clone() });
+            }
+        }
+        ComputedView { nodes, ..self.clone() }
+    }
+}
+
 /// `rank same { a, b }`, with the names resolved to nodes of the view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewRank {
@@ -1090,4 +1107,4 @@ impl<'a> Computing<'a> {
 
 #[cfg(test)]
 #[path = "../tests/view.rs"]
-mod tests;
+pub(crate) mod tests;
