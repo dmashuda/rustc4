@@ -423,6 +423,77 @@ impl Tree {
 
 // ------------------------------------------------------------ building --
 
+/// Which of the model's two trees: the elements, or the deployment model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeKind {
+    Logical,
+    Deployment,
+}
+
+impl TreeKind {
+    /// What is in it, to whoever wrote it.
+    fn noun(self) -> &'static str {
+        match self {
+            TreeKind::Logical => "element",
+            TreeKind::Deployment => "deployment node",
+        }
+    }
+
+    /// What a name that means the thing at `index` of it means.
+    fn target(self, index: usize) -> Target {
+        match self {
+            TreeKind::Logical => Target::Element(index),
+            TreeKind::Deployment => Target::Node(index),
+        }
+    }
+
+    /// What a name that means a kind of what is in it means.
+    fn kind_target(self, name: &str) -> Target {
+        match self {
+            TreeKind::Logical => Target::Kind(name.to_string()),
+            TreeKind::Deployment => Target::NodeKind(name.to_string()),
+        }
+    }
+}
+
+/// Where something is written, which is where the names in it are looked
+/// for from: in one of the trees, inside one of the things in it or at the
+/// top. A place in one tree means nothing in the other, so the two are
+/// never apart.
+#[derive(Debug, Clone, Copy)]
+struct Scope {
+    tree: TreeKind,
+    inside: Option<usize>,
+}
+
+impl Scope {
+    /// Among the elements, inside none of them.
+    const ELEMENTS: Scope = Scope { tree: TreeKind::Logical, inside: None };
+    /// At the top of the deployment model.
+    const DEPLOYMENT: Scope = Scope { tree: TreeKind::Deployment, inside: None };
+
+    /// Inside the thing at `index`, of the same tree.
+    fn within(self, index: usize) -> Scope {
+        Scope { inside: Some(index), ..self }
+    }
+}
+
+impl Model {
+    fn tree(&self, kind: TreeKind) -> &Tree {
+        match kind {
+            TreeKind::Logical => &self.logical,
+            TreeKind::Deployment => &self.deployment,
+        }
+    }
+
+    fn tree_mut(&mut self, kind: TreeKind) -> &mut Tree {
+        match kind {
+            TreeKind::Logical => &mut self.logical,
+            TreeKind::Deployment => &mut self.deployment,
+        }
+    }
+}
+
 #[derive(PartialEq)]
 struct KindSpec {
     style: ElementStyle,
@@ -448,9 +519,6 @@ struct Builder<'a> {
     kinds: BTreeMap<String, KindSpec>,
     node_kinds: BTreeMap<String, KindSpec>,
     rel_kinds: BTreeMap<String, RelKindSpec>,
-    /// Building the deployment model, or a view of it: names are looked
-    /// for among its nodes, and what is built goes there.
-    deploying: bool,
     wanted: Vec<String>,
     references: Vec<Reference>,
     /// Every `navigateTo` of a relationship or a step, and where it is
@@ -548,7 +616,6 @@ pub fn load(sources: &[Source]) -> Workspace {
         kinds: BTreeMap::new(),
         node_kinds: BTreeMap::new(),
         rel_kinds: BTreeMap::new(),
-        deploying: false,
         references: Vec::new(),
         wanted: Vec::new(),
         goes_to: Vec::new(),
@@ -597,7 +664,10 @@ pub fn load(sources: &[Source]) -> Workspace {
         for spec in &file.specs {
             match spec {
                 SpecItem::Element(def) | SpecItem::Node(def) => {
-                    let node = matches!(spec, SpecItem::Node(_));
+                    let tree = match spec {
+                        SpecItem::Node(_) => TreeKind::Deployment,
+                        _ => TreeKind::Logical,
+                    };
                     let mut resolved = ElementStyle::default();
                     b.element_patch(&def.style).apply(&mut resolved);
                     // The same kind, specified the same way, in more than
@@ -610,8 +680,8 @@ pub fn load(sources: &[Source]) -> Workspace {
                         notation: def.notation.clone(),
                         tags: def.tags.clone(),
                     };
-                    let what = if node { "deployment node" } else { "element" };
-                    match if node { b.node_kinds.get(&def.name) } else { b.kinds.get(&def.name) } {
+                    let what = tree.noun();
+                    match b.specs(tree).get(&def.name) {
                         Some(known) if *known == spec => {}
                         Some(_) => b.error(
                             def.span,
@@ -624,12 +694,15 @@ pub fn load(sources: &[Source]) -> Workspace {
                                 tags: def.tags.clone(),
                                 origin: b.origin(def.span, def.span.line),
                             };
-                            if node {
-                                b.model.node_kinds.insert(def.name.clone(), kind);
-                                b.node_kinds.insert(def.name.clone(), spec);
-                            } else {
-                                b.model.kinds.insert(def.name.clone(), kind);
-                                b.kinds.insert(def.name.clone(), spec);
+                            match tree {
+                                TreeKind::Logical => {
+                                    b.model.kinds.insert(def.name.clone(), kind);
+                                    b.kinds.insert(def.name.clone(), spec);
+                                }
+                                TreeKind::Deployment => {
+                                    b.model.node_kinds.insert(def.name.clone(), kind);
+                                    b.node_kinds.insert(def.name.clone(), spec);
+                                }
                             }
                         }
                     }
@@ -638,11 +711,7 @@ pub fn load(sources: &[Source]) -> Workspace {
                         line: def.span.line,
                         col: def.span.col,
                         len: def.name.chars().count() as u32,
-                        to: if node {
-                            Target::NodeKind(def.name.clone())
-                        } else {
-                            Target::Kind(def.name.clone())
-                        },
+                        to: tree.kind_target(&def.name),
                     });
                 }
                 SpecItem::Relationship(def) => {
@@ -686,31 +755,29 @@ pub fn load(sources: &[Source]) -> Workspace {
     // Elements before relationships, so a relationship can name an element
     // written later, or in another file.
     for file in &files {
-        b.elements(&file.model, None);
+        b.elements(&file.model, Scope::ELEMENTS);
     }
     for file in &files {
-        b.relations(&file.model, None);
+        b.relations(&file.model, Scope::ELEMENTS);
     }
     for file in &files {
-        b.extend_relations(&file.model, None);
+        b.extend_relations(&file.model, Scope::ELEMENTS);
     }
     // The deployment model the same way, once the elements it deploys and
     // their relationships are all there.
-    b.deploying = true;
     for file in &files {
-        b.elements(&file.deployment, None);
+        b.elements(&file.deployment, Scope::DEPLOYMENT);
     }
     for file in &files {
-        b.relations(&file.deployment, None);
+        b.relations(&file.deployment, Scope::DEPLOYMENT);
     }
     for file in &files {
-        b.extend_relations(&file.deployment, None);
+        b.extend_relations(&file.deployment, Scope::DEPLOYMENT);
     }
-    b.deploying = false;
     b.derive();
     for file in &files {
         for name in &file.imports {
-            if b.resolve(name, None).is_none() {
+            if b.resolve(name, Scope::ELEMENTS).is_none() {
                 b.error(
                     name.span,
                     format!(
@@ -727,7 +794,7 @@ pub fn load(sources: &[Source]) -> Workspace {
                 b.error(global.span, format!("There is already a global {what} '{}'.", global.name));
                 continue;
             }
-            let rules = global.rules.iter().map(|rule| b.rule(rule, None)).collect();
+            let rules = global.rules.iter().map(|rule| b.rule(rule, Scope::ELEMENTS)).collect();
             b.model.globals.insert(key, rules);
         }
     }
@@ -744,7 +811,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         let shared: Vec<Vec<Rule>> = file
             .view_styles
             .iter()
-            .map(|block| block.iter().map(|rule| b.rule(rule, None)).collect())
+            .map(|block| block.iter().map(|rule| b.rule(rule, Scope::ELEMENTS)).collect())
             .collect();
         for &(at, def) in views {
             b.view_rules(at, def, &shared[def.block]);
@@ -865,32 +932,25 @@ impl Builder<'_> {
         self.sources.get(span.file).map(|s| s.name.clone()).unwrap_or_default()
     }
 
-    /// What is being built, or looked in: the deployment model, or the
-    /// elements.
-    fn tree(&self) -> &Tree {
-        if self.deploying { &self.model.deployment } else { &self.model.logical }
+    /// What the specification says of each kind of what a tree holds.
+    fn specs(&self, tree: TreeKind) -> &BTreeMap<String, KindSpec> {
+        match tree {
+            TreeKind::Logical => &self.kinds,
+            TreeKind::Deployment => &self.node_kinds,
+        }
     }
 
-    fn tree_mut(&mut self) -> &mut Tree {
-        if self.deploying { &mut self.model.deployment } else { &mut self.model.logical }
-    }
-
-    /// What a name is said to be when it is not found.
-    fn noun(&self) -> &'static str {
-        if self.deploying { "deployment node" } else { "element" }
-    }
-
-    /// Notes that `reference` means element `found`: each of its parts, the
+    /// Notes that `reference` means `found` of `tree`: each of its parts, the
     /// element it names on the way down. A part that skips a level
     /// (`eu.db`) is still the one above the next.
-    fn refer(&mut self, reference: &Ref, found: usize) {
+    fn refer(&mut self, tree: TreeKind, reference: &Ref, found: usize) {
         let file = self.file_name(reference.span);
         let mut at = Some(found);
         for (part, span) in reference.parts.iter().zip(&reference.spans).rev() {
             while let Some(i) = at
-                && self.tree().elements[i].name != *part
+                && self.model.tree(tree).elements[i].name != *part
             {
-                at = self.tree().elements[i].parent;
+                at = self.model.tree(tree).elements[i].parent;
             }
             let Some(i) = at else { break };
             self.references.push(Reference {
@@ -898,17 +958,17 @@ impl Builder<'_> {
                 line: span.line,
                 col: span.col,
                 len: part.chars().count() as u32,
-                to: if self.deploying { Target::Node(i) } else { Target::Element(i) },
+                to: tree.target(i),
             });
-            at = self.tree().elements[i].parent;
+            at = self.model.tree(tree).elements[i].parent;
         }
     }
 
     /// `Tree::resolve`, noting what was found.
-    fn resolve(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
-        let found = self.tree().resolve(&reference.parts, scope);
+    fn resolve(&mut self, reference: &Ref, scope: Scope) -> Option<usize> {
+        let found = self.model.tree(scope.tree).resolve(&reference.parts, scope.inside);
         if let Some(i) = found {
-            self.refer(reference, i);
+            self.refer(scope.tree, reference, i);
         }
         found
     }
@@ -1217,10 +1277,10 @@ impl Builder<'_> {
         Some(with)
     }
 
-    fn elements(&mut self, items: &[ModelItem], parent: Option<usize>) {
+    fn elements(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
             match item {
-                ModelItem::Element(def) => self.element(def, parent),
+                ModelItem::Element(def) => self.element(def, scope),
                 ModelItem::Extend { .. } | ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
             }
         }
@@ -1228,11 +1288,11 @@ impl Builder<'_> {
         // the file.
         for item in items {
             if let ModelItem::Extend { target, more } = item {
-                match self.resolve(target, parent) {
+                match self.resolve(target, scope) {
                     Some(i) => {
                         // More of the same element: its tags once each,
                         // its metadata and links added to.
-                        let el = &mut self.tree_mut().elements[i];
+                        let el = &mut self.model.tree_mut(scope.tree).elements[i];
                         for tag in &more.tags {
                             if !el.tags.contains(tag) {
                                 el.tags.push(tag.clone());
@@ -1244,10 +1304,10 @@ impl Builder<'_> {
                                 .iter()
                                 .map(|(url, title)| (url.clone(), title.clone().unwrap_or_default())),
                         );
-                        self.elements(&more.items, Some(i));
+                        self.elements(&more.items, scope.within(i));
                     }
                     None => {
-                        let what = self.noun();
+                        let what = scope.tree.noun();
                         self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
                     }
                 }
@@ -1255,13 +1315,14 @@ impl Builder<'_> {
         }
     }
 
-    fn element(&mut self, def: &ElementDef, parent: Option<usize>) {
+    fn element(&mut self, def: &ElementDef, scope: Scope) {
+        let (tree, parent) = (scope.tree, scope.inside);
         let fqn = match parent {
-            Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
+            Some(p) => format!("{}.{}", self.model.tree(tree).elements[p].fqn, def.name),
             None => def.name.clone(),
         };
-        if self.tree().by_fqn.contains_key(&fqn) {
-            let what = self.noun();
+        if self.model.tree(tree).by_fqn.contains_key(&fqn) {
+            let what = tree.noun();
             let hint = match &def.instance_of {
                 Some(of) if of.spans.last() == Some(&def.span) => {
                     format!(
@@ -1279,17 +1340,17 @@ impl Builder<'_> {
             self.instance(def, of, parent, fqn);
             return;
         }
-        let specs = if self.deploying { &self.node_kinds } else { &self.kinds };
+        let specs = self.specs(tree);
         let mut tags = specs.get(&def.kind).map(|spec| spec.tags.clone()).unwrap_or_default();
         tags.extend(def.tags.iter().filter(|t| !tags.contains(t)).cloned().collect::<Vec<_>>());
         let (mut style, kind_technology, kind_notation) = match specs.get(&def.kind) {
             Some(spec) => (spec.style.clone(), spec.technology.clone(), spec.notation.clone()),
             None => {
                 let known: Vec<_> = specs.keys().cloned().collect();
-                let (what, word) = if self.deploying {
-                    ("deployment node", "deploymentNode")
-                } else {
-                    ("element", "element")
+                // What it is called, and how its kind is specified.
+                let (what, word) = match tree {
+                    TreeKind::Logical => (tree.noun(), "element"),
+                    TreeKind::Deployment => (tree.noun(), "deploymentNode"),
                 };
                 let hint = if known.is_empty() {
                     format!("Add it: specification {{ {word} {} }}.", def.kind)
@@ -1309,6 +1370,7 @@ impl Builder<'_> {
             description = tidy(&text);
         }
         let index = self.add(
+            tree,
             def,
             Element {
                 fqn,
@@ -1341,30 +1403,24 @@ impl Builder<'_> {
             },
         );
         // Its kind, as written, means what the specification defines.
-        let known =
-            if self.deploying { &self.model.node_kinds } else { &self.model.kinds }.contains_key(&def.kind);
-        if known {
+        if self.specs(tree).contains_key(&def.kind) {
             self.references.push(Reference {
                 file: self.file_name(def.span),
                 line: def.kind_span.line,
                 col: def.kind_span.col,
                 len: def.kind.chars().count() as u32,
-                to: if self.deploying {
-                    Target::NodeKind(def.kind.clone())
-                } else {
-                    Target::Kind(def.kind.clone())
-                },
+                to: tree.kind_target(&def.kind),
             });
         }
-        self.elements(&def.items, Some(index));
+        self.elements(&def.items, scope.within(index));
     }
 
-    /// Puts an element in the tree being built, under its parent, and
-    /// notes that its name, as written, means it.
-    fn add(&mut self, def: &ElementDef, element: Element) -> usize {
+    /// Puts an element in a tree, under its parent, and notes that its
+    /// name, as written, means it.
+    fn add(&mut self, kind: TreeKind, def: &ElementDef, element: Element) -> usize {
         let parent = element.parent;
         let fqn = element.fqn.clone();
-        let tree = self.tree_mut();
+        let tree = self.model.tree_mut(kind);
         let index = tree.elements.len();
         tree.elements.push(element);
         tree.by_fqn.insert(fqn, index);
@@ -1376,7 +1432,7 @@ impl Builder<'_> {
             line: def.span.line,
             col: def.span.col,
             len: def.name.chars().count() as u32,
-            to: if self.deploying { Target::Node(index) } else { Target::Element(index) },
+            to: kind.target(index),
         });
         index
     }
@@ -1385,10 +1441,7 @@ impl Builder<'_> {
     /// there. It is what the element is, except where it says otherwise.
     fn instance(&mut self, def: &ElementDef, of: &Ref, parent: Option<usize>, fqn: String) {
         // The element is one of the model's, wherever this is written.
-        self.deploying = false;
-        let found = self.find(of, None);
-        self.deploying = true;
-        let Some(element) = found else { return };
+        let Some(element) = self.find(of, Scope::ELEMENTS) else { return };
         if parent.is_none() {
             self.error(
                 def.span,
@@ -1446,7 +1499,7 @@ impl Builder<'_> {
             instance_of: Some(element),
         };
         if named {
-            self.add(def, instance);
+            self.add(TreeKind::Deployment, def, instance);
         } else {
             let tree = &mut self.model.deployment;
             let index = tree.elements.len();
@@ -1526,13 +1579,16 @@ impl Builder<'_> {
         self.model.deployment.relations.extend(derived);
     }
 
-    fn find(&mut self, reference: &Ref, scope: Option<usize>) -> Option<usize> {
+    /// What a name means where it is written; if nothing, that is said.
+    fn find(&mut self, reference: &Ref, scope: Scope) -> Option<usize> {
         let mut found = self.resolve(reference, scope);
         // Something inside a deployed instance: `vm.db.log`, where `db`
         // is an instance of an element with a `log` in it.
-        if found.is_none() && self.deploying {
+        if found.is_none() && scope.tree == TreeKind::Deployment {
             for cut in (1..reference.parts.len()).rev() {
-                let Some(i) = self.model.deployment.resolve(&reference.parts[..cut], scope) else { continue };
+                let Some(i) = self.model.deployment.resolve(&reference.parts[..cut], scope.inside) else {
+                    continue;
+                };
                 let inside = self.model.deployment.elements[i]
                     .instance_of
                     .and_then(|of| self.model.logical.descend(of, &reference.parts[cut..]));
@@ -1542,7 +1598,7 @@ impl Builder<'_> {
                         span: reference.span,
                         spans: reference.spans[..cut].to_vec(),
                     };
-                    self.refer(&head, i);
+                    self.refer(TreeKind::Deployment, &head, i);
                     self.report(
                         reference.spans[cut],
                         Severity::Warning,
@@ -1561,7 +1617,8 @@ impl Builder<'_> {
             let name = reference.text();
             let last = reference.parts.last().expect("a reference has a part");
             let similar: Vec<_> = self
-                .tree()
+                .model
+                .tree(scope.tree)
                 .elements
                 .iter()
                 .filter(|e| e.name == *last)
@@ -1573,28 +1630,28 @@ impl Builder<'_> {
             } else {
                 format!(" Did you mean {}?", similar.join(" or "))
             };
-            let what = self.noun();
+            let what = scope.tree.noun();
             self.error(reference.span, format!("There is no {what} '{name}'.{hint}"));
         }
         found
     }
 
-    fn relations(&mut self, items: &[ModelItem], scope: Option<usize>) {
+    fn relations(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    let fqn = match scope {
-                        Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
+                    let fqn = match scope.inside {
+                        Some(p) => format!("{}.{}", self.model.tree(scope.tree).elements[p].fqn, def.name),
                         None => def.name.clone(),
                     };
                     // A duplicate was reported and dropped, and its body with it.
-                    if let Some(&i) = self.tree().by_fqn.get(&fqn) {
-                        self.relations(&def.items, Some(i));
+                    if let Some(&i) = self.model.tree(scope.tree).by_fqn.get(&fqn) {
+                        self.relations(&def.items, scope.within(i));
                     }
                 }
                 ModelItem::Extend { target, more } => {
-                    if let Some(i) = self.tree().resolve(&target.parts, scope) {
-                        self.relations(&more.items, Some(i));
+                    if let Some(i) = self.model.tree(scope.tree).resolve(&target.parts, scope.inside) {
+                        self.relations(&more.items, scope.within(i));
                     }
                 }
                 // After every relationship is in: see `extend_relations`.
@@ -1603,13 +1660,13 @@ impl Builder<'_> {
                     let source = match &def.source {
                         Some(reference) => self.find(reference, scope),
                         None => {
-                            if scope.is_none() {
+                            if scope.inside.is_none() {
                                 self.error(
                                     def.span,
                                     "A relationship outside any element needs a source: a -> b.".into(),
                                 );
                             }
-                            scope
+                            scope.inside
                         }
                     };
                     let target = self.find(&def.target, scope);
@@ -1650,7 +1707,7 @@ impl Builder<'_> {
                         style.tail = style.head;
                     }
                     let origin = self.origin(def.span, def.span.line);
-                    self.tree_mut().relations.push(Relation {
+                    self.model.tree_mut(scope.tree).relations.push(Relation {
                         source,
                         target,
                         kind: def.kind.clone(),
@@ -1684,21 +1741,21 @@ impl Builder<'_> {
     /// `extend a -> b 'title' { ... }`: more tags and metadata for the
     /// relationship between those two, of that kind, and with that title
     /// if one is given.
-    fn extend_relations(&mut self, items: &[ModelItem], scope: Option<usize>) {
+    fn extend_relations(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    let fqn = match scope {
-                        Some(p) => format!("{}.{}", self.tree().elements[p].fqn, def.name),
+                    let fqn = match scope.inside {
+                        Some(p) => format!("{}.{}", self.model.tree(scope.tree).elements[p].fqn, def.name),
                         None => def.name.clone(),
                     };
-                    if let Some(&i) = self.tree().by_fqn.get(&fqn) {
-                        self.extend_relations(&def.items, Some(i));
+                    if let Some(&i) = self.model.tree(scope.tree).by_fqn.get(&fqn) {
+                        self.extend_relations(&def.items, scope.within(i));
                     }
                 }
                 ModelItem::Extend { target, more } => {
-                    if let Some(i) = self.tree().resolve(&target.parts, scope) {
-                        self.extend_relations(&more.items, Some(i));
+                    if let Some(i) = self.model.tree(scope.tree).resolve(&target.parts, scope.inside) {
+                        self.extend_relations(&more.items, scope.within(i));
                     }
                 }
                 ModelItem::Relation(_) => {}
@@ -1708,7 +1765,7 @@ impl Builder<'_> {
                     let (Some(source), Some(target)) = (source, target) else { continue };
                     let title = def.title.as_deref().map(tidy);
                     let mut found = false;
-                    for rel in &mut self.tree_mut().relations {
+                    for rel in &mut self.model.tree_mut(scope.tree).relations {
                         if rel.source != source
                             || rel.target != target
                             || rel.kind != def.kind
@@ -1744,7 +1801,7 @@ impl Builder<'_> {
     /// place among the views, unless it cannot be one of them.
     fn view(&mut self, def: &ViewDef) -> Option<usize> {
         let of = match &def.of {
-            Some(reference) => Some(self.find(reference, None)?),
+            Some(reference) => Some(self.find(reference, Scope::ELEMENTS)?),
             None => None,
         };
         let id = match (&def.id, of) {
@@ -1809,10 +1866,9 @@ impl Builder<'_> {
                 );
             }
         }
-        let of = self.model.views[at].of;
-        self.deploying = def.kind.is_deployment();
-        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, of)).collect();
-        self.deploying = false;
+        let tree = if def.kind.is_deployment() { TreeKind::Deployment } else { TreeKind::Logical };
+        let scope = Scope { tree, inside: self.model.views[at].of };
+        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, scope)).collect();
         let view = &mut self.model.views[at];
         view.shared = shared.to_vec();
         view.rules = rules;
@@ -1939,8 +1995,8 @@ impl Builder<'_> {
     /// A step's ends and looks. Said like the relationship the model has
     /// between the two, unless the step says otherwise.
     fn step(&mut self, def: &ast::StepDef, number: String) -> Option<Step> {
-        let source = self.find(&def.source, None);
-        let target = self.find(&def.target, None);
+        let source = self.find(&def.source, Scope::ELEMENTS);
+        let target = self.find(&def.target, Scope::ELEMENTS);
         let (source, target) = (source?, target?);
         // To itself is a step (something it does by itself); to what it is
         // part of, or contains, is not.
@@ -2008,7 +2064,7 @@ impl Builder<'_> {
     /// `with { }` say read once, here, and every name in it looked for, so a
     /// typo is reported where it is written rather than silently showing
     /// nothing.
-    fn rule(&mut self, rule: &ViewRule, scope: Option<usize>) -> Rule {
+    fn rule(&mut self, rule: &ViewRule, scope: Scope) -> Rule {
         match rule {
             ViewRule::Include(predicates) => {
                 Rule::Include(predicates.iter().map(|p| self.predicate(p, scope)).collect())
@@ -2053,8 +2109,8 @@ impl Builder<'_> {
             ViewRule::Rank { rank, targets } => {
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
-                    if self.deploying
-                        && self.model.deployment.resolve(&target.parts, scope).is_none()
+                    if scope.tree == TreeKind::Deployment
+                        && self.model.deployment.resolve(&target.parts, scope.inside).is_none()
                         && self.model.logical.resolve(&target.parts, None).is_some()
                     {
                         self.report(
@@ -2087,7 +2143,7 @@ impl Builder<'_> {
         }
     }
 
-    fn predicate(&mut self, predicate: &ast::Predicate, scope: Option<usize>) -> Predicate {
+    fn predicate(&mut self, predicate: &ast::Predicate, scope: Scope) -> Predicate {
         use ast::RelExpr;
         match predicate {
             ast::Predicate::Element { expr, cond, with } => {
@@ -2110,7 +2166,7 @@ impl Builder<'_> {
     }
 
     /// Looks for the element an expression names, if it names one.
-    fn named(&mut self, expr: &ast::ElementExpr, scope: Option<usize>) {
+    fn named(&mut self, expr: &ast::ElementExpr, scope: Scope) {
         use ast::ElementExpr as E;
         match expr {
             E::Ref(r) | E::Children(r) | E::Descendants(r) | E::Expanded(r) => {

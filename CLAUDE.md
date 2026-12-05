@@ -101,7 +101,9 @@ One Rust core, thin bindings, renderers that only draw.
 - **The deployment model is a second `Tree`** beside the elements
   (`Model::logical`, which the model derefs to, and `Model::deployment`):
   nodes, and instances that are `Element`s with `instance_of` set, built
-  by the same `Builder` code with `deploying` on. Its relationships are
+  by the same `Builder` code: whatever builds or looks up a name is told
+  where it stands (`Scope`: which tree, `TreeKind`, and inside what),
+  never by a mode the builder is in. Its relationships are
   those written in `deployment { }`, then those `Builder::derive` makes
   from the model's between instances (each instance to the nearest of the
   other's). A `deployment view` is computed by the same `view.rs` over
