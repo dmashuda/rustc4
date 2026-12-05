@@ -89,6 +89,57 @@ impl Rect {
     }
 }
 
+/// A rectangle by its edges: how things are placed, before they are
+/// turned the way the lines run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bounds {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Bounds {
+    /// Bigger by `by` on every side; smaller, if it is less than nothing.
+    fn grown(self, by: f64) -> Bounds {
+        Bounds { left: self.left - by, top: self.top - by, right: self.right + by, bottom: self.bottom + by }
+    }
+
+    /// Whether any of it is over any of `other`.
+    fn overlaps(self, other: Bounds) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+
+    /// Whether all of it is inside `other`.
+    fn within(self, other: Bounds) -> bool {
+        self.left >= other.left
+            && self.right <= other.right
+            && self.top >= other.top
+            && self.bottom <= other.bottom
+    }
+}
+
+impl Node {
+    fn bounds(&self) -> Bounds {
+        Bounds {
+            left: self.x - self.wl,
+            top: self.y - self.h / 2.0,
+            right: self.x + self.wr,
+            bottom: self.y + self.h / 2.0,
+        }
+    }
+}
+
+impl Cluster {
+    /// Its border.
+    fn bounds(&self) -> Bounds {
+        Bounds { left: self.left, top: self.top, right: self.right, bottom: self.bottom }
+    }
+}
+
 pub(crate) struct Route {
     /// From the source to the target: corners for a smooth curve to follow.
     pub points: Vec<(f64, f64)>,
