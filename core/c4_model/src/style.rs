@@ -41,8 +41,9 @@ macro_rules! words {
 pub(crate) use words;
 
 words! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     Shape {
+        #[default]
         Rectangle = "rectangle",
         Person = "person",
         Browser = "browser",
@@ -58,8 +59,9 @@ words! {
 }
 
 words! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     Line {
+        #[default]
         Solid = "solid",
         Dashed = "dashed",
         Dotted = "dotted",
@@ -69,8 +71,9 @@ words! {
 }
 
 words! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     Arrow {
+        #[default]
         None = "none",
         /// A filled triangle.
         Normal = "normal",
