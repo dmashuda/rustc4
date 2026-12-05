@@ -14,3 +14,13 @@ fn named_custom_and_unknown() {
     assert_eq!(line("gray", &custom), LINE_GRAY);
     assert_eq!(line("red", &custom), "#ac4d39");
 }
+
+#[test]
+fn the_words_beside_a_gray_line_are_darker_than_it() {
+    let none = BTreeMap::new();
+    for gray in ["gray", "muted", "slate"] {
+        assert_eq!(line(gray, &none), LINE_GRAY);
+        assert_eq!(line_text(gray, &none), LABEL_GRAY);
+    }
+    assert_eq!(line_text("red", &none), line("red", &none));
+}
