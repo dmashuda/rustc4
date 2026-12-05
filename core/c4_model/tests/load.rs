@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::Target;
 use crate::view::tests::{FLEET, deployed};
 
 const TEXT: &str = "specification {

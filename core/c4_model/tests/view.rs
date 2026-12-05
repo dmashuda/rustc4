@@ -1389,7 +1389,7 @@ fn blocks_of_steps_are_fragments_of_the_view() {
         .fragments
         .iter()
         .map(|f| {
-            let sections = f.sections.iter().map(|s| (s.word.clone(), s.title.clone(), s.first, s.end));
+            let sections = f.sections.iter().map(|s| (s.word().to_string(), s.title.clone(), s.first, s.end));
             (f.kind.name().to_string(), f.depth, sections.collect())
         })
         .collect();

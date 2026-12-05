@@ -294,12 +294,40 @@ fn views(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     Ok(i32::from(failed))
 }
 
+/// What `export` writes each view as.
+enum Format {
+    Svg,
+    Json,
+    /// With what draws one.
+    Png(png::Renderer),
+}
+
+impl Format {
+    fn named(word: &str) -> Option<Format> {
+        match word {
+            "svg" => Some(Format::Svg),
+            "json" => Some(Format::Json),
+            "png" => Some(Format::Png(png::Renderer::new())),
+            _ => None,
+        }
+    }
+
+    /// As it is asked for, and as its files end.
+    fn name(&self) -> &'static str {
+        match self {
+            Format::Svg => "svg",
+            Format::Json => "json",
+            Format::Png(_) => "png",
+        }
+    }
+}
+
 /// `export <format>`: a file for each view.
 fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
-    let format = args.first().map(String::as_str).unwrap_or("");
-    if !matches!(format, "svg" | "png" | "json") {
-        return Err(format!("export what? 'svg', 'png' or 'json', not '{format}'"));
-    }
+    let word = args.first().map(String::as_str).unwrap_or("");
+    let Some(format) = Format::named(word) else {
+        return Err(format!("export what? 'svg', 'png' or 'json', not '{word}'"));
+    };
     let o = options(&args[1..])?;
     // Problems are reported, and whatever could be understood is
     // still drawn: a diagram with a gap says more than no diagram.
@@ -313,13 +341,12 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
         }
     }
     std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
-    let renderer = if format == "png" { Some(png::Renderer::new()) } else { None };
     // Every written view, or just those asked for (which may be
     // the generated view of an element nobody wrote one for).
     let ids: Vec<&str> =
         if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
     for id in ids {
-        let path = export_view(&ws, id, format, &o, renderer.as_ref(), err)?;
+        let path = export_view(&ws, id, &format, &o, err)?;
         let _ = writeln!(out, "{}", path.display());
     }
     Ok(i32::from(failed))
@@ -329,9 +356,8 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
 fn export_view(
     ws: &Workspace,
     id: &str,
-    format: &str,
+    format: &Format,
     o: &Options,
-    renderer: Option<&png::Renderer>,
     err: &mut dyn Write,
 ) -> Result<PathBuf, String> {
     let view = ws.model.compute_view(id).expect("listed views exist");
@@ -340,20 +366,19 @@ fn export_view(
     // Nothing here fetches: an icon kept elsewhere is left out.
     let fetched =
         diagram.nodes.iter().filter_map(|n| n.icon.as_ref()).filter(|i| !i.href.starts_with("data:"));
-    if format == "png" && fetched.clone().next().is_some() {
+    if matches!(format, Format::Png(_)) && fetched.clone().next().is_some() {
         let _ = writeln!(
             err,
             "warning: {id}.png is without {}: a PNG has only icons from SVG files, not from URLs.",
             plural(fetched.count(), "icon", "icons")
         );
     }
-    let bytes = match (format, &renderer) {
-        ("svg", _) => svg.into_bytes(),
-        ("json", _) => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
-        (_, Some(renderer)) => renderer.render(&svg, o.scale)?,
-        _ => unreachable!(),
+    let bytes = match format {
+        Format::Svg => svg.into_bytes(),
+        Format::Json => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
+        Format::Png(renderer) => renderer.render(&svg, o.scale)?,
     };
-    let path = o.out.join(format!("{id}.{format}"));
+    let path = o.out.join(format!("{id}.{}", format.name()));
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }

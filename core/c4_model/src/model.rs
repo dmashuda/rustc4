@@ -159,6 +159,49 @@ pub(crate) struct Step {
     pub navigate_to: Option<String>,
 }
 
+/// Which of the model's two trees: the elements, or the deployment model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TreeKind {
+    Logical,
+    Deployment,
+}
+
+impl TreeKind {
+    pub const ALL: [TreeKind; 2] = [TreeKind::Logical, TreeKind::Deployment];
+
+    /// What is in it, to whoever wrote it.
+    pub fn noun(self) -> &'static str {
+        match self {
+            TreeKind::Logical => "element",
+            TreeKind::Deployment => "deployment node",
+        }
+    }
+
+    /// The word a specification gives a kind of what is in it with.
+    pub fn kind_word(self) -> &'static str {
+        match self {
+            TreeKind::Logical => "element",
+            TreeKind::Deployment => "deploymentNode",
+        }
+    }
+
+    /// What a name that means the thing at `index` of it means.
+    pub fn target(self, index: usize) -> Target {
+        match self {
+            TreeKind::Logical => Target::Element(index),
+            TreeKind::Deployment => Target::Node(index),
+        }
+    }
+
+    /// What a name that means a kind of what is in it means.
+    pub fn kind_target(self, name: &str) -> Target {
+        match self {
+            TreeKind::Logical => Target::Kind(name.to_string()),
+            TreeKind::Deployment => Target::NodeKind(name.to_string()),
+        }
+    }
+}
+
 /// Things inside one another, and the relationships between them. A model
 /// has two: its elements, and what its `deployment` blocks hold.
 #[derive(Debug, Default)]
@@ -243,6 +286,16 @@ pub enum Target {
     NodeKind(String),
 }
 
+impl Target {
+    /// The tree it is in, or is a kind of what is in.
+    pub fn tree(&self) -> TreeKind {
+        match self {
+            Target::Element(_) | Target::Kind(_) => TreeKind::Logical,
+            Target::Node(_) | Target::NodeKind(_) => TreeKind::Deployment,
+        }
+    }
+}
+
 /// A kind of element, or of deployment node, as the specification gives it.
 #[derive(Debug, Clone)]
 pub struct Kind {
@@ -273,16 +326,63 @@ impl Model {
         self.globals.keys().filter(move |(k, _)| *k == kind).map(|(_, name)| name.as_str())
     }
 
+    /// Every view there is: the written ones, then the generated.
+    pub fn all_views(&self) -> impl Iterator<Item = &View> {
+        self.views.iter().chain(&self.generated_views)
+    }
+
     pub fn view_def(&self, id: &str) -> Option<&View> {
-        self.views.iter().chain(&self.generated_views).find(|v| v.id == id)
+        self.all_views().find(|v| v.id == id)
+    }
+
+    pub fn tree(&self, kind: TreeKind) -> &Tree {
+        match kind {
+            TreeKind::Logical => &self.logical,
+            TreeKind::Deployment => &self.deployment,
+        }
+    }
+
+    pub(crate) fn tree_mut(&mut self, kind: TreeKind) -> &mut Tree {
+        match kind {
+            TreeKind::Logical => &mut self.logical,
+            TreeKind::Deployment => &mut self.deployment,
+        }
+    }
+
+    /// The kinds the specification gives of what a tree holds.
+    pub fn kinds_of(&self, tree: TreeKind) -> &BTreeMap<String, Kind> {
+        match tree {
+            TreeKind::Logical => &self.kinds,
+            TreeKind::Deployment => &self.node_kinds,
+        }
+    }
+
+    pub(crate) fn kinds_of_mut(&mut self, tree: TreeKind) -> &mut BTreeMap<String, Kind> {
+        match tree {
+            TreeKind::Logical => &mut self.kinds,
+            TreeKind::Deployment => &mut self.node_kinds,
+        }
     }
 
     /// What a view's nodes and relationships are from: the deployment
     /// model for a deployment view, the elements for any other.
     pub fn tree_of(&self, view: &str) -> &Tree {
-        match self.view_def(view) {
-            Some(v) if v.kind.is_deployment() => &self.deployment,
-            _ => &self.logical,
+        self.tree(self.view_def(view).map_or(TreeKind::Logical, |v| v.kind.tree()))
+    }
+
+    /// What a name means, and where that is defined: an element or a node
+    /// with the name it has, a kind with its own. `None` for a kind the
+    /// specification does not give.
+    pub fn defined(&self, target: &Target) -> Option<(&Origin, &str)> {
+        match target {
+            Target::Element(i) | Target::Node(i) => {
+                let el = &self.tree(target.tree()).elements[*i];
+                Some((&el.origin, &el.name))
+            }
+            Target::Kind(k) | Target::NodeKind(k) => {
+                let (name, kind) = self.kinds_of(target.tree()).get_key_value(k)?;
+                Some((&kind.origin, name))
+            }
         }
     }
 }
@@ -306,16 +406,44 @@ impl Tree {
         self.resolve(&parts, None)
     }
 
+    /// The full name of what is called `name` inside `parent`, or at the
+    /// top.
+    pub fn name_in(&self, parent: Option<usize>, name: &str) -> String {
+        match parent {
+            Some(p) => format!("{}.{name}", self.elements[p].fqn),
+            None => name.to_string(),
+        }
+    }
+
+    /// What is called `name` directly inside `parent`, or at the top.
+    pub fn child(&self, parent: Option<usize>, name: &str) -> Option<usize> {
+        self.index_of(&self.name_in(parent, name))
+    }
+
+    /// Those inside nothing, in the order written.
+    pub fn roots(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.elements.len()).filter(|&i| self.elements[i].parent.is_none())
+    }
+
+    /// What `i` is inside, the nearest first.
+    pub fn ancestors(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(self.elements[i].parent, |&p| self.elements[p].parent)
+    }
+
+    /// How many things `i` is inside.
+    pub fn depth(&self, i: usize) -> usize {
+        self.ancestors(i).count()
+    }
+
     /// Whether `a` is `b` or contains it, however deep.
     pub fn is_ancestor_or_self(&self, a: usize, b: usize) -> bool {
-        let mut at = Some(b);
-        while let Some(i) = at {
-            if i == a {
-                return true;
-            }
-            at = self.elements[i].parent;
-        }
-        false
+        a == b || self.ancestors(b).any(|i| i == a)
+    }
+
+    /// Whether a relationship is one from `a` to `b`: from `a` or something
+    /// in it, to `b` or something in it.
+    pub fn joins(&self, rel: &Relation, a: usize, b: usize) -> bool {
+        self.is_ancestor_or_self(a, rel.source) && self.is_ancestor_or_self(b, rel.target)
     }
 
     pub fn is_ancestor(&self, a: usize, b: usize) -> bool {
@@ -329,18 +457,11 @@ impl Tree {
     /// down from there: to a child of that name, or to the only thing
     /// inside with that name (`eu.db` for `eu.zone1.vm.db`).
     pub(crate) fn resolve(&self, parts: &[String], scope: Option<usize>) -> Option<usize> {
-        let child_named = |parent: Option<usize>, name: &str| -> Option<usize> {
-            let fqn = match parent {
-                Some(p) => format!("{}.{name}", self.elements[p].fqn),
-                None => name.to_string(),
-            };
-            self.by_fqn.get(&fqn).copied()
-        };
         let first = &parts[0];
         let mut found = None;
         let mut at = scope;
         loop {
-            if let Some(i) = child_named(at, first) {
+            if let Some(i) = self.child(at, first) {
                 found = Some(i);
                 break;
             }
@@ -369,8 +490,7 @@ impl Tree {
     pub(crate) fn descend(&self, from: usize, parts: &[String]) -> Option<usize> {
         let mut at = from;
         for part in parts {
-            let child = self.by_fqn.get(&format!("{}.{part}", self.elements[at].fqn)).copied();
-            at = child.or_else(|| {
+            at = self.child(Some(at), part).or_else(|| {
                 let mut inside = (0..self.elements.len())
                     .filter(|&i| self.elements[i].name == *part && self.is_ancestor(at, i));
                 match (inside.next(), inside.next()) {

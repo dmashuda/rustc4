@@ -11,7 +11,7 @@ mod tokens;
 pub use complete::{Completion, CompletionKind, completions};
 pub use tokens::{Token, TokenKind, tokens};
 
-use c4_model::{Model, Reference, Severity, Target, Tree, Workspace};
+use c4_model::{Model, Reference, Severity, Target, Tree, TreeKind, Workspace};
 
 /// From `start` up to, not including, `end`. Each is (line, column).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,13 +209,7 @@ pub fn definition(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Location
 }
 
 fn defined(ws: &Workspace, to: &Target) -> Option<Location> {
-    let model = &ws.model;
-    let (origin, name) = match to {
-        Target::Element(i) => (&model.elements[*i].origin, &model.elements[*i].name),
-        Target::Kind(k) => (&model.kinds.get(k)?.origin, k),
-        Target::Node(i) => (&model.deployment.elements[*i].origin, &model.deployment.elements[*i].name),
-        Target::NodeKind(k) => (&model.node_kinds.get(k)?.origin, k),
-    };
+    let (origin, name) = ws.model.defined(to)?;
     let length = name.chars().count() as u32;
     Some(Location {
         file: origin.file.clone(),
@@ -305,11 +299,8 @@ pub fn rename(ws: &Workspace, file: &str, at: (u32, u32), name: &str) -> Result<
     }
     let Some(reference) = reference_at(ws, file, at) else { return Ok(Vec::new()) };
     for target in namesakes(ws, &reference.to) {
-        let (tree, i) = match target {
-            Target::Element(i) => (&ws.model.logical, i),
-            Target::Node(i) => (&ws.model.deployment, i),
-            Target::Kind(_) | Target::NodeKind(_) => continue,
-        };
+        let (Target::Element(i) | Target::Node(i)) = target else { continue };
+        let tree = ws.model.tree(target.tree());
         let el = &tree.elements[i];
         let taken = tree
             .elements
@@ -328,10 +319,8 @@ pub fn hover(ws: &Workspace, file: &str, at: (u32, u32)) -> Option<Hover> {
     let reference = reference_at(ws, file, at)?;
     let model = &ws.model;
     let markdown = match &reference.to {
-        Target::Element(i) => element_card(model, &model.logical, *i),
-        Target::Kind(k) => kind_card(model, k, false)?,
-        Target::Node(i) => element_card(model, &model.deployment, *i),
-        Target::NodeKind(k) => kind_card(model, k, true)?,
+        to @ (Target::Element(i) | Target::Node(i)) => element_card(model, model.tree(to.tree()), *i),
+        to @ (Target::Kind(k) | Target::NodeKind(k)) => kind_card(model, k, to.tree())?,
     };
     Some(Hover { range: range_of(reference), markdown })
 }
@@ -378,24 +367,23 @@ fn element_card(whole: &Model, model: &Tree, i: usize) -> String {
     parts.join("\n\n")
 }
 
-fn kind_card(model: &Model, name: &str, node: bool) -> Option<String> {
-    let (kinds, tree, what) = if node {
-        (&model.node_kinds, &model.deployment, "deployment node")
-    } else {
-        (&model.kinds, &model.logical, "element")
-    };
-    let kind = kinds.get(name)?;
-    let mut parts = vec![format!("**{}** · {what} kind", escape(name))];
+/// A kind of what `of` holds.
+fn kind_card(model: &Model, name: &str, of: TreeKind) -> Option<String> {
+    let kind = model.kinds_of(of).get(name)?;
+    let mut parts = vec![format!("**{}** · {} kind", escape(name), of.noun())];
     if !kind.notation.is_empty() {
         parts.push(escape(&kind.notation));
     }
     if !kind.technology.is_empty() {
         parts.push(format!("Technology: {}", escape(&kind.technology)));
     }
-    let n = tree.elements.iter().filter(|e| e.kind == name && (!node || e.instance_of.is_none())).count();
-    parts.push(
-        format!("{} of this kind", count(n, if node { "node" } else { "element" }, "")).trim().to_string(),
-    );
+    // An instance is of its element's kind, which is no kind of node.
+    let n = model.tree(of).elements.iter().filter(|e| e.kind == name && e.instance_of.is_none()).count();
+    let what = match of {
+        TreeKind::Logical => "element",
+        TreeKind::Deployment => "node",
+    };
+    parts.push(format!("{} of this kind", count(n, what, "")).trim().to_string());
     if !kind.tags.is_empty() {
         parts.push(kind.tags.iter().map(|t| format!("`#{t}`")).collect::<Vec<_>>().join(" "));
     }

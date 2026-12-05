@@ -124,6 +124,10 @@ One Rust core, thin bindings, renderers that only draw.
   `Model::tree_of(view)` which tree they are from, and never assumes a
   node id is an element's. Names resolve in the tree they are written
   for: `Target::Node` / `NodeKind` beside `Element` / `Kind`.
+  Whoever needs one tree or the other, or its kinds, asks by `TreeKind`
+  (`Model::tree`, `kinds_of`, `Target::tree`, `ViewKind::tree`), not by a
+  `bool`. What is asked of a tree's shape is `Tree`'s to answer (`child`,
+  `roots`, `ancestors`, `depth`, `joins`), not a loop over `parent`.
 - **A view's `group` is a node of the computed view** that is not an
   element: `ViewNode::frame`, with an id of its own (`@group1`, in the
   order written), `group` set, and its members' `parent`. Layout and

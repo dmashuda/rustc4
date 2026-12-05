@@ -1,6 +1,7 @@
 //! What the parser produces: the source, structured, with nothing resolved.
 
 pub use crate::lexer::Span;
+use crate::model::TreeKind;
 use crate::style::words;
 
 #[derive(Debug, Default)]
@@ -228,6 +229,12 @@ impl ViewKind {
 
     pub fn is_deployment(self) -> bool {
         self == ViewKind::Deployment
+    }
+
+    /// The tree what it shows is from: the deployment model for a
+    /// deployment view, the elements for any other.
+    pub fn tree(self) -> TreeKind {
+        if self.is_deployment() { TreeKind::Deployment } else { TreeKind::Logical }
     }
 }
 

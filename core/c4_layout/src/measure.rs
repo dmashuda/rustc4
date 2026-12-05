@@ -234,7 +234,7 @@ pub(crate) fn edge_text(edge: &ViewEdge) -> EdgeText {
 /// What one part of a frame says: its word, then when it happens.
 pub(crate) fn part_text(section: &ViewSection) -> String {
     let when = if section.title.is_empty() { String::new() } else { format!("[{}]", section.title) };
-    let words = [section.word.as_str(), when.as_str()]
+    let words = [section.word(), when.as_str()]
         .iter()
         .filter(|w| !w.is_empty())
         .copied()
