@@ -25,7 +25,8 @@ struct Parser {
 struct Failed;
 type Res<T> = Result<T, Failed>;
 
-const STRING_PROPS: [&str; 5] = ["title", "description", "technology", "summary", "notation"];
+/// Said wherever a view asks for lines with corners.
+const ORTHO: &str = "'ortho' routing is not supported yet; lines are drawn as curves.";
 
 impl Parser {
     fn peek(&self) -> &Tok {
@@ -230,10 +231,10 @@ impl Parser {
                     // `diff`: a change to the model that is only planned.
                     "likec4lib" | "diff" => {
                         self.next();
-                        self.errors.push(Problem::warning(
+                        self.warn(
                             span,
                             format!("'{word}' blocks are not supported yet; this one is ignored."),
-                        ));
+                        );
                         while !matches!(self.peek(), Tok::LBrace | Tok::Eof) {
                             self.next();
                         }
@@ -275,29 +276,16 @@ impl Parser {
                             return p.style_block(&mut kind.style);
                         }
                         if p.is_word("link") && matches!(p.peek_at(1), Tok::Raw(_) | Tok::Str(_)) {
-                            p.errors.push(Problem::warning(
-                                p.span(),
+                            p.warn_here(
                                 "A link on a kind is not supported yet; give it to the elements themselves.",
-                            ));
+                            );
                             p.next();
                             p.next();
                             p.opt_string();
                             return Ok(());
                         }
-                        if let Tok::Ident(key) = p.peek().clone()
-                            && STRING_PROPS.contains(&key.as_str())
-                        {
-                            p.next();
-                            p.eat(&Tok::Colon);
-                            let value = p.string("a string")?;
-                            match key.as_str() {
-                                "title" => kind.title = Some(value),
-                                "description" => kind.description = Some(value),
-                                "technology" => kind.technology = Some(value),
-                                "notation" => kind.notation = Some(value),
-                                _ => {}
-                            }
-                            return Ok(());
+                        if p.at_words() {
+                            return p.words_prop(&mut kind.words);
                         }
                         // A relationship kind takes its style without the
                         // `style { }` around it.
@@ -314,10 +302,9 @@ impl Parser {
             "tag" => {
                 self.ident("a tag name")?;
                 if *self.peek() == Tok::LBrace {
-                    self.errors.push(Problem::warning(
-                        self.span(),
+                    self.warn_here(
                         "What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
-                    ));
+                    );
                     self.skip_block()?;
                 }
                 self.out.specs.push(SpecItem::Tag);
@@ -352,6 +339,43 @@ impl Parser {
                 ),
             ),
         }
+    }
+
+    /// Whether what is next is one of the properties of [`Words`].
+    fn at_words(&self) -> bool {
+        matches!(self.peek(), Tok::Ident(key) if Words::NAMES.contains(&key.as_str()))
+    }
+
+    /// `title 'Shop'` or `title: 'Shop'`, at one of the properties of
+    /// [`Words`].
+    fn words_prop(&mut self, words: &mut Words) -> Res<()> {
+        let key = self.ident("a property")?;
+        self.eat(&Tok::Colon);
+        words.set(&key, self.string("a string")?);
+        Ok(())
+    }
+
+    /// Up to three strings after a name or a target: title, description,
+    /// technology.
+    fn words_in_order(&mut self, words: &mut Words) {
+        let [first, rest @ ..] = [&mut words.title, &mut words.description, &mut words.technology];
+        *first = self.opt_string();
+        let mut more = first.is_some();
+        for said in rest {
+            if !more {
+                break;
+            }
+            self.eat(&Tok::Comma);
+            *said = self.opt_string();
+            more = said.is_some();
+        }
+    }
+
+    /// From the word `link`: where it goes, and what it is called.
+    fn link(&mut self) -> Res<(String, Option<String>)> {
+        self.next();
+        let url = self.value()?;
+        Ok((url, self.opt_string()))
     }
 
     fn style_block(&mut self, style: &mut StyleProps) -> Res<()> {
@@ -535,16 +559,7 @@ impl Parser {
         instance_of: Option<Ref>,
     ) -> Res<ElementDef> {
         let mut el = ElementDef { name, kind, span, kind_span, instance_of, ..Default::default() };
-        // Up to three strings: title, description, technology.
-        el.title = self.opt_string();
-        if el.title.is_some() {
-            self.eat(&Tok::Comma);
-            el.description = self.opt_string();
-            if el.description.is_some() {
-                self.eat(&Tok::Comma);
-                el.technology = self.opt_string();
-            }
-        }
+        self.words_in_order(&mut el.words);
         if *self.peek() == Tok::LBrace {
             self.block(|p| p.element_item(&mut el))?;
         }
@@ -561,19 +576,9 @@ impl Parser {
             let after = self.peek_at(1).clone();
             let prop_value = matches!(after, Tok::Str(_))
                 || (after == Tok::Colon && matches!(self.peek_at(2), Tok::Str(_)));
-            if STRING_PROPS.contains(&word.as_str()) && prop_value {
-                self.next();
-                self.eat(&Tok::Colon);
-                let value = self.string("a string")?;
-                match word.as_str() {
-                    "title" => el.title = Some(value),
-                    "description" => el.description = Some(value),
-                    "summary" => el.summary = Some(value),
-                    "technology" => el.technology = Some(value),
-                    "notation" => el.notation = Some(value),
-                    _ => {}
-                }
-                return Ok(());
+            // An element may be called `title`: a property has its string.
+            if self.at_words() && prop_value {
+                return self.words_prop(&mut el.words);
             }
             match (word.as_str(), &after) {
                 ("style", Tok::LBrace) => {
@@ -592,10 +597,7 @@ impl Parser {
                     return Ok(());
                 }
                 ("link", Tok::Raw(_) | Tok::Str(_)) => {
-                    self.next();
-                    let url = self.value()?;
-                    let title = self.opt_string();
-                    el.links.push((url, title));
+                    el.links.push(self.link()?);
                     return Ok(());
                 }
                 ("icon", Tok::Ident(_) | Tok::Raw(_) | Tok::Str(_))
@@ -645,31 +647,8 @@ impl Parser {
             }
         };
         let target = self.reference()?;
-        let mut rel = RelationDef {
-            source,
-            target,
-            kind,
-            span,
-            title: None,
-            description: None,
-            technology: None,
-            tags: Vec::new(),
-            style: StyleProps::default(),
-            metadata: Vec::new(),
-            notation: None,
-            both,
-            links: Vec::new(),
-        };
-        // Up to three strings: title, description, technology.
-        rel.title = self.opt_string();
-        if rel.title.is_some() {
-            self.eat(&Tok::Comma);
-            rel.description = self.opt_string();
-            if rel.description.is_some() {
-                self.eat(&Tok::Comma);
-                rel.technology = self.opt_string();
-            }
-        }
+        let mut rel = RelationDef { source, target, kind, span, both, ..Default::default() };
+        self.words_in_order(&mut rel.words);
         self.tags(&mut rel.tags);
         if *self.peek() == Tok::LBrace {
             self.block(|p| {
@@ -691,25 +670,10 @@ impl Parser {
                         p.metadata_block(&mut rel.metadata)
                     }
                     "link" => {
-                        p.next();
-                        let url = p.value()?;
-                        let title = p.opt_string();
-                        rel.links.push((url, title));
+                        rel.links.push(p.link()?);
                         Ok(())
                     }
-                    _ if STRING_PROPS.contains(&word.as_str()) => {
-                        p.next();
-                        p.eat(&Tok::Colon);
-                        let value = p.string("a string")?;
-                        match word.as_str() {
-                            "title" => rel.title = Some(value),
-                            "description" => rel.description = Some(value),
-                            "technology" => rel.technology = Some(value),
-                            "notation" => rel.notation = Some(value),
-                            _ => {}
-                        }
-                        Ok(())
-                    }
+                    _ if p.at_words() => p.words_prop(&mut rel.words),
                     // `line dotted`, `color red`, `head diamond`, `navigateTo view`
                     _ => p.style_prop(&mut rel.style),
                 }
@@ -810,10 +774,7 @@ impl Parser {
                 }
             }
             "link" => {
-                self.errors.push(Problem::warning(
-                    span,
-                    "A link on a view is not supported yet; it is not shown anywhere.",
-                ));
+                self.warn(span, "A link on a view is not supported yet; it is not shown anywhere.");
                 self.value()?;
                 self.opt_string();
             }
@@ -825,10 +786,10 @@ impl Parser {
             }
             // Where this view comes among the others in its folder.
             "order" if matches!(self.peek(), Tok::Num(_)) => {
-                self.errors.push(Problem::warning(
+                self.warn(
                     span,
                     "'order' is not supported yet; views are listed in the order they are written.",
-                ));
+                );
                 self.next();
             }
             // `rank same { a, b }`: which row things are put in.
@@ -841,10 +802,7 @@ impl Parser {
                 let how = self.ident("'spline' or 'ortho'")?;
                 match how.as_str() {
                     "spline" => {}
-                    "ortho" => self.errors.push(Problem::warning(
-                        at,
-                        "'ortho' routing is not supported yet; lines are drawn as curves.",
-                    )),
+                    "ortho" => self.warn(at, ORTHO),
                     _ => return self.fail(at, format!("Unknown routing '{how}': use spline or ortho.")),
                 }
             }
@@ -933,10 +891,7 @@ impl Parser {
         }
         // Lines here are always curves.
         if self.is_word("ortho") {
-            self.errors.push(Problem::warning(
-                self.span(),
-                "'ortho' routing is not supported yet; lines are drawn as curves.",
-            ));
+            self.warn_here(ORTHO);
         }
         if self.is_word("ortho") || self.is_word("spline") {
             self.next();
@@ -946,7 +901,11 @@ impl Parser {
 
     /// A warning: something LikeC4 reads that is not drawn here yet.
     fn warn_here(&mut self, message: &str) {
-        self.errors.push(Problem::warning(self.span(), message));
+        self.warn(self.span(), message);
+    }
+
+    fn warn(&mut self, span: Span, message: impl Into<String>) {
+        self.errors.push(Problem::warning(span, message));
     }
 
     /// From after the word `group`: its title, then its own looks and
@@ -1082,17 +1041,7 @@ impl Parser {
             };
             let to = self.reference()?;
             let (source, target) = if backward { (to.clone(), from) } else { (from, to.clone()) };
-            let mut step = StepDef {
-                source,
-                target,
-                backward,
-                kind,
-                span,
-                title: None,
-                technology: None,
-                notes: None,
-                style: StyleProps::default(),
-            };
+            let mut step = StepDef { source, target, backward, kind, span, ..Default::default() };
             step.title = self.opt_string();
             if step.title.is_some() {
                 self.eat(&Tok::Comma);

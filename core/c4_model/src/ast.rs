@@ -68,6 +68,37 @@ pub enum SpecItem {
     },
 }
 
+/// What something is said to be, in strings: an element, a relationship,
+/// or a kind of either. Each is `None` where nothing is said.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Words {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    /// What an element's box says, if not its description.
+    pub summary: Option<String>,
+    pub technology: Option<String>,
+    /// What it means, for a legend.
+    pub notation: Option<String>,
+}
+
+impl Words {
+    /// The properties that are one of these: `title 'Shop'`.
+    pub const NAMES: [&'static str; 5] = ["title", "description", "summary", "technology", "notation"];
+
+    /// What a property of one of those names says.
+    pub fn set(&mut self, name: &str, value: String) {
+        let said = match name {
+            "title" => &mut self.title,
+            "description" => &mut self.description,
+            "summary" => &mut self.summary,
+            "technology" => &mut self.technology,
+            "notation" => &mut self.notation,
+            _ => return,
+        };
+        *said = Some(value);
+    }
+}
+
 /// `element name { ... }` or `relationship name { ... }` in a
 /// specification: what everything of that kind starts with.
 #[derive(Debug, Default)]
@@ -75,11 +106,7 @@ pub struct KindDef {
     pub name: String,
     pub span: Span,
     pub style: StyleProps,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub technology: Option<String>,
-    /// What this kind means, for a legend.
-    pub notation: Option<String>,
+    pub words: Words,
     pub tags: Vec<String>,
 }
 
@@ -99,7 +126,7 @@ pub enum ModelItem {
 }
 
 /// A dotted name as written: `cloud.backend.api`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Ref {
     pub parts: Vec<String>,
     pub span: Span,
@@ -122,13 +149,9 @@ pub struct ElementDef {
     pub kind_span: Span,
     /// The line it ends on: its closing `}`, or its last word.
     pub end: u32,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub summary: Option<String>,
+    pub words: Words,
     /// `descriptionFile ./a.md`: where its description is kept instead.
     pub description_file: Option<(String, Span)>,
-    pub technology: Option<String>,
-    pub notation: Option<String>,
     pub tags: Vec<String>,
     /// (url, title)
     pub links: Vec<(String, Option<String>)>,
@@ -140,20 +163,17 @@ pub struct ElementDef {
     pub instance_of: Option<Ref>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct RelationDef {
     /// `None`: the element it is written inside.
     pub source: Option<Ref>,
     pub target: Ref,
     pub kind: Option<String>,
     pub span: Span,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub technology: Option<String>,
+    pub words: Words,
     pub tags: Vec<String>,
     pub style: StyleProps,
     pub metadata: Vec<(String, String)>,
-    pub notation: Option<String>,
     /// Written `a <-> b`: it goes both ways.
     pub both: bool,
     /// (url, title)
@@ -302,7 +322,7 @@ words! {
 
 /// One step of a dynamic view: `a -> b 'title'`, or `a <- b` for an answer
 /// going back.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct StepDef {
     /// Where it starts and ends, whichever way it was written.
     pub source: Ref,

@@ -25,18 +25,18 @@ fn elements_in_both_spellings() {
     assert_eq!(file.model.len(), 2);
     let ModelItem::Element(cloud) = &file.model[1] else { panic!() };
     assert_eq!((cloud.kind.as_str(), cloud.name.as_str()), ("system", "cloud"));
-    assert_eq!(cloud.description.as_deref(), Some("Where it runs"));
+    assert_eq!(cloud.words.description.as_deref(), Some("Where it runs"));
     assert_eq!(cloud.tags, ["core", "next"]);
     assert_eq!(cloud.links[0].0, "https://example.com");
     assert_eq!(cloud.style.0.len(), 2);
     assert_eq!(cloud.items.len(), 3);
     let ModelItem::Element(api) = &cloud.items[0] else { panic!() };
-    assert_eq!(api.technology.as_deref(), Some("Rust"));
+    assert_eq!(api.words.technology.as_deref(), Some("Rust"));
     let ModelItem::Relation(implicit) = &cloud.items[1] else { panic!() };
     assert!(implicit.source.is_none());
     let ModelItem::Relation(rel) = &cloud.items[2] else { panic!() };
     assert_eq!(rel.kind.as_deref(), Some("async"));
-    assert_eq!(rel.technology.as_deref(), Some("SMTP"));
+    assert_eq!(rel.words.technology.as_deref(), Some("SMTP"));
     assert_eq!(rel.style.0[0].0, "line");
 }
 

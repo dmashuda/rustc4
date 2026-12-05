@@ -2,7 +2,7 @@
 //! text, and how a path written in one file names another.
 
 use crate::lexer::Span;
-use crate::model::{Severity, Source};
+use crate::model::Source;
 
 use super::Builder;
 
@@ -89,9 +89,8 @@ impl Builder<'_> {
     /// named from the file that asks for it.
     pub(super) fn description_file(&mut self, path: &str, span: Span) -> Option<String> {
         if !is_text(path) {
-            self.report(
+            self.warn(
                 span,
-                Severity::Warning,
                 format!(
                     "A description from a file like '{path}' is not supported yet; use a .md or .txt file."
                 ),
@@ -126,19 +125,13 @@ impl Builder<'_> {
         let href = if ["https://", "http://", "data:image/"].iter().any(|p| lower.starts_with(p)) {
             value.to_string()
         } else if value.starts_with("@/") {
-            self.report(
-                span,
-                Severity::Warning,
-                "Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.".into(),
+            self.warn(span, "Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.".into(),
             );
             return None;
         } else if value.starts_with("./") || value.starts_with("../") {
             let kind = raster(value);
             if kind.is_none() && !lower.ends_with(".svg") {
-                self.report(
-                    span,
-                    Severity::Warning,
-                    format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL."),
+                self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL."),
                 );
                 return None;
             }
@@ -148,10 +141,7 @@ impl Builder<'_> {
                 // Whoever read the file gave its bytes in base64.
                 (Some(image), Some(kind)) => {
                     if image.text.len() > LARGE_IMAGE {
-                        self.report(
-                            span,
-                            Severity::Warning,
-                            format!(
+                        self.warn(span, format!(
                                 "The image '{name}' is large ({} KB) and every box with this icon carries it: use a smaller one, or an SVG.",
                                 image.text.len() / 4 * 3 / 1024
                             ),
@@ -171,10 +161,7 @@ impl Builder<'_> {
                 }
             }
         } else {
-            self.report(
-                span,
-                Severity::Warning,
-                format!("Bundled icons ('{value}') are not supported yet; use a URL, or the path of an image file like './{}.svg'.", value.rsplit(':').next().unwrap_or(value)),
+            self.warn(span, format!("Bundled icons ('{value}') are not supported yet; use a URL, or the path of an image file like './{}.svg'.", value.rsplit(':').next().unwrap_or(value)),
             );
             return None;
         };
