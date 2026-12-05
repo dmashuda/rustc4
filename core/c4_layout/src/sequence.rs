@@ -59,14 +59,13 @@ pub(crate) struct Lifeline {
     pub bottom: f64,
 }
 
-/// `nodes` are the participants, left to right; `edges` the steps, in order.
-/// `frames` are the blocks the steps are in, each before those inside it.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
-pub(crate) fn layout(
-    nodes: &[InNode],
-    edges: &[InEdge],
-    frames: &[InFrame],
-) -> (Output, Vec<Lifeline>, Vec<Frame>) {
+/// The room a loop takes beside the line down it is on, with its words.
+fn looped(e: &InEdge) -> f64 {
+    LOOP_W + LABEL_GAP + e.label_w + LABEL_PAD
+}
+
+/// Where each participant's line down is, across.
+fn middles(nodes: &[InNode], edges: &[InEdge]) -> Vec<f64> {
     // Each one's middle: far enough from its neighbour for both boxes...
     let mut middle: Vec<f64> = Vec::with_capacity(nodes.len());
     for (i, node) in nodes.iter().enumerate() {
@@ -78,7 +77,6 @@ pub(crate) fn layout(
     // ...and for the words of every step between the two, nearest first.
     // A loop's words are beside it, before the next one's line down (or
     // the edge of the drawing, after the last).
-    let looped = |e: &InEdge| LOOP_W + LABEL_GAP + e.label_w + LABEL_PAD;
     let mut by_span: Vec<(usize, usize, f64)> = edges
         .iter()
         .filter(|e| e.source != e.target || e.source + 1 < nodes.len())
@@ -94,6 +92,54 @@ pub(crate) fn layout(
             middle[hi..].iter_mut().for_each(|x| *x += short);
         }
     }
+    middle
+}
+
+/// The left and right of each frame.
+fn sides(frames: &[InFrame], edges: &[InEdge], middle: &[f64]) -> Vec<(f64, f64)> {
+    // A frame goes round the lines down its steps touch, a little further
+    // out for each frame inside it, and round the words at its top.
+    let mut sides: Vec<(f64, f64)> = vec![(0.0, 0.0); frames.len()];
+    for (f, frame) in frames.iter().enumerate().rev() {
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for edge in &edges[frame.first.min(edges.len())..frame.end.min(edges.len())] {
+            let (a, b) = (middle[edge.source], middle[edge.target]);
+            lo = lo.min(a).min(b);
+            hi = hi.max(a).max(b);
+            if edge.source == edge.target {
+                hi = hi.max(a + looped(edge) - LABEL_PAD);
+            }
+        }
+        // Those inside it were placed first.
+        let inside = |g: &&usize| {
+            frames[**g].depth > frame.depth
+                && frames[**g].first >= frame.first
+                && frames[**g].end <= frame.end
+        };
+        let within: Vec<usize> = (f + 1..frames.len()).collect();
+        let levels = within.iter().filter(inside).map(|&g| frames[g].depth - frame.depth).max().unwrap_or(0);
+        let pad = FRAME_PAD + FRAME_STEP * levels as f64;
+        let left = (lo - pad).max(MARGIN / 4.0);
+        let mut right = (hi + pad).max(left + frame.head_w);
+        for &(_, room) in &frame.parts {
+            right = right.max(left + room);
+        }
+        for &g in within.iter().filter(inside) {
+            right = right.max(sides[g].1 + FRAME_STEP);
+        }
+        sides[f] = (left, right);
+    }
+    sides
+}
+
+/// `nodes` are the participants, left to right; `edges` the steps, in order.
+/// `frames` are the blocks the steps are in, each before those inside it.
+pub(crate) fn layout(
+    nodes: &[InNode],
+    edges: &[InEdge],
+    frames: &[InFrame],
+) -> (Output, Vec<Lifeline>, Vec<Frame>) {
+    let middle = middles(nodes, edges);
     let beyond = edges
         .iter()
         .filter(|e| e.source == e.target && e.source + 1 == nodes.len())
@@ -167,39 +213,8 @@ pub(crate) fn layout(
     }
     let bottom = y + LEAD;
 
-    // A frame goes round the lines down its steps touch, a little further
-    // out for each frame inside it, and round the words at its top.
+    let sides = sides(frames, edges, &middle);
     let mut placed: Vec<Frame> = Vec::with_capacity(frames.len());
-    let mut sides: Vec<(f64, f64)> = vec![(0.0, 0.0); frames.len()];
-    for (f, frame) in frames.iter().enumerate().rev() {
-        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-        for edge in &edges[frame.first.min(edges.len())..frame.end.min(edges.len())] {
-            let (a, b) = (middle[edge.source], middle[edge.target]);
-            lo = lo.min(a).min(b);
-            hi = hi.max(a).max(b);
-            if edge.source == edge.target {
-                hi = hi.max(a + looped(edge) - LABEL_PAD);
-            }
-        }
-        // Those inside it were placed first.
-        let inside = |g: &&usize| {
-            frames[**g].depth > frame.depth
-                && frames[**g].first >= frame.first
-                && frames[**g].end <= frame.end
-        };
-        let within: Vec<usize> = (f + 1..frames.len()).collect();
-        let levels = within.iter().filter(inside).map(|&g| frames[g].depth - frame.depth).max().unwrap_or(0);
-        let pad = FRAME_PAD + FRAME_STEP * levels as f64;
-        let left = (lo - pad).max(MARGIN / 4.0);
-        let mut right = (hi + pad).max(left + frame.head_w);
-        for &(_, room) in &frame.parts {
-            right = right.max(left + room);
-        }
-        for &g in within.iter().filter(inside) {
-            right = right.max(sides[g].1 + FRAME_STEP);
-        }
-        sides[f] = (left, right);
-    }
     for f in 0..frames.len() {
         let (left, right) = sides[f];
         placed.push(Frame {

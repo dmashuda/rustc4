@@ -28,15 +28,15 @@ pub(crate) const ENTRY_GAP_Y: f64 = 12.0;
 /// The most entries in a row, however wide the drawing.
 pub(crate) const LEGEND_COLUMNS: usize = 5;
 
-/// The legend for a view, over a drawing this wide: one entry for each
-/// different look that has a `notation`, boxes first, in the order they
-/// first appear. As wide as the drawing, in rows of about the same length.
-#[expect(clippy::too_many_lines, reason = "longer than the limit when it was set: cut it into steps")]
-pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) -> Option<Legend> {
-    enum Sample<'a> {
-        Node(&'a ViewNode),
-        Edge(&'a c4_model::ViewEdge),
-    }
+/// What a legend shows a sample of.
+enum Sample<'a> {
+    Node(&'a ViewNode),
+    Edge(&'a c4_model::ViewEdge),
+}
+
+/// One entry for each different look that has a `notation`, with what it
+/// says: boxes first, in the order they first appear.
+fn entries(view: &ComputedView) -> Vec<(Sample<'_>, &str)> {
     let mut entries: Vec<(Sample, &str)> = Vec::new();
     for node in view.nodes.iter().filter(|n| !n.notation.is_empty()) {
         let same = |other: &ViewNode| {
@@ -56,6 +56,74 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
             entries.push((Sample::Edge(edge), &edge.notation));
         }
     }
+    entries
+}
+
+/// A box that looks as `node` does, at a place.
+fn sample_node(
+    node: &ViewNode,
+    notation: &str,
+    left: f64,
+    top: f64,
+    colors: &BTreeMap<String, String>,
+) -> Node {
+    let swatch = theme::element(&node.color, colors);
+    Node {
+        id: String::new(),
+        parent: None,
+        kind: node.kind.clone(),
+        title: notation.to_string(),
+        shape: shape_of(node.shape),
+        group: false,
+        depth: 0,
+        x: round(left),
+        y: round(top),
+        width: SAMPLE_W,
+        height: SAMPLE_H,
+        fill: swatch.fill,
+        stroke: swatch.stroke,
+        fill_opacity: 1.0,
+        border: line_of(node.border),
+        behind: Vec::new(),
+        icon: None,
+        labels: Vec::new(),
+        navigate_to: None,
+    }
+}
+
+/// A line that looks as `edge` does, across the middle of a sample's place.
+fn sample_edge(
+    edge: &c4_model::ViewEdge,
+    notation: &str,
+    left: f64,
+    top: f64,
+    colors: &BTreeMap<String, String>,
+) -> Edge {
+    let middle = top + SAMPLE_H / 2.0;
+    let mut points = vec![(left + SAMPLE_W, middle), (left, middle)];
+    let mut markers = Vec::new();
+    markers.extend(end_mark(&mut points, edge.tail));
+    points.reverse();
+    markers.extend(end_mark(&mut points, edge.head));
+    Edge {
+        id: String::new(),
+        source: String::new(),
+        target: String::new(),
+        path: smooth(&points),
+        color: theme::line(&edge.color, colors),
+        line: line_of(edge.line),
+        markers,
+        labels: Vec::new(),
+        title: notation.to_string(),
+        navigate_to: None,
+    }
+}
+
+/// The legend for a view, over a drawing this wide: one entry for each
+/// different look that has a `notation`, boxes first, in the order they
+/// first appear. As wide as the drawing, in rows of about the same length.
+pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) -> Option<Legend> {
+    let entries = entries(view);
     if entries.is_empty() {
         return None;
     }
@@ -104,50 +172,8 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
         let left = x + LEGEND_PAD + (i % columns) as f64 * pitch;
         let top = y + LEGEND_PAD + LEGEND_TITLE + (i / columns) as f64 * (SAMPLE_H + ENTRY_GAP_Y);
         match sample {
-            Sample::Node(node) => {
-                let swatch = theme::element(&node.color, colors);
-                nodes.push(Node {
-                    id: String::new(),
-                    parent: None,
-                    kind: node.kind.clone(),
-                    title: notation.to_string(),
-                    shape: shape_of(node.shape),
-                    group: false,
-                    depth: 0,
-                    x: round(left),
-                    y: round(top),
-                    width: SAMPLE_W,
-                    height: SAMPLE_H,
-                    fill: swatch.fill,
-                    stroke: swatch.stroke,
-                    fill_opacity: 1.0,
-                    border: line_of(node.border),
-                    behind: Vec::new(),
-                    icon: None,
-                    labels: Vec::new(),
-                    navigate_to: None,
-                });
-            }
-            Sample::Edge(edge) => {
-                let middle = top + SAMPLE_H / 2.0;
-                let mut points = vec![(left + SAMPLE_W, middle), (left, middle)];
-                let mut markers = Vec::new();
-                markers.extend(end_mark(&mut points, edge.tail));
-                points.reverse();
-                markers.extend(end_mark(&mut points, edge.head));
-                edges.push(Edge {
-                    id: String::new(),
-                    source: String::new(),
-                    target: String::new(),
-                    path: smooth(&points),
-                    color: theme::line(&edge.color, colors),
-                    line: line_of(edge.line),
-                    markers,
-                    labels: Vec::new(),
-                    title: notation.to_string(),
-                    navigate_to: None,
-                });
-            }
+            Sample::Node(node) => nodes.push(sample_node(node, notation, left, top, colors)),
+            Sample::Edge(edge) => edges.push(sample_edge(edge, notation, left, top, colors)),
         }
         let mut baseline = top
             + (SAMPLE_H - lines.len() as f64 * LEGEND_TEXT_LINE) / 2.0

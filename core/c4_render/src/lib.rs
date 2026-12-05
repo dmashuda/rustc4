@@ -64,192 +64,242 @@ fn text(out: &mut String, label: &Label) {
     );
 }
 
+/// Where a shape's outline goes and what it is drawn in.
+#[derive(Clone, Copy)]
+struct Outline<'a> {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    fill: &'a str,
+    stroke: &'a str,
+    /// The dashes of its border, as an attribute.
+    border: &'a str,
+    /// Fill, stroke and border together, as attributes.
+    paint: &'a str,
+}
+
 /// The outline of a node's shape, with its top left at `x`, `y`; `behind`
 /// for one of a stack that another is drawn over.
 fn shape(out: &mut String, node: &Node, x: f64, y: f64, behind: bool) {
-    let (w, h) = (node.width, node.height);
     let (fill, stroke) = (esc(&node.fill), esc(&node.stroke));
     let border = dash(node.border);
     let paint = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="1.5"{border}"#);
+    let at =
+        Outline { x, y, w: node.width, h: node.height, fill: &fill, stroke: &stroke, border, paint: &paint };
     match node.shape {
-        Shape::Rectangle => {
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
-                n(x),
-                n(y),
-                n(w),
-                n(h)
-            );
-        }
-        Shape::Person => {
-            // Shoulders, then a head overlapping them.
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="18" {paint}/><circle cx="{}" cy="{}" r="19" {paint}/>"#,
-                n(x),
-                n(y + 24.0),
-                n(w),
-                n(h - 24.0),
-                n(x + w / 2.0),
-                n(y + 19.75),
-            );
-        }
-        Shape::Browser => {
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
-                n(x),
-                n(y),
-                n(w),
-                n(h)
-            );
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="3" fill="{fill}"/>"#,
-                n(x + 4.0),
-                n(y + 22.0),
-                n(w - 8.0),
-                n(h - 26.0)
-            );
-            for i in 0..3 {
-                let _ = write!(
-                    out,
-                    r##"<circle cx="{}" cy="{}" r="3.5" fill="#fff" fill-opacity="0.55"/>"##,
-                    n(x + 13.0 + 12.0 * i as f64),
-                    n(y + 11.0)
-                );
-            }
-        }
-        Shape::Mobile => {
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="10" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
-                n(x),
-                n(y),
-                n(w),
-                n(h)
-            );
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="{fill}"/><circle cx="{}" cy="{}" r="5" fill="{fill}"/>"#,
-                n(x + 10.0),
-                n(y + 5.0),
-                n(w - 32.0),
-                n(h - 10.0),
-                n(x + w - 11.0),
-                n(y + h / 2.0),
-            );
-        }
-        Shape::Cylinder | Shape::Storage => {
-            let (rx, ry) = (w / 2.0, 10.0);
-            let _ = write!(
-                out,
-                r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}V{bottom}A{rx} {ry} 0 0 1 {x0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
-                x0 = n(x),
-                x1 = n(x + w),
-                top = n(y + ry),
-                bottom = n(y + h - ry),
-                rx = n(rx),
-                ry = n(ry),
-            );
-        }
-        Shape::Component => {
-            // The box, then two tabs across its left edge.
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
-                n(x + 10.0),
-                n(y),
-                n(w - 10.0),
-                n(h)
-            );
-            for i in 0..2 {
-                let _ = write!(
-                    out,
-                    r#"<rect x="{}" y="{}" width="20" height="10" rx="2" {paint}/>"#,
-                    n(x),
-                    n(y + 14.0 + 18.0 * i as f64),
-                );
-            }
-        }
-        Shape::Document => {
-            // A page whose lower edge is a wave.
-            let _ = write!(
-                out,
-                r#"<path d="M{x0} {base}V{y1}Q{x0} {y0} {x1} {y0}H{x2}Q{x3} {y0} {x3} {y1}V{base}C{c1} {low} {c2} {high} {x0} {base}Z" {paint}/>"#,
-                x0 = n(x),
-                x1 = n(x + 6.0),
-                x2 = n(x + w - 6.0),
-                x3 = n(x + w),
-                y0 = n(y),
-                y1 = n(y + 6.0),
-                base = n(y + h - 7.0),
-                c1 = n(x + w * 0.75),
-                c2 = n(x + w * 0.5),
-                low = n(y + h + 10.0),
-                high = n(y + h - 24.0),
-            );
-        }
-        Shape::Bucket => {
-            // A cylinder that narrows to its base.
-            let (rx, ry, lean) = (w / 2.0, 10.0, 12.0);
-            let _ = write!(
-                out,
-                r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
-                x0 = n(x),
-                x1 = n(x + w),
-                b0 = n(x + lean),
-                b1 = n(x + w - lean),
-                top = n(y + ry),
-                bottom = n(y + h - 8.0),
-                rx = n(rx),
-                ry = n(ry),
-                brx = n(rx - lean),
-                bry = n(8.0),
-            );
-        }
-        Shape::Agent => {
-            // Ears and an antenna first, so the head covers where they
-            // join; one of a stack behind another is only the head.
-            if !behind {
-                let ear = (h - 16.0) * 0.4;
-                let _ = write!(
-                    out,
-                    r#"<g fill="{stroke}"><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{}" width="4" height="10"/><circle cx="{}" cy="{}" r="5"/></g>"#,
-                    n(x),
-                    n(x + w - 12.0),
-                    n(x + w / 2.0 - 2.0),
-                    n(y + 8.0),
-                    n(x + w / 2.0),
-                    n(y + 5.75),
-                    ear_y = n(y + 16.0 + (h - 16.0 - ear) / 2.0),
-                    ear_h = n(ear),
-                );
-            }
-            let _ = write!(
-                out,
-                r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
-                n(x + 8.0),
-                n(y + 16.0),
-                n(w - 16.0),
-                n(h - 16.0)
-            );
-        }
-        Shape::Queue => {
-            let (rx, ry) = (10.0, h / 2.0);
-            let _ = write!(
-                out,
-                r#"<path d="M{left} {y0}H{right}A{rx} {ry} 0 0 1 {right} {y1}H{left}A{rx} {ry} 0 0 1 {left} {y0}Z" {paint}/><path d="M{right} {y0}A{rx} {ry} 0 0 0 {right} {y1}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
-                left = n(x + rx),
-                right = n(x + w - rx),
-                y0 = n(y),
-                y1 = n(y + h),
-                rx = n(rx),
-                ry = n(ry),
-            );
-        }
+        Shape::Rectangle => rectangle(out, &at),
+        Shape::Person => person(out, &at),
+        Shape::Browser => browser(out, &at),
+        Shape::Mobile => mobile(out, &at),
+        Shape::Cylinder | Shape::Storage => cylinder(out, &at),
+        Shape::Component => component(out, &at),
+        Shape::Document => document(out, &at),
+        Shape::Bucket => bucket(out, &at),
+        Shape::Agent => agent(out, &at, behind),
+        Shape::Queue => queue(out, &at),
     }
+}
+
+/// A box with its corners rounded.
+fn rectangle(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, paint, .. } = *at;
+    let _ =
+        write!(out, r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#, n(x), n(y), n(w), n(h));
+}
+
+/// Shoulders, with a head over them.
+fn person(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, paint, .. } = *at;
+    // Shoulders, then a head overlapping them.
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="18" {paint}/><circle cx="{}" cy="{}" r="19" {paint}/>"#,
+        n(x),
+        n(y + 24.0),
+        n(w),
+        n(h - 24.0),
+        n(x + w / 2.0),
+        n(y + 19.75),
+    );
+}
+
+/// A window: a bar with three buttons over a page.
+fn browser(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, fill, stroke, border, .. } = *at;
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
+        n(x),
+        n(y),
+        n(w),
+        n(h)
+    );
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="3" fill="{fill}"/>"#,
+        n(x + 4.0),
+        n(y + 22.0),
+        n(w - 8.0),
+        n(h - 26.0)
+    );
+    for i in 0..3 {
+        let _ = write!(
+            out,
+            r##"<circle cx="{}" cy="{}" r="3.5" fill="#fff" fill-opacity="0.55"/>"##,
+            n(x + 13.0 + 12.0 * i as f64),
+            n(y + 11.0)
+        );
+    }
+}
+
+/// A phone: a screen, and a button beside it.
+fn mobile(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, fill, stroke, border, .. } = *at;
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="10" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
+        n(x),
+        n(y),
+        n(w),
+        n(h)
+    );
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="{fill}"/><circle cx="{}" cy="{}" r="5" fill="{fill}"/>"#,
+        n(x + 10.0),
+        n(y + 5.0),
+        n(w - 32.0),
+        n(h - 10.0),
+        n(x + w - 11.0),
+        n(y + h / 2.0),
+    );
+}
+
+/// A drum, seen from a little above.
+fn cylinder(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, stroke, paint, .. } = *at;
+    let (rx, ry) = (w / 2.0, 10.0);
+    let _ = write!(
+        out,
+        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}V{bottom}A{rx} {ry} 0 0 1 {x0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        x0 = n(x),
+        x1 = n(x + w),
+        top = n(y + ry),
+        bottom = n(y + h - ry),
+        rx = n(rx),
+        ry = n(ry),
+    );
+}
+
+/// A box with two tabs across its left edge.
+fn component(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, paint, .. } = *at;
+    // The box, then two tabs across its left edge.
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
+        n(x + 10.0),
+        n(y),
+        n(w - 10.0),
+        n(h)
+    );
+    for i in 0..2 {
+        let _ = write!(
+            out,
+            r#"<rect x="{}" y="{}" width="20" height="10" rx="2" {paint}/>"#,
+            n(x),
+            n(y + 14.0 + 18.0 * i as f64),
+        );
+    }
+}
+
+/// A page whose lower edge is a wave.
+fn document(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, paint, .. } = *at;
+    // A page whose lower edge is a wave.
+    let _ = write!(
+        out,
+        r#"<path d="M{x0} {base}V{y1}Q{x0} {y0} {x1} {y0}H{x2}Q{x3} {y0} {x3} {y1}V{base}C{c1} {low} {c2} {high} {x0} {base}Z" {paint}/>"#,
+        x0 = n(x),
+        x1 = n(x + 6.0),
+        x2 = n(x + w - 6.0),
+        x3 = n(x + w),
+        y0 = n(y),
+        y1 = n(y + 6.0),
+        base = n(y + h - 7.0),
+        c1 = n(x + w * 0.75),
+        c2 = n(x + w * 0.5),
+        low = n(y + h + 10.0),
+        high = n(y + h - 24.0),
+    );
+}
+
+/// A drum that narrows to its base.
+fn bucket(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, stroke, paint, .. } = *at;
+    // A cylinder that narrows to its base.
+    let (rx, ry, lean) = (w / 2.0, 10.0, 12.0);
+    let _ = write!(
+        out,
+        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        x0 = n(x),
+        x1 = n(x + w),
+        b0 = n(x + lean),
+        b1 = n(x + w - lean),
+        top = n(y + ry),
+        bottom = n(y + h - 8.0),
+        rx = n(rx),
+        ry = n(ry),
+        brx = n(rx - lean),
+        bry = n(8.0),
+    );
+}
+
+/// A head with ears and an antenna.
+fn agent(out: &mut String, at: &Outline, behind: bool) {
+    let Outline { x, y, w, h, stroke, paint, .. } = *at;
+    // Ears and an antenna first, so the head covers where they
+    // join; one of a stack behind another is only the head.
+    if !behind {
+        let ear = (h - 16.0) * 0.4;
+        let _ = write!(
+            out,
+            r#"<g fill="{stroke}"><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{}" width="4" height="10"/><circle cx="{}" cy="{}" r="5"/></g>"#,
+            n(x),
+            n(x + w - 12.0),
+            n(x + w / 2.0 - 2.0),
+            n(y + 8.0),
+            n(x + w / 2.0),
+            n(y + 5.75),
+            ear_y = n(y + 16.0 + (h - 16.0 - ear) / 2.0),
+            ear_h = n(ear),
+        );
+    }
+    let _ = write!(
+        out,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
+        n(x + 8.0),
+        n(y + 16.0),
+        n(w - 16.0),
+        n(h - 16.0)
+    );
+}
+
+/// A drum on its side.
+fn queue(out: &mut String, at: &Outline) {
+    let Outline { x, y, w, h, stroke, paint, .. } = *at;
+    let (rx, ry) = (10.0, h / 2.0);
+    let _ = write!(
+        out,
+        r#"<path d="M{left} {y0}H{right}A{rx} {ry} 0 0 1 {right} {y1}H{left}A{rx} {ry} 0 0 1 {left} {y0}Z" {paint}/><path d="M{right} {y0}A{rx} {ry} 0 0 0 {right} {y1}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        left = n(x + rx),
+        right = n(x + w - rx),
+        y0 = n(y),
+        y1 = n(y + h),
+        rx = n(rx),
+        ry = n(ry),
+    );
 }
 
 fn node(out: &mut String, node: &Node) {
