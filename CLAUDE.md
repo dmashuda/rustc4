@@ -229,6 +229,9 @@ placeholders, then straighten: between the corners a line must keep (its
 ends, and beside its label) it leaves out every placeholder it can without
 coming near a box, a label or a group it is not in; its label moves with
 it when there is room clear of every other line. Everything is computed top-to-bottom and turned at the end.
+`layout_spaced` lists those steps. The graph is made from what came in by
+`graph/build.rs`; routing, straightening and the turning are
+`graph/route.rs`; the steps between are in `graph.rs`.
 
 A view's `rank` blocks come in as sets of boxes that rank as one box
 (`Graph::set`); the set held at the first row has every line turned to
