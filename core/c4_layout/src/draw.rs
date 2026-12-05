@@ -7,26 +7,10 @@ use std::collections::BTreeMap;
 use c4_model::{Arrow, ComputedView, IconPosition, Line, ViewEdge, ViewNode};
 
 use crate::diagram::{
-    Anchor, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Marker, Node, Point, Shape, TextRole,
+    Anchor, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Marker, Node, Point, TextRole,
 };
 use crate::measure::*;
 use crate::{graph, sequence, text, theme};
-
-pub(crate) fn shape_of(shape: c4_model::Shape) -> Shape {
-    match shape {
-        c4_model::Shape::Rectangle => Shape::Rectangle,
-        c4_model::Shape::Person => Shape::Person,
-        c4_model::Shape::Browser => Shape::Browser,
-        c4_model::Shape::Mobile => Shape::Mobile,
-        c4_model::Shape::Cylinder => Shape::Cylinder,
-        c4_model::Shape::Storage => Shape::Storage,
-        c4_model::Shape::Queue => Shape::Queue,
-        c4_model::Shape::Component => Shape::Component,
-        c4_model::Shape::Document => Shape::Document,
-        c4_model::Shape::Bucket => Shape::Bucket,
-        c4_model::Shape::Agent => Shape::Agent,
-    }
-}
 
 pub(crate) fn line_of(line: Line) -> LineStyle {
     match line {
@@ -39,7 +23,7 @@ pub(crate) fn line_of(line: Line) -> LineStyle {
 
 /// A node's icon, in a square at a place.
 fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
-    node.icon.as_ref().map(|href| Icon {
+    node.style.icon.as_ref().map(|href| Icon {
         href: href.clone(),
         x: round(x),
         y: round(y),
@@ -51,7 +35,7 @@ fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
 /// What a group says at its top: its title, after its icon.
 fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
     // A group's icon is before its title.
-    let before = if node.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
+    let before = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
     let icon = picture(node, rect.x + 16.0, rect.y + 27.0 - 12.5, GROUP_ICON);
     let room = (rect.w - 2.0 * 16.0 - before).max(20.0);
     let title = Label {
@@ -84,7 +68,7 @@ fn box_words(
     let (mut cx, mut top) = (mid_x, mid_y - s.text_h / 2.0);
     if s.icon > 0.0 {
         let beside = s.icon + ICON_GAP;
-        match node.icon_position {
+        match node.style.icon_position {
             IconPosition::Left => {
                 icon = picture(node, left, mid_y - s.icon / 2.0, s.icon);
                 cx = left + beside + s.text_w / 2.0;
@@ -150,21 +134,21 @@ pub(crate) fn node(
     colors: &BTreeMap<String, String>,
 ) -> Node {
     let mut behind = Vec::new();
-    if node.multiple && sized.is_some() {
+    if node.style.multiple && sized.is_some() {
         // The one in front is up and to the left; the other shows past
         // its right and bottom edges.
         rect.w -= STACK;
         rect.h -= STACK;
         behind.push(Point { x: round(rect.x + STACK), y: round(rect.y + STACK) });
     }
-    let swatch = theme::element(&node.color, colors);
+    let swatch = theme::element(&node.style.color, colors);
     let (labels, icon) = match sized {
         None => group_title(node, rect, &swatch),
         Some(s) => box_words(node, rect, s, &swatch),
     };
     let (fill_opacity, stroke) = match sized {
         // A tint, so what is inside stays the subject.
-        None => (if node.opacity < 1.0 { node.opacity } else { 0.07 }, swatch.fill.clone()),
+        None => (if node.style.opacity < 1.0 { node.style.opacity } else { 0.07 }, swatch.fill.clone()),
         Some(_) => (1.0, swatch.stroke.clone()),
     };
     Node {
@@ -172,7 +156,7 @@ pub(crate) fn node(
         parent: node.parent.clone(),
         kind: node.kind.clone(),
         title: node.title.clone(),
-        shape: shape_of(node.shape),
+        shape: node.style.shape,
         group: node.group,
         depth,
         x: round(rect.x),
@@ -182,7 +166,7 @@ pub(crate) fn node(
         fill: swatch.fill,
         stroke,
         fill_opacity,
-        border: line_of(node.border),
+        border: line_of(node.style.border),
         behind,
         icon,
         labels,
@@ -198,14 +182,14 @@ pub(crate) fn edge(
     horizontal: bool,
     colors: &BTreeMap<String, String>,
 ) -> Edge {
-    let color = theme::line(&edge.color, colors);
+    let color = theme::line(&edge.style.color, colors);
     let mut points = route.points.clone();
     let mut markers = Vec::new();
     if points.len() >= 2 {
         points.reverse();
-        markers.extend(end_mark(&mut points, edge.tail));
+        markers.extend(end_mark(&mut points, edge.style.tail));
         points.reverse();
-        markers.extend(end_mark(&mut points, edge.head));
+        markers.extend(end_mark(&mut points, edge.style.head));
     }
     let mut labels = Vec::new();
     if let Some(rect) = route.label {
@@ -214,7 +198,7 @@ pub(crate) fn edge(
         let (x, anchor) =
             if horizontal { (rect.x + rect.w / 2.0, Anchor::Middle) } else { (rect.x, Anchor::Start) };
         let mut top = rect.y + (rect.h - words.h) / 2.0;
-        let label_color = theme::line_text(&edge.color, colors);
+        let label_color = theme::line_text(&edge.style.color, colors);
         for line in &words.lines {
             labels.push(Label {
                 x: round(x),
@@ -248,7 +232,7 @@ pub(crate) fn edge(
         target: edge.target.clone(),
         path: smooth(&points),
         color,
-        line: line_of(edge.line),
+        line: line_of(edge.style.line),
         markers,
         labels,
         title: edge.label.clone(),

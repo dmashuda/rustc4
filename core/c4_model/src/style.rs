@@ -158,6 +158,13 @@ pub struct ElementStyle {
     pub notation: Option<String>,
 }
 
+impl ElementStyle {
+    /// How big its icon is: what it says, or as big as its box.
+    pub fn icon_scale(&self) -> Size {
+        self.icon_size.unwrap_or(self.size)
+    }
+}
+
 impl Default for ElementStyle {
     fn default() -> Self {
         ElementStyle {

@@ -94,9 +94,9 @@ fn a_landscape_lifts_relationships_to_what_shows() {
     // Two different things go from the customer to the shop.
     assert_eq!(edges, ["customer->shop | [...]", "shop->mail | sends receipts", "mail->customer | delivers"]);
     assert_eq!(view.title, "Landscape");
-    assert_eq!(view.nodes[0].shape, crate::Shape::Person);
+    assert_eq!(view.nodes[0].style.shape, crate::Shape::Person);
     assert_eq!(view.nodes[1].navigate_to.as_deref(), Some("shop"));
-    assert_eq!(view.edges[1].line, crate::Line::Dotted);
+    assert_eq!(view.edges[1].style.line, crate::Line::Dotted);
     assert!(view.nodes.iter().all(|n| !n.group));
 }
 
@@ -148,7 +148,7 @@ fn extending_excluding_and_styling() {
     let view = ws.model.compute_view("styled").unwrap();
     let (nodes, _) = summary(&view);
     assert_eq!(nodes, ["customer", "shop", "shop.ui", "shop.api", "shop.db"]);
-    let color = |id: &str| view.nodes.iter().find(|n| n.id == id).unwrap().color.as_str();
+    let color = |id: &str| view.nodes.iter().find(|n| n.id == id).unwrap().style.color.as_str();
     assert_eq!(color("customer"), "green");
     assert_eq!(color("shop.ui"), "muted");
     assert_eq!(color("shop.api"), "red", "later rules win");
@@ -223,8 +223,8 @@ fn a_dynamic_view_shows_its_steps_in_order() {
         (view.edges[2].technology.as_str(), view.edges[2].notes.as_str()),
         ("SQL", "One transaction.")
     );
-    assert_eq!(view.edges[3].line, crate::Line::Dotted);
-    assert_eq!(view.edges[4].line, crate::Line::Solid);
+    assert_eq!(view.edges[3].style.line, crate::Line::Dotted);
+    assert_eq!(view.edges[4].style.line, crate::Line::Solid);
     assert_eq!(view.edges[1].relations.len(), 1);
 }
 
@@ -337,7 +337,11 @@ views {
         (view.direction, view.rank_gap, view.node_gap),
         (Direction::BottomTop, Some(90.0), Some(30.0))
     );
-    let looks: Vec<_> = view.nodes.iter().map(|n| (n.size, n.padding, n.text_size, n.multiple)).collect();
+    let looks: Vec<_> = view
+        .nodes
+        .iter()
+        .map(|n| (n.style.size, n.style.padding, n.style.text_size, n.style.multiple))
+        .collect();
     assert_eq!(
         looks,
         [
@@ -386,8 +390,11 @@ views {
         load(&[model, image("shop/arch/icons/box.svg", "<svg/>"), image("shop/shared.svg", "<svg>ab</svg>")]);
     assert!(ws.diagnostics.is_empty() && ws.wanted.is_empty(), "{:?}", ws.diagnostics);
     let view = ws.model.compute_view("v").unwrap();
-    let icons: Vec<_> =
-        view.nodes.iter().map(|n| (n.icon.as_deref().unwrap_or("-"), n.icon_size, n.icon_position)).collect();
+    let icons: Vec<_> = view
+        .nodes
+        .iter()
+        .map(|n| (n.style.icon.as_deref().unwrap_or("-"), n.style.icon_scale(), n.style.icon_position))
+        .collect();
     let (boxed, shared) =
         ("data:image/svg+xml;base64,PHN2Zy8+", "data:image/svg+xml;base64,PHN2Zz5hYjwvc3ZnPg==");
     assert_eq!(
@@ -673,7 +680,14 @@ views {{
             .map(|e| {
                 format!(
                     "{} {:?} {} {} {:?} {:?}>{:?} {:?}",
-                    e.id, e.label, e.technology, e.color, e.line, e.tail, e.head, e.notation
+                    e.id,
+                    e.label,
+                    e.technology,
+                    e.style.color,
+                    e.style.line,
+                    e.style.tail,
+                    e.style.head,
+                    e.notation
                 )
             })
             .collect::<Vec<_>>()
@@ -799,7 +813,7 @@ fn where_keeps_the_elements_a_condition_holds_for() {
     assert_eq!(shows(&ws, "meta_ne"), "web jobs db legacy");
     assert_eq!(shows(&ws, "out"), "web api db");
     let view = ws.model.compute_view("with_too").unwrap();
-    assert_eq!((view.nodes.len(), view.nodes[0].color.as_str()), (1, "red"));
+    assert_eq!((view.nodes.len(), view.nodes[0].style.color.as_str()), (1, "red"));
 }
 
 #[test]
@@ -865,7 +879,7 @@ fn global_rules_are_asked_for_by_name() {
     );
     let looks = |id: &str| {
         let view = ws.model.compute_view(id).unwrap();
-        view.nodes.iter().map(|n| format!("{}:{}", n.id, n.color)).collect::<Vec<_>>().join(" ")
+        view.nodes.iter().map(|n| format!("{}:{}", n.id, n.style.color)).collect::<Vec<_>>().join(" ")
     };
     // In the order asked for: the later rule has the last word.
     assert_eq!(looks("one"), "web:muted api:green db:green");
@@ -874,7 +888,7 @@ fn global_rules_are_asked_for_by_name() {
     // Asked for by a whole `views` block: before each view's own rules.
     assert_eq!(looks("shared"), "api:muted jobs:red");
     let one = ws.model.compute_view("one").unwrap();
-    assert_eq!(one.nodes.iter().find(|n| n.id == "db").unwrap().shape, crate::Shape::Storage);
+    assert_eq!(one.nodes.iter().find(|n| n.id == "db").unwrap().style.shape, crate::Shape::Storage);
 }
 
 #[test]
@@ -1018,7 +1032,7 @@ fn a_deployment_view_shows_nodes_and_instances() {
     assert!(node("prod.eu.zone1").group && !node("prod.eu.zone1.ui").group);
     assert_eq!(node("prod.eu.zone1").parent.as_deref(), Some("prod.eu"));
     assert_eq!(
-        (node("prod.eu").notation.as_str(), node("prod.eu.zone2.api").color.as_str()),
+        (node("prod.eu").notation.as_str(), node("prod.eu.zone2.api").style.color.as_str()),
         ("Zone", "red")
     );
     // Nothing is a view *of* a node: there is nowhere to go from one.
@@ -1046,7 +1060,7 @@ fn a_deployment_view_shows_nodes_and_instances() {
     );
     assert_eq!(edges.len(), 2);
     let zones = ws.model.compute_view("zones").unwrap();
-    assert_eq!(zones.nodes.iter().find(|n| n.id == "prod.eu.zone2.api").unwrap().color, "amber");
+    assert_eq!(zones.nodes.iter().find(|n| n.id == "prod.eu.zone2.api").unwrap().style.color, "amber");
 
     let (nodes, _) = deployment_shows(&ws, "around");
     assert_eq!(
@@ -1225,11 +1239,17 @@ fn a_group_is_a_frame_around_what_it_includes() {
     let frames = ws.model.compute_view("frames").unwrap();
     let frame = |id: &str| frames.nodes.iter().find(|n| n.id == id).unwrap();
     let ours = frame("@group1");
-    assert_eq!((ours.color.as_str(), ours.opacity, ours.border), ("green", 0.3, crate::Line::Solid));
+    assert_eq!(
+        (ours.style.color.as_str(), ours.style.opacity, ours.style.border),
+        ("green", 0.3, crate::Line::Solid)
+    );
     assert_eq!((ours.kind.as_str(), &ours.navigate_to, ours.notation.as_str()), ("group", &None, ""));
     // One that says nothing of its looks is a quiet dashed frame.
     let front = frame("@group2");
-    assert_eq!((front.color.as_str(), front.opacity, front.border), ("gray", 1.0, crate::Line::Dashed));
+    assert_eq!(
+        (front.style.color.as_str(), front.style.opacity, front.style.border),
+        ("gray", 1.0, crate::Line::Dashed)
+    );
     // The lines are between the elements, as ever.
     let lines: Vec<&str> = frames.edges.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(lines, ["user->web", "web->api", "api.core->db"]);
@@ -1306,7 +1326,7 @@ views {
     );
     // The frame is drawn all the same, in its usual color.
     let view = ws.model.compute_view("v").unwrap();
-    assert_eq!((view.nodes[0].id.as_str(), view.nodes[0].color.as_str()), ("@group1", "gray"));
+    assert_eq!((view.nodes[0].id.as_str(), view.nodes[0].style.color.as_str()), ("@group1", "gray"));
     assert_eq!(ws.model.compute_view("d").unwrap().nodes.len(), 2);
 }
 
@@ -1337,7 +1357,9 @@ fn every_shape_likec4_has_is_one_here() {
     use crate::Shape::*;
     let shapes = |view: &str| -> Vec<crate::Shape> {
         let view = ws.model.compute_view(view).unwrap();
-        all.iter().map(|s| view.nodes.iter().find(|n| n.id == format!("e_{s}")).unwrap().shape).collect()
+        all.iter()
+            .map(|s| view.nodes.iter().find(|n| n.id == format!("e_{s}")).unwrap().style.shape)
+            .collect()
     };
     assert_eq!(
         shapes("index"),
@@ -1545,9 +1567,12 @@ views {
     // What was read is drawn; what was not leaves things as they were.
     let view = ws.model.compute_view("v").unwrap();
     let a = view.nodes.iter().find(|n| n.id == "a").unwrap();
-    assert_eq!((a.shape, a.opacity, a.multiple, a.color.as_str()), (crate::Shape::Queue, 0.4, true, "red"));
-    assert_eq!(view.nodes.iter().find(|n| n.id == "b").unwrap().color, "red");
-    assert_eq!((view.edges[0].head, view.edges[0].line), (Arrow::Crow, crate::Line::Dashed));
+    assert_eq!(
+        (a.style.shape, a.style.opacity, a.style.multiple, a.style.color.as_str()),
+        (crate::Shape::Queue, 0.4, true, "red")
+    );
+    assert_eq!(view.nodes.iter().find(|n| n.id == "b").unwrap().style.color, "red");
+    assert_eq!((view.edges[0].style.head, view.edges[0].style.line), (Arrow::Crow, crate::Line::Dashed));
 }
 
 #[test]
