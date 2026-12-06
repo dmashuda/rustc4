@@ -2,6 +2,7 @@
 //! text, and how a path written in one file names another.
 
 use crate::lexer::Span;
+use crate::markdown::Text;
 use crate::model::Source;
 
 use super::Builder;
@@ -87,7 +88,7 @@ fn base64(bytes: &[u8]) -> String {
 impl Builder<'_> {
     /// The text of a `descriptionFile`: a text file among the sources,
     /// named from the file that asks for it.
-    pub(super) fn description_file(&mut self, path: &str, span: Span) -> Option<String> {
+    pub(super) fn description_file(&mut self, path: &str, span: Span) -> Option<Text> {
         if !is_text(path) {
             self.warn(
                 span,
@@ -100,7 +101,9 @@ impl Builder<'_> {
         let source = self.sources.get(span.file).map(|s| s.name.as_str()).unwrap_or_default();
         let name = beside(source, path);
         match self.sources.iter().find(|s| s.name == name) {
-            Some(file) => Some(file.text.clone()),
+            // A `.txt` says what it says; any other is Markdown.
+            Some(file) if name.to_ascii_lowercase().ends_with(".txt") => Some(Text::plain(&file.text)),
+            Some(file) => Some(Text::markdown(&file.text)),
             None => {
                 if !self.wanted.contains(&name) {
                     self.wanted.push(name.clone());

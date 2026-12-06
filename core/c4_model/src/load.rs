@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::ast::{self, Ref};
 use crate::lexer::Span;
+use crate::markdown::Text;
 use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, TreeKind, Workspace};
 use crate::parser;
 
@@ -111,6 +112,28 @@ fn tidy(text: &str) -> String {
     let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
     let last = lines.iter().rposition(|l| !l.is_empty()).map_or(first, |i| i + 1);
     lines[first..last].join("\n")
+}
+
+/// Markdown as it was meant: without the indentation all its lines
+/// share, which is the source's, and the empty lines around it. How much
+/// further in a line is, is Markdown's to read.
+fn outdent(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
+    let last = lines.iter().rposition(|l| !l.is_empty()).map_or(first, |i| i + 1);
+    let lines = &lines[first..last];
+    let indent = |l: &&str| l.len() - l.trim_start().len();
+    let shared = lines.iter().filter(|l| !l.is_empty()).map(indent).min().unwrap_or(0);
+    lines.iter().map(|l| l.get(shared..).unwrap_or_default()).collect::<Vec<_>>().join("\n")
+}
+
+/// What is said at length, tidied as what it is; nothing, if nothing is.
+fn tidy_text(text: Option<&Text>) -> Text {
+    match text {
+        Some(text) if text.is_markdown() => text.map(outdent),
+        Some(text) => text.map(tidy),
+        None => Text::default(),
+    }
 }
 
 impl Builder<'_> {

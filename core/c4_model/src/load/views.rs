@@ -7,7 +7,7 @@ use crate::model::{Step, View};
 use crate::style::RelationStyle;
 use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
-use super::{Builder, Scope, TreeKind, tidy};
+use super::{Builder, Scope, TreeKind, tidy, tidy_text};
 
 /// Which step comes next: `3`, or `3.1`, `3.2` for those at once.
 #[derive(Default)]
@@ -153,7 +153,7 @@ impl Builder<'_> {
         self.model.views.push(View {
             id,
             title,
-            description: tidy(def.description.as_deref().unwrap_or_default()),
+            description: tidy_text(def.description.as_ref()),
             of,
             origin: Some(self.origin(def.span, def.end)),
             shared: Vec::new(),
@@ -360,7 +360,7 @@ impl Builder<'_> {
             target,
             title,
             technology,
-            notes: tidy(def.notes.as_deref().unwrap_or_default()),
+            notes: tidy_text(def.notes.as_ref()),
             notation,
             style,
             navigate_to,

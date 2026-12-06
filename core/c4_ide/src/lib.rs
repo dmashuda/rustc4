@@ -339,10 +339,10 @@ fn element_card(whole: &Model, model: &Tree, i: usize) -> String {
         line.push_str(&format!(" · {}", escape(&el.technology)));
     }
     parts.push(line);
-    // The description is Markdown already.
+    // A description in Markdown is shown as that; any other as written.
     let text = el.description_or_summary();
     if !text.is_empty() {
-        parts.push(text.to_string());
+        parts.push(if text.is_markdown() { text.to_string() } else { escape(text) });
     }
     let uses = model.relations.iter().filter(|r| r.source == i).count();
     let used = model.relations.iter().filter(|r| r.target == i).count();

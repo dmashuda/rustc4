@@ -9,6 +9,7 @@
 mod ast;
 mod lexer;
 mod load;
+pub mod markdown;
 mod model;
 mod parser;
 mod style;
@@ -17,9 +18,10 @@ mod view;
 pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use load::load;
+pub use markdown::Text;
 pub use model::{
-    Diagnostic, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree, TreeKind,
-    View, Workspace,
+    Diagnostic, Element, Kind, Linked, Model, Origin, Reference, Relation, Severity, Source, Target, Tree,
+    TreeKind, View, Workspace,
 };
 pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
 pub use view::{Branch, ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};

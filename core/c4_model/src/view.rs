@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::markdown::Text;
+
 use crate::ast::{
     Condition, Direction, ElementExpr, GlobalKind, Rank, Ref, RelExpr, StepWord, ViewKind, Whose,
 };
@@ -59,7 +61,7 @@ pub struct ViewEdge {
     /// Empty for any other line, whose label is all it says.
     pub title: String,
     /// What a step's `notes` say.
-    pub notes: String,
+    pub notes: Text,
     /// What a legend says a line that looks like this is; empty for none.
     pub notation: String,
     /// A view that shows more of what goes on along this line, to go to
@@ -568,7 +570,7 @@ impl Model {
         Some(ComputedView {
             id: view.id.clone(),
             title: view.title.clone(),
-            description: view.description.clone(),
+            description: self.words(&view.description),
             direction,
             rank_gap,
             node_gap,
@@ -639,7 +641,7 @@ impl<'a> Computing<'a> {
             parent: around.map(|p| tree.elements[p].fqn.clone()),
             kind: el.kind.clone(),
             title: el.title.clone(),
-            description: el.summary_or_description().to_string(),
+            description: self.whole.words(el.summary_or_description()),
             technology: el.technology.clone(),
             // What a style says it is, over what its kind does; what
             // `with` says, below, over both.

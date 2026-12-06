@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::ast::{self, GlobalKind, ViewKind};
 use crate::lexer::Span;
+use crate::markdown::Text;
 use crate::style::{ElementStyle, RelationStyle};
 use crate::view::{Predicate, Rule, ViewFragment};
 
@@ -43,9 +44,9 @@ pub struct Element {
     pub name: String,
     pub kind: String,
     pub title: String,
-    pub description: String,
+    pub description: Text,
     /// What its box says, if not the description.
-    pub summary: String,
+    pub summary: Text,
     pub technology: String,
     /// What a legend says a box that looks like this is: its own, or its
     /// kind's. Empty: it is not in the legend.
@@ -66,13 +67,13 @@ pub struct Element {
 
 impl Element {
     /// What its box says: the summary, or the description if it has none.
-    pub fn summary_or_description(&self) -> &str {
+    pub fn summary_or_description(&self) -> &Text {
         if self.summary.is_empty() { &self.description } else { &self.summary }
     }
 
     /// What is said of it at length: the description, or the summary if it
     /// has none.
-    pub fn description_or_summary(&self) -> &str {
+    pub fn description_or_summary(&self) -> &Text {
         if self.description.is_empty() { &self.summary } else { &self.description }
     }
 }
@@ -103,7 +104,7 @@ pub struct Relation {
     pub target: usize,
     pub kind: Option<String>,
     pub title: String,
-    pub description: String,
+    pub description: Text,
     pub technology: String,
     /// What a legend says a line that looks like this is. Empty: nothing.
     pub notation: String,
@@ -127,7 +128,7 @@ pub struct Relation {
 pub struct View {
     pub id: String,
     pub title: String,
-    pub description: String,
+    pub description: Text,
     /// The element this is a view *of*, if any.
     pub of: Option<usize>,
     /// Where it is written; `None` for a view nobody wrote (an element's
@@ -148,6 +149,13 @@ pub struct View {
     pub(crate) include_ancestors: bool,
 }
 
+/// What a `[[name]]` in a text names.
+#[derive(Debug, Clone, Copy)]
+pub enum Linked<'a> {
+    Element(&'a Element),
+    View(&'a View),
+}
+
 /// One step of a dynamic view, resolved.
 #[derive(Debug)]
 pub(crate) struct Step {
@@ -157,7 +165,7 @@ pub(crate) struct Step {
     pub target: usize,
     pub title: String,
     pub technology: String,
-    pub notes: String,
+    pub notes: Text,
     pub notation: String,
     pub style: RelationStyle,
     /// The view its line goes to: its own `navigateTo`, or that of the
@@ -360,6 +368,28 @@ impl Model {
     /// Every view there is: the written ones, then the generated.
     pub fn all_views(&self) -> impl Iterator<Item = &View> {
         self.views.iter().chain(&self.generated_views)
+    }
+
+    /// What a `[[name]]` in a text names: an element by its full name,
+    /// or with `view:` before it a view by its id.
+    pub fn linked(&self, name: &str) -> Option<Linked<'_>> {
+        match name.split_once(':') {
+            Some(("view", id)) => self.view_def(id).map(Linked::View),
+            Some(_) => None,
+            None => self.logical.element(name).map(Linked::Element),
+        }
+    }
+
+    /// What a text says in words alone, as a box or a tooltip has room
+    /// for: Markdown without its marks, and what a `[[name]]` names by
+    /// its title.
+    pub fn words(&self, text: &Text) -> String {
+        text.words(&|name| {
+            self.linked(name).map(|linked| match linked {
+                Linked::Element(element) => element.title.clone(),
+                Linked::View(view) => view.title.clone(),
+            })
+        })
     }
 
     pub fn view_def(&self, id: &str) -> Option<&View> {

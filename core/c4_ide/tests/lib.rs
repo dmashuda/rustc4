@@ -135,7 +135,7 @@ const NAVIGATE: &str = "specification {
   }
 }
 model {
-  shop = system 'The *shop*' 'Sells **things**.' {
+  shop = system 'The *shop*' '''Sells **things**.''' {
     technology 'Rust'
     #ours
     api = system

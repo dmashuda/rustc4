@@ -163,6 +163,18 @@ One Rust core, thin bindings, renderers that only draw.
 - **A box says its `summary`**, or its description if it has none; the
   details panel gives the description (the summary if there is none), and
   `describe` gives both.
+- **What is said at length is a `Text`** (`c4_model/src/markdown.rs`): a
+  description, a summary, a step's notes. It knows whether it is Markdown
+  (three quotes, or a `descriptionFile` that is not `.txt`), as LikeC4
+  does; one quote says what it says. Markdown is read there and nowhere
+  else: `Text::blocks` for whoever shows it whole, `Model::words` for what
+  has room for words alone (a box, a tooltip, a view's description: the
+  `ViewNode` and the `Diagram` only ever have words). `[[name]]` is
+  `Model::linked`'s to say. `c4_ui` turns the blocks into its own
+  (`text.rs`: `Details::description`), where a name is an `Item` to tap,
+  and a renderer draws those: it reads no Markdown and is given no HTML.
+  Where a link may go is checked as it is read (`markdown::safe`), not
+  by a renderer.
 - **`variant sequence`** is the same steps laid out by
   `c4_layout/src/sequence.rs` instead of `graph.rs`: the steps' ends side
   by side in the order they first appear (no groups, nobody who only
@@ -215,8 +227,8 @@ One Rust core, thin bindings, renderers that only draw.
   its end (`#[cfg(test)] #[path = "../tests/<file>.rs"] mod tests;`), so
   they still see what is private. Something only tests need goes in the
   test file too.
-- A new field on `Screen` touches the Rust struct and the type in
-  `apps/web/src/main.ts`; one on `Diagram`, the struct and its drawing in
+- A new field on `Screen` (or kind of `Block` or `Span`) touches the Rust
+  struct and the type in `apps/web/src/main.ts`; one on `Diagram`, the struct and its drawing in
   `core/c4_render` (SVG). The web gets the screen as JSON, so
   `bindings/wasm` does not change.
 - Only the playground draws `Screen::editor`: a published or served model

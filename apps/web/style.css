@@ -431,7 +431,94 @@ button {
 .details .description {
   margin-top: 10px;
   line-height: 1.5;
-  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* A text at length: its blocks one under another, a little apart. */
+.details .description > * + *,
+.details .description :is(li, blockquote) > * + * {
+  margin-top: 8px;
+}
+
+.details .description h4 {
+  font-size: 14px;
+  line-height: 1.3;
+}
+
+.details .description h4[data-level="1"] {
+  font-size: 16px;
+}
+
+.details .description h4[data-level="2"] {
+  font-size: 15px;
+}
+
+.details .description :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.details .description li + li {
+  margin-top: 2px;
+}
+
+.details .description blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--line);
+  color: var(--soft);
+}
+
+.details .description code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+}
+
+.details .description pre {
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--bg);
+  line-height: 1.4;
+}
+
+.details .description pre code {
+  padding: 0;
+  background: none;
+}
+
+.details .description table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.details .description :is(th, td) {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.details .description hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* Something in the model, named in the text: a link in all but where
+   it goes. */
+.details .description .named {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  text-align: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
 }
 
 .details .tags {

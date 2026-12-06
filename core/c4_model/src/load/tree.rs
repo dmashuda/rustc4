@@ -5,7 +5,7 @@ use crate::ast::{self, ElementDef, ModelItem, Ref};
 use crate::model::{Element, Relation};
 use crate::style::{Arrow, ElementStyle, RelationStyle};
 
-use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy};
+use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy, tidy_text};
 
 impl Builder<'_> {
     /// Both trees, each from every file.
@@ -123,12 +123,12 @@ impl Builder<'_> {
             }
         };
         self.element_patch(&def.style).apply(&mut style);
-        let mut description = tidy(def.words.description.as_deref().unwrap_or_default());
+        let mut description = tidy_text(def.words.description.as_ref());
         if description.is_empty()
             && let Some((path, span)) = &def.description_file
             && let Some(text) = self.description_file(path, *span)
         {
-            description = tidy(&text);
+            description = tidy_text(Some(&text));
         }
         let index = self.add(
             tree,
@@ -145,7 +145,7 @@ impl Builder<'_> {
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| def.name.clone()),
                 description,
-                summary: tidy(def.words.summary.as_deref().unwrap_or_default()),
+                summary: tidy_text(def.words.summary.as_ref()),
                 technology: tidy(
                     def.words.technology.as_deref().or(kind_technology.as_deref()).unwrap_or_default(),
                 ),
@@ -203,12 +203,12 @@ impl Builder<'_> {
         let base = self.model.logical.elements[element].clone();
         let mut style = base.style.clone();
         self.element_patch(&def.style).apply(&mut style);
-        let mut description = tidy(def.words.description.as_deref().unwrap_or_default());
+        let mut description = tidy_text(def.words.description.as_ref());
         if description.is_empty()
             && let Some((path, span)) = &def.description_file
             && let Some(text) = self.description_file(path, *span)
         {
-            description = tidy(&text);
+            description = tidy_text(Some(&text));
         }
         let said = |own: &Option<String>, its: &str| match own.as_deref().map(tidy) {
             Some(text) if !text.is_empty() => text,
@@ -228,10 +228,9 @@ impl Builder<'_> {
             title: said(&def.words.title, &base.title),
             // What it says of itself is said instead of the element's
             // summary too.
-            summary: if description.is_empty() {
-                said(&def.words.summary, &base.summary)
-            } else {
-                tidy(def.words.summary.as_deref().unwrap_or_default())
+            summary: match tidy_text(def.words.summary.as_ref()) {
+                summary if summary.is_empty() && description.is_empty() => base.summary.clone(),
+                summary => summary,
             },
             description: if description.is_empty() { base.description.clone() } else { description },
             technology: said(&def.words.technology, &base.technology),
@@ -396,13 +395,7 @@ impl Builder<'_> {
                         target,
                         kind: def.kind.clone(),
                         title: tidy(def.words.title.as_deref().or(kind_title.as_deref()).unwrap_or_default()),
-                        description: tidy(
-                            def.words
-                                .description
-                                .as_deref()
-                                .or(kind_description.as_deref())
-                                .unwrap_or_default(),
-                        ),
+                        description: tidy_text(def.words.description.as_ref().or(kind_description.as_ref())),
                         technology: tidy(
                             def.words
                                 .technology

@@ -77,9 +77,16 @@ model {
     }
   }
   search = service 'Search' 'Finds a book by anything about it' 'Rust' {
-    // Three quotes: text with quotes of its own.
+    // Three quotes: Markdown, which may have quotes of its own. A box
+    // says it in words alone; the panel beside the diagram shows it whole,
+    // and a name in two brackets is that element or view, to go to.
     description '''
       Finds a book by a phrase like "the one with the whale".
+
+      - by **title**, *author* or subject
+      - in the [[shelves]] and the [[union|regional catalogue]]
+
+      Who shares what is in [[view:sharing]].
     '''
   }
 

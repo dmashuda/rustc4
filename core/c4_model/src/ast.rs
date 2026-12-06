@@ -1,6 +1,7 @@
 //! What the parser produces: the source, structured, with nothing resolved.
 
 pub use crate::lexer::Span;
+use crate::markdown::Text;
 use crate::model::TreeKind;
 use crate::style::words;
 
@@ -73,9 +74,9 @@ pub enum SpecItem {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Words {
     pub title: Option<String>,
-    pub description: Option<String>,
+    pub description: Option<Text>,
     /// What an element's box says, if not its description.
-    pub summary: Option<String>,
+    pub summary: Option<Text>,
     pub technology: Option<String>,
     /// What it means, for a legend.
     pub notation: Option<String>,
@@ -86,16 +87,16 @@ impl Words {
     pub const NAMES: [&'static str; 5] = ["title", "description", "summary", "technology", "notation"];
 
     /// What a property of one of those names says.
-    pub fn set(&mut self, name: &str, value: String) {
+    pub fn set(&mut self, name: &str, value: Text) {
         let said = match name {
             "title" => &mut self.title,
-            "description" => &mut self.description,
-            "summary" => &mut self.summary,
+            "description" => return self.description = Some(value),
+            "summary" => return self.summary = Some(value),
             "technology" => &mut self.technology,
             "notation" => &mut self.notation,
             _ => return,
         };
-        *said = Some(value);
+        *said = Some(value.to_string());
     }
 }
 
@@ -243,7 +244,7 @@ pub struct ViewDef {
     /// Which `views` block of the file it is in: see [`File::view_styles`].
     pub block: usize,
     pub title: Option<String>,
-    pub description: Option<String>,
+    pub description: Option<Text>,
     pub tags: Vec<String>,
     pub rules: Vec<ViewRule>,
     pub kind: ViewKind,
@@ -340,7 +341,7 @@ pub struct StepDef {
     pub span: Span,
     pub title: Option<String>,
     pub technology: Option<String>,
-    pub notes: Option<String>,
+    pub notes: Option<Text>,
     pub style: StyleProps,
 }
 
