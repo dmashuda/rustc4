@@ -85,6 +85,8 @@ pub struct Token {
     pub end: Span,
     /// Whether whitespace (or a comment) came right before it.
     pub spaced: bool,
+    /// A string in three quotes: Markdown.
+    pub markdown: bool,
 }
 
 /// A comment, from its first character to just after its last.
@@ -135,6 +137,7 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
         line: 1,
         col: 1,
         spaced: true,
+        markdown: false,
         tokens: Vec::new(),
         errors: Vec::new(),
         comments: Vec::new(),
@@ -143,7 +146,7 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
         lexer.token();
     }
     let end = lexer.here();
-    lexer.tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true });
+    lexer.tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true, markdown: false });
     (lexer.tokens, lexer.errors, lexer.comments)
 }
 
@@ -156,6 +159,8 @@ struct Lexer {
     col: u32,
     /// Whether whitespace or a comment came right before here.
     spaced: bool,
+    /// Whether the string just read was in three quotes.
+    markdown: bool,
     tokens: Vec<Token>,
     errors: Vec<Problem>,
     comments: Vec<Comment>,
@@ -203,7 +208,8 @@ impl Lexer {
     /// Called once the token's characters are taken: where it ends is
     /// where the lexer is.
     fn push(&mut self, tok: Tok, span: Span) {
-        self.tokens.push(Token { tok, span, end: self.here(), spaced: self.spaced });
+        let markdown = std::mem::take(&mut self.markdown);
+        self.tokens.push(Token { tok, span, end: self.here(), spaced: self.spaced, markdown });
         self.spaced = false;
     }
 
@@ -338,6 +344,7 @@ impl Lexer {
         if !closed {
             self.errors.push(Problem::error(span, "This string is never closed."));
         }
+        self.markdown = triple;
         Tok::Str(s)
     }
 

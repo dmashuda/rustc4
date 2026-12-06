@@ -13,11 +13,27 @@ await init({ module_or_path: new URL("./rustc4_bg.wasm", import.meta.url) });
 
 type Item = { id: string; text: string; detail: string; hint: string; selected: boolean; enabled: boolean };
 type Section = { title: string; rows: Item[] };
+// A text at length, as c4_ui read it (core/c4_ui/src/text.rs): blocks, one
+// under another, each of spans. No Markdown reaches here.
+type Span =
+  | { kind: "text" | "code"; text: string }
+  | { kind: "strong" | "emphasis" | "strike"; spans: Span[] }
+  | { kind: "link"; url: string; spans: Span[] }
+  | { kind: "tap"; item: Item }
+  | { kind: "break" };
+type Block =
+  | { kind: "paragraph"; spans: Span[] }
+  | { kind: "heading"; level: number; spans: Span[] }
+  | { kind: "list"; ordered: boolean; start: number; items: Block[][] }
+  | { kind: "quote"; blocks: Block[] }
+  | { kind: "code"; text: string }
+  | { kind: "table"; head: Span[][]; rows: Span[][][] }
+  | { kind: "rule" };
 type Details = {
   title: string;
   subtitle: string;
   technology: string;
-  description: string;
+  description: Block[];
   tags: string[];
   links: { url: string; text: string }[];
   actions: Item[];
@@ -289,6 +305,51 @@ let shownView: string | null = null;
 let shownFile = -1;
 let shownFiles = "";
 
+function drawSpan(span: Span): Node {
+  switch (span.kind) {
+    case "text":
+      return document.createTextNode(span.text);
+    case "code":
+      return el("code", { textContent: span.text });
+    case "strong":
+      return el("strong", {}, ...span.spans.map(drawSpan));
+    case "emphasis":
+      return el("em", {}, ...span.spans.map(drawSpan));
+    case "strike":
+      return el("s", {}, ...span.spans.map(drawSpan));
+    case "link":
+      return el("a", { href: span.url, target: "_blank", rel: "noreferrer noopener" }, ...span.spans.map(drawSpan));
+    case "tap":
+      return button(span.item, "named");
+    case "break":
+      return el("br");
+  }
+}
+
+function drawBlock(block: Block): Node {
+  switch (block.kind) {
+    case "paragraph":
+      return el("p", {}, ...block.spans.map(drawSpan));
+    case "heading":
+      // The panel's own title is its h2: a text's headings come under it.
+      return el("h4", { data: { level: String(block.level) } }, ...block.spans.map(drawSpan));
+    case "list": {
+      const items = block.items.map((item) => el("li", {}, ...item.map(drawBlock)));
+      return block.ordered ? el("ol", { start: block.start }, ...items) : el("ul", {}, ...items);
+    }
+    case "quote":
+      return el("blockquote", {}, ...block.blocks.map(drawBlock));
+    case "code":
+      return el("pre", {}, el("code", { textContent: block.text }));
+    case "table": {
+      const row = (cells: Span[][], tag: "th" | "td") => el("tr", {}, ...cells.map((cell) => el(tag, {}, ...cell.map(drawSpan))));
+      return el("table", {}, el("thead", {}, row(block.head, "th")), el("tbody", {}, ...block.rows.map((cells) => row(cells, "td"))));
+    }
+    case "rule":
+      return el("hr");
+  }
+}
+
 function drawDetails(details: Details | null) {
   const panel = $("details");
   panel.hidden = !details;
@@ -299,7 +360,7 @@ function drawDetails(details: Details | null) {
     el("p", { className: "subtitle", textContent: details.subtitle }),
   ];
   if (details.technology) parts.push(el("p", { className: "technology", textContent: details.technology }));
-  if (details.description) parts.push(el("p", { className: "description", textContent: details.description }));
+  if (details.description.length) parts.push(el("div", { className: "description" }, ...details.description.map(drawBlock)));
   if (details.tags.length) {
     parts.push(el("div", { className: "tags" }, ...details.tags.map((tag) => el("span", { textContent: `#${tag}` }))));
   }

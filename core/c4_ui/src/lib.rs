@@ -27,9 +27,13 @@
 //! | `file.add` | adds an empty source file and shows it |
 //! | `file.remove` | removes the source file showing, if it is not the only one |
 
+mod text;
+
 use c4_layout::Diagram;
-use c4_model::{Severity, Source, TreeKind, Workspace, plural};
+use c4_model::{Severity, Source, Text, TreeKind, Workspace, plural};
 use serde::Serialize;
+
+pub use text::{Block, Span};
 
 /// What is selected: a box or a line of the diagram showing, by its id
 /// there.
@@ -122,7 +126,8 @@ pub struct Details {
     /// What it is: `service · shop.api`.
     pub subtitle: String,
     pub technology: String,
-    pub description: String,
+    /// What is said of it at length: blocks of text, one under another.
+    pub description: Vec<Block>,
     pub tags: Vec<String>,
     pub links: Vec<Link>,
     /// What can be done from here: open the closer view.
@@ -440,7 +445,8 @@ impl C4Ui {
             .views
             .iter()
             .map(|v| {
-                let mut item = Item::new(format!("view.{}", v.id), &v.title).hint(&v.description);
+                let mut item =
+                    Item::new(format!("view.{}", v.id), &v.title).hint(model.words(&v.description));
                 item.selected = v.id == self.view;
                 item
             })
@@ -453,7 +459,7 @@ impl C4Ui {
         let errors = self.workspace.errors().count();
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
-            description: showing.map(|v| v.description.clone()).unwrap_or_default(),
+            description: showing.map(|v| model.words(&v.description)).unwrap_or_default(),
             view: self.view.clone(),
             views_title: "Views".into(),
             views,
@@ -633,6 +639,12 @@ impl C4Ui {
         }
     }
 
+    /// Reads a text for the panel, in the view showing.
+    fn reader(&self) -> text::Reader<'_> {
+        let model = &self.workspace.model;
+        text::Reader { model, tree: model.view_def(&self.view).map_or(TreeKind::Logical, |v| v.kind.tree()) }
+    }
+
     /// What is known of a box: what it is, what it uses and is used by,
     /// what is in it and where else it is shown.
     fn node_details(&self, fqn: &str) -> Option<Details> {
@@ -676,7 +688,7 @@ impl C4Ui {
             .views_showing(tree, fqn)
             .into_iter()
             .filter(|v| v.id != self.view)
-            .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(&v.description))
+            .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(whole.words(&v.description)))
             .collect();
         if !in_views.is_empty() {
             sections.push(Section { title: "Also in".into(), rows: in_views });
@@ -694,7 +706,7 @@ impl C4Ui {
                 None => format!("{} · {}", el.kind, el.fqn),
             },
             technology: el.technology.clone(),
-            description: el.description_or_summary().to_string(),
+            description: self.reader().blocks(el.description_or_summary()),
             tags: el.tags.clone(),
             links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
@@ -724,7 +736,7 @@ impl C4Ui {
                 if !rel.technology.is_empty() {
                     detail = format!("{detail} · {}", rel.technology);
                 }
-                Item::new("", text).detail(detail).hint(&rel.description)
+                Item::new("", text).detail(detail).hint(whole.words(&rel.description))
             })
             .collect::<Vec<_>>();
         let ends = vec![
@@ -734,11 +746,12 @@ impl C4Ui {
         // A step says what happens; the relationships it rides on
         // are in the model, if anyone wrote them.
         let (subtitle, description) = if edge.step.is_empty() {
-            (plural(rows.len(), "relationship", "relationships"), String::new())
+            (plural(rows.len(), "relationship", "relationships"), Vec::new())
         } else {
-            let text: Vec<&str> =
-                [edge.title.as_str(), edge.notes.as_str()].into_iter().filter(|t| !t.is_empty()).collect();
-            (format!("Step {}", edge.step), text.join("\n\n"))
+            // What the step is called, then its notes.
+            let mut said = self.reader().blocks(&Text::plain(&edge.title));
+            said.extend(self.reader().blocks(&edge.notes));
+            (format!("Step {}", edge.step), said)
         };
         // Every link of every relationship the line stands for, once.
         let mut links: Vec<Link> = Vec::new();

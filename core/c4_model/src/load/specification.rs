@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use crate::ast::{self, SpecItem};
 use crate::model::Kind;
 use crate::style::{ElementStyle, RelationStyle};
+use crate::text::Text;
 
 use super::look::parse_color;
 use super::{Builder, TreeKind, tidy};
@@ -22,7 +23,7 @@ pub(super) struct KindSpec {
 pub(super) struct RelKindSpec {
     pub(super) style: RelationStyle,
     pub(super) title: Option<String>,
-    pub(super) description: Option<String>,
+    pub(super) description: Option<Text>,
     pub(super) technology: Option<String>,
     pub(super) notation: Option<String>,
     pub(super) tags: Vec<String>,

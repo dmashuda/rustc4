@@ -285,6 +285,74 @@ model {
 }
 
 #[test]
+fn three_quotes_and_a_file_are_markdown_and_one_quote_is_not() {
+    let model = Source {
+        name: "m.c4".into(),
+        text: "specification { element box }
+model {
+  a = box 'A' '''**Short**''' {
+    summary '''
+      Seen on the *box*, by [[b]]
+    '''
+    description '''
+      # A
+
+      - one
+        - inside
+      - two, see [[view:index|the view]]
+    '''
+  }
+  b = box 'Bee' '**as written**' { descriptionFile ./b.md }
+  c = box { descriptionFile ./c.txt }
+  d = box { description \"\"\"_d_\"\"\" }
+  a -> b 'uses' '''`fast`'''
+}
+views {
+  view index {
+    description '''Everything, *once*'''
+    include *
+  }
+  dynamic view steps {
+    a -> b { notes '''**Carefully**''' }
+  }
+}"
+        .into(),
+    };
+    let file = |name: &str| Source { name: name.into(), text: "*from a file*".into() };
+    let ws = load(&[model, file("b.md"), file("c.txt")]);
+    assert_eq!(ws.diagnostics, []);
+    let element = |name: &str| ws.model.element(name).unwrap();
+    // Markdown keeps how far in each line is, less what all of them are.
+    let a = element("a");
+    assert_eq!(a.description, "# A\n\n- one\n  - inside\n- two, see [[view:index|the view]]");
+    assert!(a.description.is_markdown() && a.summary.is_markdown());
+    // Said in the block, it is that and not the string before it.
+    assert_eq!(ws.model.words(&a.description), "A\n• one\n  • inside\n• two, see the view");
+    // One quote says what it says, and so does a `.txt`.
+    assert_eq!(
+        (element("b").description.as_str(), element("b").description.is_markdown()),
+        ("**as written**", false)
+    );
+    assert_eq!(
+        (element("c").description.as_str(), element("c").description.is_markdown()),
+        ("*from a file*", false)
+    );
+    assert!(element("d").description.is_markdown());
+    assert!(ws.model.relations[0].description.is_markdown());
+    // A box, a view and a tooltip say it in words alone.
+    let view = ws.model.compute_view("index").unwrap();
+    assert_eq!(view.description, "Everything, once");
+    assert_eq!(view.nodes[0].description, "Seen on the box, by Bee");
+    assert_eq!(view.nodes[1].description, "**as written**");
+    let steps = ws.model.compute_view("steps").unwrap();
+    assert!(steps.edges[0].notes.is_markdown());
+    // What a name in a text names.
+    assert!(matches!(ws.model.linked("b"), Some(crate::Linked::Element(e)) if e.title == "Bee"));
+    assert!(matches!(ws.model.linked("view:index"), Some(crate::Linked::View(v)) if v.id == "index"));
+    assert!(ws.model.linked("view:gone").is_none() && ws.model.linked("x:b").is_none());
+}
+
+#[test]
 fn a_condition_that_cannot_be_read_says_how_to_write_it() {
     let ws = load(&[Source {
         name: "m.c4".into(),

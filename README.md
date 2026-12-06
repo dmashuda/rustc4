@@ -245,7 +245,7 @@ The LikeC4 dialect, most of it:
 | | |
 | --- | --- |
 | `specification` | `element` kinds with `style` and tags, `relationship` kinds with tags and a `title`, `description` and `technology` for every relationship of the kind, `tag`, `color name #hex` or `rgb(r, g, b)`; `notation 'what this kind means'` on a kind, for the legend (a view can say otherwise: `style a { notation '…' }`, `include a with { notation '…' }`) |
-| `model` | elements (`name = kind 'Title'` or `kind name 'Title'`), nested to any depth; `title`, `description`, `summary` (what the box says, if it should differ from the description), `technology`, `#tags`, `link`, `metadata`, `style`; relationships `a -> b 'title' 'description' 'technology'`, both ways `a <-> b`, `-> b` from inside an element, `a -[kind]-> b` (or `a .kind b`), with `line`, `color`, `head`, `tail` (`normal`, `open`, `vee`, `crow`, `diamond`, `dot` and the hollow `o…` ones) and `link`s; `navigateTo view` on a relationship for a view that shows more of it, to open from its line wherever it is drawn (a view can say so of its own lines, `include a -> b with { navigateTo view }`, and a step of a dynamic view for itself); `descriptionFile ./docs/a.md` for a description kept in a `.md` or `.txt` file beside the source; `extend a.b { }` for more children, tags, metadata and links, `extend a -> b 'title' { }` for a relationship's; strings in `'''three quotes'''` for text with quotes of its own; `metadata` values as lists (`regions ['us', 'eu']`) |
+| `model` | elements (`name = kind 'Title'` or `kind name 'Title'`), nested to any depth; `title`, `description`, `summary` (what the box says, if it should differ from the description), `technology`, `#tags`, `link`, `metadata`, `style`; relationships `a -> b 'title' 'description' 'technology'`, both ways `a <-> b`, `-> b` from inside an element, `a -[kind]-> b` (or `a .kind b`), with `line`, `color`, `head`, `tail` (`normal`, `open`, `vee`, `crow`, `diamond`, `dot` and the hollow `o…` ones) and `link`s; `navigateTo view` on a relationship for a view that shows more of it, to open from its line wherever it is drawn (a view can say so of its own lines, `include a -> b with { navigateTo view }`, and a step of a dynamic view for itself); `descriptionFile ./docs/a.md` for a description kept in a `.md` or `.txt` file beside the source; `extend a.b { }` for more children, tags, metadata and links, `extend a -> b 'title' { }` for a relationship's; strings in `'''three quotes'''` (or `"""`) for text with quotes of its own, which in a `description`, a `summary`, a step's `notes` or a `.md` `descriptionFile` is [Markdown](#markdown); `metadata` values as lists (`regions ['us', 'eu']`) |
 | `views` | `view id of element`, `view b extends a`, `title`, `description`, `include` / `exclude` of `*`, `a.b`, `a.*`, `a.**`, `a._`, `element.kind = k`, `element.tag = #t`, `-> a`, `a ->`, `-> a ->`, `a -> b`, and those of one kind `a -[kind]-> b`; `where` after any of them (`include * where kind is service and tag is not #old`, and after a relationship `-> a where source.tag is #x`: `kind`, `tag`, `metadata.key`, `is` / `is not`, `and`, `or`, `not`, brackets); `include a with { color red }`, and for the lines `include a -> b with { color red; line solid; title '…' }`; `style targets { }`; `autoLayout TopBottom / LeftRight / BottomTop / RightLeft`, then if you like how far apart rows and boxes are (`autoLayout LeftRight 120 110`); `rank same { a, b }` to put boxes on one row, `rank min` / `max` on the first or last, `rank source` / `sink` with that row to themselves; `global style name` and `global predicate name`; `group 'Title' { include a, b }` draws a frame around what it brings into the view, with `color`, `border` and `opacity` of its own, groups inside groups, and `global predicate name` (an element stays in the first group that includes it, and one drawn inside another element stays there; in a deployment view the frame goes inside the node its members share); `dynamic view id { a -> b 'title'; a <- b; a -> b -> c; parallel { } }` with `notes`, drawn as numbered steps; `variant sequence` draws them as a sequence diagram; blocks of steps `parallel` / `par`, `opt`, `loop`, `break`, `alt { when 'x' { } else { } }` and `try { } catch 'x' { } finally { }`, each with a title if you like and any of them inside another, drawn in a sequence as a frame round their steps (as a diagram, their steps are shown in order, as LikeC4 does) |
 | `deployment` | where things run: `deploymentNode` kinds in the specification (with `style`, `notation`, `technology`, tags, as an element kind); in `deployment { }`, nodes (`environment prod 'Production'` or `prod = environment`) nested to any depth with the properties of an element, and `extend`; `instanceOf shop.api` in a node deploys an element there, under the element's name or its own (`api2 = instanceOf shop.api`), as the element is except where it says otherwise (`title`, `description`, `technology`, `style`, `icon`; its `#tags` and `link`s are added, its `metadata` replaces); relationships written between nodes and instances (`eu.db -[streaming]-> us.db 'replicates'`). What the model says goes on between two elements goes on between their instances, each joined to the nearest of the other's: the one in the same node rather than one in another zone. `deployment view id { }` in `views` shows it with the same `include`, `exclude`, `where`, `style`, `autoLayout` and `rank`, naming nodes and instances (`include prod.**`); a part of a name may skip levels (`eu.db`); a node named only for what is in it (`prod.*`) is drawn around them where that sets them apart, and `includeAncestors true` draws every node around what shows |
 | Styles | shapes `rectangle person browser mobile cylinder storage queue component document bucket agent`; the theme colors or your own; `border` (`none` for no border), `opacity`; `size`, `padding` and `textSize` from `xsmall` to `xlarge`; `multiple true` for a stack; `icon` from a URL, an image file beside the source (`icon ./icons/db.svg`, `./logo.png`), with `iconSize` and `iconPosition left / right / top / bottom` |
@@ -269,7 +269,38 @@ silently ignored, with the rest of the model still drawn:
   icons from `@/` aliases
 - `multiple` on a relationship, links on a kind or a view, `order`
 
-Markdown in a description is shown as it is written.
+### Markdown
+
+A `description`, a `summary` or a step's `notes` in three quotes is
+Markdown, as LikeC4 has it, and so is a `descriptionFile` that is not a
+`.txt`. A string in one quote says what it says, asterisks and all.
+
+```
+search = service 'Search' {
+  description '''
+    Finds a book by a phrase like "the one with the whale".
+
+    - by **title**, *author* or subject
+    - in the [[shelves]] and the [[union|regional catalogue]]
+
+    Who shares what is in [[view:sharing]].
+  '''
+}
+```
+
+The panel beside the diagram shows it as it is meant: headings, lists,
+quotes, code, tables, **strong**, *emphasis*, ~~struck~~, `code` and links
+(to `http`, `https`, `mailto` or a path; any other says its words and goes
+nowhere). `[[shelves]]` is the element of that full name, said by its title
+or by the label after a `|`, and a click on it shows that element;
+`[[view:sharing]]` is a view, and a click opens it. A box, a tooltip and
+the line under a view's title say the same in words alone, and so does
+every image exported.
+
+Not there yet: a warning for a `[[name]]` that names nothing (it is shown
+as written), and completing or following one in an editor. HTML in
+Markdown is shown as text. `rustc4 query` and the MCP server give a
+description as it is written.
 
 ## What is next
 

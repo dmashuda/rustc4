@@ -106,7 +106,7 @@ fn links(written: &[(String, Option<String>)]) -> impl Iterator<Item = (String, 
 
 /// Text as it was meant: a string written over several indented lines
 /// loses the indentation and the empty lines around it.
-fn tidy(text: &str) -> String {
+pub(crate) fn tidy(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
     let last = lines.iter().rposition(|l| !l.is_empty()).map_or(first, |i| i + 1);

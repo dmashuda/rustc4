@@ -12,6 +12,7 @@ rust_library(
         "//cli:__subpackages__",
         "//core:__subpackages__",
     ],
+    deps = ["//core/c4_markdown"],
 )
 
 rust_test(

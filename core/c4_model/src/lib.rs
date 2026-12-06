@@ -4,7 +4,8 @@
 //! `views`) are
 //! read into one [`Model`] by [`load`], and [`Model::compute_view`] works out
 //! what a view shows. Nothing here knows how a diagram is laid out or drawn,
-//! and nothing here depends on another crate.
+//! and nothing here depends on a crate that is not this repository's: only
+//! on `c4_markdown`, which reads what is said in Markdown.
 
 mod ast;
 mod lexer;
@@ -12,6 +13,7 @@ mod load;
 mod model;
 mod parser;
 mod style;
+mod text;
 mod view;
 
 pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
@@ -22,6 +24,7 @@ pub use model::{
     View, Workspace,
 };
 pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
+pub use text::{Linked, Text};
 pub use view::{Branch, ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
 /// `#rrggbb` or `#rgb` as red, green and blue.

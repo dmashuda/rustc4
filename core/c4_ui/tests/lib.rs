@@ -58,6 +58,21 @@ fn a_line_shows_the_links_of_its_relationships() {
     );
 }
 
+/// What a text of plain paragraphs says, one to a line.
+fn said(blocks: &[Block]) -> String {
+    let lines = blocks.iter().map(|block| match block {
+        Block::Paragraph { spans } => spans
+            .iter()
+            .map(|span| match span {
+                Span::Text { text } => text.as_str(),
+                other => panic!("not plain text: {other:?}"),
+            })
+            .collect::<String>(),
+        other => panic!("not a paragraph: {other:?}"),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 fn texts(items: &[Item]) -> Vec<&str> {
     items.iter().map(|i| i.text.as_str()).collect()
 }
@@ -123,7 +138,7 @@ fn selecting_an_element_says_what_it_is() {
     assert_eq!(details.title, "API");
     assert_eq!(details.subtitle, "service · shop.api");
     assert_eq!(details.technology, "Rust");
-    assert_eq!(details.description, "One front door for every client");
+    assert_eq!(said(&details.description), "One front door for every client");
     assert_eq!(texts(&details.actions), ["Open “Inside the API”"]);
     assert_eq!(details.actions[0].id, "open.shop.api");
     let titles: Vec<_> = details.sections.iter().map(|s| s.title.as_str()).collect();
@@ -378,7 +393,7 @@ fn a_step_of_a_dynamic_view_says_which_it_is() {
     assert_eq!(screen.selected, "edge.shop.api.orders->payments#4");
     let details = screen.details.expect("details");
     assert_eq!(details.subtitle, "Step 4");
-    assert_eq!(details.description, "charges the card");
+    assert_eq!(said(&details.description), "charges the card");
     assert_eq!(details.sections[0].title, "Relationships");
     // Nothing in the model goes from the provider back to the shop.
     let details = ui.tap("edge.payments->shop.api.orders#5").details.expect("details");
@@ -397,7 +412,7 @@ fn a_deployment_view_selects_nodes_and_instances() {
     let details = screen.details.expect("details");
     assert_eq!(details.title, "Read replica");
     assert_eq!(details.subtitle, "database · prod.us.replica · instance of shop.db");
-    assert_eq!(details.description, "A copy to read from, a moment behind");
+    assert_eq!(said(&details.description), "A copy to read from, a moment behind");
     assert!(details.actions.is_empty());
     let titles: Vec<_> = details.sections.iter().map(|s| s.title.as_str()).collect();
     assert_eq!(titles, ["Used by"]);
@@ -469,4 +484,55 @@ fn a_line_opens_the_view_its_relationship_names() {
     ui.tap("back");
     assert!(ui.tap("edge.customer->shop").details.expect("details").actions.is_empty());
     assert_eq!(ui.tap("open.customer->shop").view, "index");
+}
+
+#[test]
+fn a_description_in_markdown_is_read_for_the_panel_and_the_box() {
+    let source = "
+specification { element system }
+model {
+  shop = system 'Shop' {
+    description '''
+      ## What it is
+
+      Sells **things**, paid for at [[bank]].
+      See [[view:money|where the money goes]].
+    '''
+  }
+  bank = system 'Bank' '**Not** Markdown'
+  shop -> bank
+}
+views {
+  view index { include * }
+  view money of bank { include * }
+}
+";
+    let mut ui = C4Ui::new(vec![Source { name: "a.c4".into(), text: source.into() }], false);
+    let screen = ui.tap("node.shop");
+    assert_eq!(screen.problems, []);
+    // The box says it in words alone, the names by their titles.
+    let diagram = screen.diagram.expect("a diagram");
+    let words = |id: &str| {
+        let node = diagram.nodes.iter().find(|n| n.id == id).expect("a box");
+        let said = node.labels.iter().filter(|l| l.role == c4_layout::TextRole::Description);
+        said.map(|l| l.text.as_str()).collect::<Vec<_>>().join(" / ")
+    };
+    assert_eq!(words("shop"), "What it is / Sells things, paid for at Bank. See / where the money goes.");
+    assert_eq!(words("bank"), "**Not** Markdown");
+    // The panel has it as it is meant.
+    let description = screen.details.expect("details").description;
+    let [Block::Heading { level: 2, .. }, Block::Paragraph { spans }] = description.as_slice() else {
+        panic!("{description:?}")
+    };
+    assert_eq!(spans[1], Span::Strong { spans: vec![Span::Text { text: "things".into() }] });
+    let taps: Vec<&Item> =
+        spans.iter().filter_map(|s| if let Span::Tap { item } = s { Some(item) } else { None }).collect();
+    assert_eq!(
+        taps.iter().map(|item| (item.id.as_str(), item.text.as_str())).collect::<Vec<_>>(),
+        [("node.bank", "Bank"), ("view.money", "where the money goes")]
+    );
+    // A name tapped is that element's panel, then that view.
+    let details = ui.tap("node.bank").details.expect("details");
+    assert_eq!((details.title.as_str(), said(&details.description).as_str()), ("Bank", "**Not** Markdown"));
+    assert_eq!(ui.tap("view.money").view, "money");
 }

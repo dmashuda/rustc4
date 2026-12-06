@@ -3,6 +3,7 @@
 
 use crate::ast::*;
 use crate::lexer::{Problem, Tok, Token, lex};
+use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);
@@ -108,6 +109,17 @@ impl Parser {
             },
             _ => self.unexpected(what),
         }
+    }
+
+    /// A string that may be Markdown: one in three quotes is.
+    fn text(&mut self, what: &str) -> Res<Text> {
+        let markdown = self.tokens[self.at].markdown;
+        let said = self.string(what)?;
+        Ok(if markdown { Text::markdown(said) } else { Text::plain(said) })
+    }
+
+    fn opt_text(&mut self) -> Option<Text> {
+        matches!(self.peek(), Tok::Str(_)).then(|| self.text("a string").ok()).flatten()
     }
 
     fn opt_string(&mut self) -> Option<String> {
@@ -351,23 +363,21 @@ impl Parser {
     fn words_prop(&mut self, words: &mut Words) -> Res<()> {
         let key = self.ident("a property")?;
         self.eat(&Tok::Colon);
-        words.set(&key, self.string("a string")?);
+        words.set(&key, self.text("a string")?);
         Ok(())
     }
 
     /// Up to three strings after a name or a target: title, description,
     /// technology.
     fn words_in_order(&mut self, words: &mut Words) {
-        let [first, rest @ ..] = [&mut words.title, &mut words.description, &mut words.technology];
-        *first = self.opt_string();
-        let mut more = first.is_some();
-        for said in rest {
-            if !more {
-                break;
-            }
+        words.title = self.opt_string();
+        if words.title.is_some() {
             self.eat(&Tok::Comma);
-            *said = self.opt_string();
-            more = said.is_some();
+            words.description = self.opt_text();
+        }
+        if words.description.is_some() {
+            self.eat(&Tok::Comma);
+            words.technology = self.opt_string();
         }
     }
 
@@ -766,9 +776,9 @@ impl Parser {
         match word.as_str() {
             "title" | "description" => {
                 self.eat(&Tok::Colon);
-                let value = self.string("a string")?;
+                let value = self.text("a string")?;
                 if word == "title" {
-                    view.title = Some(value);
+                    view.title = Some(value.to_string());
                 } else {
                     view.description = Some(value);
                 }
@@ -1072,10 +1082,10 @@ impl Parser {
                         "title" | "description" | "technology" | "notes" | "notation" => {
                             p.next();
                             p.eat(&Tok::Colon);
-                            let value = p.string("a string")?;
+                            let value = p.text("a string")?;
                             match word.as_str() {
-                                "title" => step.title = Some(value),
-                                "technology" => step.technology = Some(value),
+                                "title" => step.title = Some(value.to_string()),
+                                "technology" => step.technology = Some(value.to_string()),
                                 "notes" => step.notes = Some(value),
                                 "description" if step.notes.is_none() => step.notes = Some(value),
                                 _ => {}
