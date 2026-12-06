@@ -2,7 +2,7 @@
 //! blocks of text a front end lays out with its own type. What each piece
 //! is, is decided here; a front end reads no Markdown.
 
-use c4_model::markdown::{self, Inline};
+use c4_markdown::{self as markdown, Inline};
 use c4_model::{Linked, Model, Text, TreeKind};
 use serde::Serialize;
 

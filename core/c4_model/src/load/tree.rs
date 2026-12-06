@@ -5,7 +5,8 @@ use crate::ast::{self, ElementDef, ModelItem, Ref};
 use crate::model::{Element, Relation};
 use crate::style::{Arrow, ElementStyle, RelationStyle};
 
-use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy, tidy_text};
+use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy};
+use crate::text::tidy_text;
 
 impl Builder<'_> {
     /// Both trees, each from every file.

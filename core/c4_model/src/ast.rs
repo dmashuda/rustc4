@@ -1,9 +1,9 @@
 //! What the parser produces: the source, structured, with nothing resolved.
 
 pub use crate::lexer::Span;
-use crate::markdown::Text;
 use crate::model::TreeKind;
 use crate::style::words;
+use crate::text::Text;
 
 #[derive(Debug, Default)]
 pub struct File {

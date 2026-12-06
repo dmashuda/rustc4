@@ -74,8 +74,9 @@ build and its toolchains descend from
 whose `LOG.md` records what it took to make them work.
 
 ```
+core/c4_markdown  Rust: Markdown, read. A text in, its blocks out. No dependencies.
 core/c4_model     Rust: the language (lexer, parser), the model, and computing
-                  what a view shows. No dependencies.
+                  what a view shows. Depends only on c4_markdown.
 core/c4_layout    Rust: a computed view -> a Diagram. Sizes boxes from their
                   text, lays them out, routes the lines. No font, no platform.
 core/c4_render    Rust: a Diagram -> SVG text.

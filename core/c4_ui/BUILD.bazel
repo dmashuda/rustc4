@@ -13,6 +13,7 @@ rust_library(
     ],
     deps = [
         "//core/c4_layout",
+        "//core/c4_markdown",
         "//core/c4_model",
         "@crates//:serde",
     ],

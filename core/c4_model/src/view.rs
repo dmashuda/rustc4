@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::markdown::Text;
+use crate::text::Text;
 
 use crate::ast::{
     Condition, Direction, ElementExpr, GlobalKind, Rank, Ref, RelExpr, StepWord, ViewKind, Whose,

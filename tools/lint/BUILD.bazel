@@ -8,6 +8,7 @@ CRATES = [
     "//cli",
     "//core/c4_ide",
     "//core/c4_layout",
+    "//core/c4_markdown",
     "//core/c4_model",
     "//core/c4_query",
     "//core/c4_render",

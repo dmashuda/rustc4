@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use crate::ast::{self, SpecItem};
-use crate::markdown::Text;
 use crate::model::Kind;
 use crate::style::{ElementStyle, RelationStyle};
+use crate::text::Text;
 
 use super::look::parse_color;
 use super::{Builder, TreeKind, tidy};

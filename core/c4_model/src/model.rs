@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::ast::{self, GlobalKind, ViewKind};
 use crate::lexer::Span;
-use crate::markdown::Text;
 use crate::style::{ElementStyle, RelationStyle};
+use crate::text::Text;
 use crate::view::{Predicate, Rule, ViewFragment};
 
 /// One source file: a name to report problems against, and its text.
@@ -147,13 +147,6 @@ pub struct View {
     pub(crate) fragments: Vec<ViewFragment>,
     /// Of a deployment view: every node around what it shows is shown too.
     pub(crate) include_ancestors: bool,
-}
-
-/// What a `[[name]]` in a text names.
-#[derive(Debug, Clone, Copy)]
-pub enum Linked<'a> {
-    Element(&'a Element),
-    View(&'a View),
 }
 
 /// One step of a dynamic view, resolved.
@@ -368,28 +361,6 @@ impl Model {
     /// Every view there is: the written ones, then the generated.
     pub fn all_views(&self) -> impl Iterator<Item = &View> {
         self.views.iter().chain(&self.generated_views)
-    }
-
-    /// What a `[[name]]` in a text names: an element by its full name,
-    /// or with `view:` before it a view by its id.
-    pub fn linked(&self, name: &str) -> Option<Linked<'_>> {
-        match name.split_once(':') {
-            Some(("view", id)) => self.view_def(id).map(Linked::View),
-            Some(_) => None,
-            None => self.logical.element(name).map(Linked::Element),
-        }
-    }
-
-    /// What a text says in words alone, as a box or a tooltip has room
-    /// for: Markdown without its marks, and what a `[[name]]` names by
-    /// its title.
-    pub fn words(&self, text: &Text) -> String {
-        text.words(&|name| {
-            self.linked(name).map(|linked| match linked {
-                Linked::Element(element) => element.title.clone(),
-                Linked::View(view) => view.title.clone(),
-            })
-        })
     }
 
     pub fn view_def(&self, id: &str) -> Option<&View> {

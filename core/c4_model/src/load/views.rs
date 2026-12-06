@@ -7,7 +7,8 @@ use crate::model::{Step, View};
 use crate::style::RelationStyle;
 use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
-use super::{Builder, Scope, TreeKind, tidy, tidy_text};
+use super::{Builder, Scope, TreeKind, tidy};
+use crate::text::tidy_text;
 
 /// Which step comes next: `3`, or `3.1`, `3.2` for those at once.
 #[derive(Default)]

@@ -2,8 +2,8 @@
 //! text, and how a path written in one file names another.
 
 use crate::lexer::Span;
-use crate::markdown::Text;
 use crate::model::Source;
+use crate::text::Text;
 
 use super::Builder;
 

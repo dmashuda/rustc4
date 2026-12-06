@@ -163,17 +163,18 @@ One Rust core, thin bindings, renderers that only draw.
 - **A box says its `summary`**, or its description if it has none; the
   details panel gives the description (the summary if there is none), and
   `describe` gives both.
-- **What is said at length is a `Text`** (`c4_model/src/markdown.rs`): a
+- **What is said at length is a `Text`** (`c4_model/src/text.rs`): a
   description, a summary, a step's notes. It knows whether it is Markdown
   (three quotes, or a `descriptionFile` that is not `.txt`), as LikeC4
-  does; one quote says what it says. Markdown is read there and nowhere
-  else: `Text::blocks` for whoever shows it whole, `Model::words` for what
+  does; one quote says what it says. Markdown is read by `core/c4_markdown`
+  and nowhere else, a crate that knows nothing of a model (a text in, its
+  blocks out, a name in two brackets as it is written): `Text::blocks` for whoever shows it whole, `Model::words` for what
   has room for words alone (a box, a tooltip, a view's description: the
   `ViewNode` and the `Diagram` only ever have words). `[[name]]` is
   `Model::linked`'s to say. `c4_ui` turns the blocks into its own
   (`text.rs`: `Details::description`), where a name is an `Item` to tap,
   and a renderer draws those: it reads no Markdown and is given no HTML.
-  Where a link may go is checked as it is read (`markdown::safe`), not
+  Where a link may go is checked as it is read (`c4_markdown`'s `safe`), not
   by a renderer.
 - **`variant sequence`** is the same steps laid out by
   `c4_layout/src/sequence.rs` instead of `graph.rs`: the steps' ends side
@@ -202,9 +203,10 @@ One Rust core, thin bindings, renderers that only draw.
   `edge.<source>-><target>#<step>`), `back`, `legend`, `canvas`, `details.close`, `file.<n>`,
   `file.add`, `file.remove`.
   Tests address things by them.
-- `c4_model` has no dependencies. `c4_layout` adds only serde (the Diagram
-  serializes itself). Neither may depend on a font, a clock, the file system
-  or anything platform-specific: both compile to wasm.
+- `c4_markdown` has no dependencies, and `c4_model` only that one.
+  `c4_layout` adds only serde (the Diagram
+  serializes itself). None of them may depend on a font, a clock, the file system
+  or anything platform-specific: all compile to wasm.
 - Core crates are visible only to `//core`, `//bindings` and `//cli`. Apps
   reach Rust through the bindings, never directly.
 - **Text is measured from the table in `c4_layout/src/text.rs`**, never from

@@ -3,7 +3,7 @@
 
 use crate::ast::*;
 use crate::lexer::{Problem, Tok, Token, lex};
-use crate::markdown::Text;
+use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);

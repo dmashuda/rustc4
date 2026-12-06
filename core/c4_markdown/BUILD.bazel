@@ -1,0 +1,24 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Markdown, read: a text in, its blocks out, or its words alone. Knows
+# nothing of a model, and depends on nothing.
+rust_library(
+    name = "c4_markdown",
+    # tests/ holds each file's unit tests, compiled only into the test below.
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    visibility = ["//core:__subpackages__"],
+)
+
+rust_test(
+    name = "c4_markdown_test",
+    size = "small",
+    crate = ":c4_markdown",
+)
+
+# Every Rust file, for the check of how they are laid out.
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"], allow_empty = True),
+    visibility = ["//tools/lint:__pkg__"],
+)
