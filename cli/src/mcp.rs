@@ -5,12 +5,17 @@
 //! in //core/c4_query, which answer in text. The sources are read again
 //! whenever they have changed, so the answers follow the files.
 //!
-//! Three of the tools are about the review of the model, kept in a file
+//! Four of the tools are about the review of the model, kept in a file
 //! beside it (`review.rs`): what the reviewer said on the diagrams that
-//! `rustc4 serve --review` shows, and two to say something back.
+//! `rustc4 serve --review` shows, two to say something back, and one that
+//! waits until the reviewer sends what they have written. That one is why
+//! the input is read on a thread of its own: while it waits, the file is
+//! looked at, and whatever else is asked is still answered.
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 use c4_model::{Source, Workspace, plural};
 use c4_query::Direction;
@@ -18,6 +23,16 @@ use c4_review::{Author, Change, Review};
 use serde_json::{Value, json};
 
 use crate::review;
+
+/// How often the review's file is looked at while a call waits for it.
+const LOOK: Duration = Duration::from_millis(250);
+/// How often a client that asked is told a call still waits.
+const TELL: Duration = Duration::from_secs(20);
+/// How long a call waits where the client is not told it does: clients
+/// give up on a call that says nothing (Claude Code after half an hour).
+const QUIET_WAIT: Duration = Duration::from_secs(25 * 60);
+/// And where it is told.
+const TOLD_WAIT: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// One question, however it was asked: at the command line or as a tool.
 pub enum Question {
@@ -129,12 +144,21 @@ pub fn question(args: &[String]) -> Result<Question, String> {
     })
 }
 
-/// The tools about the review: one to read it, two to say something in it.
+/// The tools about the review: one to wait for the reviewer, one to read
+/// it, two to say something in it.
 fn review_tools() -> Vec<Value> {
     vec![
         json!({
+            "name": "await_review",
+            "description": "Wait for the reviewer. They comment on the diagrams in a browser and send what they wrote when they are ready; this returns then, with each thread that has something new in it. Call it whenever you have nothing left to answer: after writing a design for review, and again after replying to every thread of the last round. It returns at once if something was sent already, and with nothing after a long while: then call it again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "minutes": { "type": "integer", "description": "How long to wait before returning with nothing. Leave out to wait as long as the call can stay open." } }
+            }
+        }),
+        json!({
             "name": "comments",
-            "description": "What the reviewer and you have said about the design, thread by thread: each is on a view, or on a box or a line of one, and says whose turn it is. Read it before changing the model for a review, and after: the reviewer comments on the diagrams in a browser.",
+            "description": "Everything the reviewer and you have said about the design, thread by thread: each is on a view, or on a box or a line of one, and says whose turn it is. What the reviewer has written and not sent yet is not in it. To be told when they send something, use await_review.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "all": { "type": "boolean", "description": "Also the resolved threads (default: only the open ones)." } }
@@ -278,12 +302,19 @@ pub struct Server {
     workspace: Workspace,
     /// The file the review is kept in.
     review: PathBuf,
+    /// How often a client that asked is told a call still waits.
+    tell: Duration,
+    /// The review as it was when a waiting call was last answered with
+    /// what the reviewer sent: that is the agent's to have seen once the
+    /// answer has gone out.
+    told: Option<Review>,
 }
 
 impl Server {
     pub fn new(paths: Vec<PathBuf>) -> Server {
         let review = review::file_for(&paths);
-        let mut server = Server { paths, sources: Vec::new(), workspace: Workspace::default(), review };
+        let (sources, workspace) = (Vec::new(), Workspace::default());
+        let mut server = Server { paths, sources, workspace, review, tell: TELL, told: None };
         server.refresh();
         server
     }
@@ -306,19 +337,25 @@ impl Server {
             let view = text("view")?.trim().to_string();
             Change::Comment { view, on, about, author, text: said }
         };
-        let (_, threads) = review::change(&self.review, std::slice::from_ref(&change))?;
+        let thread = review::update(&self.review, |review| {
+            // As the agent is shown it: a thread that is only what the
+            // reviewer has not sent is not there to answer, or to name.
+            review.without_drafts().apply(&change)?;
+            review.apply(&change)
+        })?;
+        let thread = thread.expect("said in a thread");
         Ok(match change {
             Change::Comment { on, view, .. } => {
                 format!(
-                    "Started thread #{} on {} in view {view}. The reviewer sees it on the diagram.",
-                    threads[0],
+                    "Started thread #{thread} on {} in view {view}. The reviewer sees it on the diagram.",
                     on.id()
                 )
             }
-            _ => format!(
-                "Said in thread #{}. The reviewer sees it on the diagram, and resolves the thread.",
-                threads[0]
-            ),
+            _ => {
+                format!(
+                    "Said in thread #{thread}. The reviewer sees it on the diagram, and resolves the thread."
+                )
+            }
         })
     }
 
@@ -350,18 +387,22 @@ impl Server {
         }
     }
 
-    /// One message in; the reply to send, if it wants one.
-    pub fn handle(&mut self, line: &str) -> Option<String> {
+    /// One message in: what is to be done about it.
+    fn receive(&mut self, line: &str) -> Received {
         let message: Value = match serde_json::from_str(line) {
             Ok(message) => message,
             Err(e) => {
                 let error = json!({ "code": -32700, "message": format!("not JSON: {e}") });
-                return Some(json!({ "jsonrpc": "2.0", "id": null, "error": error }).to_string());
+                return Received::Reply(json!({ "jsonrpc": "2.0", "id": null, "error": error }).to_string());
             }
         };
         // No id: a notification, which is never answered.
-        let id = message.get("id").filter(|id| !id.is_null())?.clone();
+        let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
+            return Received::Nothing;
+        };
         let params = &message["params"];
+        let empty = json!({});
+        let args = if params["arguments"].is_object() { &params["arguments"] } else { &empty };
         let result = match message["method"].as_str().unwrap_or_default() {
             "initialize" => Ok(json!({
                 // The version the client speaks, if it said; nothing used
@@ -369,26 +410,20 @@ impl Server {
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "rustc4", "version": "0.1.0" },
-                "instructions": "The architecture of the systems here, as a C4 model: people, systems, the services and components inside them, and what uses what. Ask it before assuming how services connect or which one owns something. Start with overview or search; every answer names elements by full name, which the other tools take. When the design is being reviewed, the reviewer comments on the diagrams: comments lists what was said, reply answers a thread once the model is changed for it, comment asks the reviewer something."
+                "instructions": "The architecture of the systems here, as a C4 model: people, systems, the services and components inside them, and what uses what. Ask it before assuming how services connect or which one owns something. Start with overview or search; every answer names elements by full name, which the other tools take. When the design is being reviewed, the reviewer comments on the diagrams: await_review waits for them to send what they wrote, reply answers a thread once the model is changed for it, comment asks the reviewer something, comments lists everything said."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
+            "tools/call" if params["name"] == "await_review" => {
+                return Received::Wait(Waiting::new(id, &params["_meta"]["progressToken"], args));
+            }
             "tools/call" => {
                 self.refresh();
-                let empty = json!({});
-                let args = if params["arguments"].is_object() { &params["arguments"] } else { &empty };
-                let answered = self.call(params["name"].as_str().unwrap_or_default(), args);
-                // A question that cannot be answered is still an answer,
-                // marked so the model reads it and asks better.
-                let (text, failed) = match answered {
-                    Ok(text) => (text, false),
-                    Err(text) => (text, true),
-                };
-                Ok(json!({ "content": [{ "type": "text", "text": text }], "isError": failed }))
+                Ok(said(self.call(params["name"].as_str().unwrap_or_default(), args)))
             }
             other => Err(json!({ "code": -32601, "message": format!("no method '{other}'") })),
         };
-        Some(
+        Received::Reply(
             match result {
                 Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
@@ -396,27 +431,188 @@ impl Server {
             .to_string(),
         )
     }
+
+    /// Looks whether a call that waits has what it waits for: what the
+    /// reviewer sent. Its answer, once there is one: that, or after
+    /// `waited` its limit, that nothing came. What it told is the agent's
+    /// to have seen only once the answer has gone out ([`Self::delivered`]).
+    fn look(&mut self, call: &Waiting, waited: Duration) -> Option<String> {
+        self.refresh();
+        let sent = review::read(&self.review).map(|review| {
+            let sent = c4_query::sent(&self.workspace.model, &review);
+            (sent, review)
+        });
+        let answer = match sent {
+            Ok((Some(sent), review)) => {
+                self.told = Some(review);
+                Ok(format!(
+                    "{sent}\n\nChange the model for each, then reply in its thread saying what you changed, or why not. When every one is answered, call await_review again."
+                ))
+            }
+            Ok((None, _)) if waited >= call.limit => Ok(format!(
+                "The reviewer has sent nothing in {}. Call await_review again to keep waiting.",
+                plural((waited.as_secs() / 60) as usize, "minute", "minutes")
+            )),
+            Ok((None, _)) => return None,
+            Err(why) => Err(why),
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": call.id, "result": said(answer) }).to_string())
+    }
+
+    /// The answers so far have gone out: what the last of them told of the
+    /// review is the agent's to have seen. Not if more was sent since it
+    /// was read: then nothing is marked, and the next call tells it all
+    /// again, since told twice is better than marked and never told.
+    fn delivered(&mut self) {
+        let Some(told) = self.told.take() else { return };
+        // What the reviewer has written since and not sent changes
+        // nothing about what the agent was told.
+        let told = told.without_drafts();
+        let _ = review::update(&self.review, |review| {
+            if review.without_drafts() == told {
+                review.apply(&Change::Seen)?;
+            }
+            Ok(())
+        });
+    }
+
+    /// Answers messages from `input` on `output` until `input` ends. While
+    /// a call waits for the reviewer, the others are still answered.
+    pub fn run(mut self, input: impl BufRead + Send, output: &mut dyn Write) {
+        let (lines, incoming) = mpsc::channel::<String>();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                // Until the input ends, or nobody is left to read it to.
+                let _ = input.lines().map_while(Result::ok).try_for_each(|line| lines.send(line));
+            });
+            let mut waiting: Option<(Waiting, Instant)> = None;
+            loop {
+                let line = match &waiting {
+                    Some(_) => match incoming.recv_timeout(LOOK) {
+                        Ok(line) => line,
+                        Err(RecvTimeoutError::Timeout) => String::new(),
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    },
+                    None => match incoming.recv() {
+                        Ok(line) => line,
+                        Err(_) => return,
+                    },
+                };
+                let replies = self.step(line.trim(), &mut waiting);
+                for reply in replies {
+                    // An answer nobody got told nobody anything.
+                    if writeln!(output, "{reply}").and_then(|_| output.flush()).is_err() {
+                        return;
+                    }
+                }
+                self.delivered();
+            }
+        });
+    }
+
+    /// What to send after a line came in (or, with a call waiting, after a
+    /// moment in which none did): the reply to it, and the waiting call's
+    /// answer or that it still waits.
+    fn step(&mut self, line: &str, waiting: &mut Option<(Waiting, Instant)>) -> Vec<String> {
+        let mut replies = Vec::new();
+        if waiting.as_ref().is_some_and(|(call, _)| call.cancelled_by(line)) {
+            // A cancelled call is not answered.
+            *waiting = None;
+        } else if !line.is_empty() {
+            match self.receive(line) {
+                Received::Nothing => {}
+                Received::Reply(reply) => replies.push(reply),
+                Received::Wait(call) if waiting.is_some() => replies.push(call.refused()),
+                Received::Wait(call) => *waiting = Some((call, Instant::now())),
+            }
+        }
+        if let Some((call, since)) = waiting {
+            if let Some(answer) = self.look(call, since.elapsed()) {
+                replies.push(answer);
+                *waiting = None;
+            } else {
+                replies.extend(call.still(since.elapsed(), self.tell));
+            }
+        }
+        replies
+    }
+}
+
+/// What a tool call gives back: what it said, marked if it could not do
+/// what was asked, so the model reads it and asks better.
+fn said(answered: Result<String, String>) -> Value {
+    let (text, failed) = match answered {
+        Ok(text) => (text, false),
+        Err(text) => (text, true),
+    };
+    json!({ "content": [{ "type": "text", "text": text }], "isError": failed })
+}
+
+/// What is to be done about a message.
+enum Received {
+    /// A notification: nothing.
+    Nothing,
+    Reply(String),
+    /// A call to `await_review`: answered when the reviewer sends.
+    Wait(Waiting),
+}
+
+/// A call to `await_review` that is not answered yet.
+struct Waiting {
+    /// What to answer it by.
+    id: Value,
+    /// What the client wants told how it is going against, if it asked.
+    token: Value,
+    /// How long before the answer is that nothing came.
+    limit: Duration,
+    /// When the client was last told it still waits, as time waited.
+    told: Duration,
+}
+
+impl Waiting {
+    fn new(id: Value, token: &Value, args: &Value) -> Waiting {
+        // A client that is told the call still waits keeps it open; one
+        // that is not gives up on a call that says nothing.
+        let limit = match args["minutes"].as_u64() {
+            Some(minutes) => Duration::from_secs(minutes.min(24 * 60) * 60),
+            None if token.is_null() => QUIET_WAIT,
+            None => TOLD_WAIT,
+        };
+        Waiting { id, token: token.clone(), limit, told: Duration::ZERO }
+    }
+
+    /// Whether this line says the client no longer wants the answer.
+    fn cancelled_by(&self, line: &str) -> bool {
+        serde_json::from_str::<Value>(line).is_ok_and(|message| {
+            message["method"] == "notifications/cancelled" && message["params"]["requestId"] == self.id
+        })
+    }
+
+    /// The answer to a second call while this one waits.
+    fn refused(&self) -> String {
+        let answer = Err("A call to await_review is already waiting for the reviewer.".to_string());
+        json!({ "jsonrpc": "2.0", "id": self.id, "result": said(answer) }).to_string()
+    }
+
+    /// That it still waits, for a client that asked to be told, if it is
+    /// `every` this long since it last was.
+    fn still(&mut self, waited: Duration, every: Duration) -> Option<String> {
+        if self.token.is_null() || waited < self.told + every {
+            return None;
+        }
+        self.told = waited;
+        let params = json!({
+            "progressToken": self.token,
+            "progress": waited.as_secs(),
+            "message": "Waiting for the reviewer to send comments"
+        });
+        Some(json!({ "jsonrpc": "2.0", "method": "notifications/progress", "params": params }).to_string())
+    }
 }
 
 /// Answers messages from `input` on `output` until `input` ends.
-pub fn serve(paths: Vec<PathBuf>, input: &mut dyn BufRead, output: &mut dyn Write) {
-    let mut server = Server::new(paths);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match input.read_line(&mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        if let Some(reply) = server.handle(line.trim())
-            && writeln!(output, "{reply}").and_then(|_| output.flush()).is_err()
-        {
-            return;
-        }
-    }
+pub fn serve(paths: Vec<PathBuf>, input: impl BufRead + Send, output: &mut dyn Write) {
+    Server::new(paths).run(input, output);
 }
 
 #[cfg(test)]

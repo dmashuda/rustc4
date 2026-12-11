@@ -1,7 +1,21 @@
 use super::*;
 
+/// One message in; the reply to send, if it wants one. A call that would
+/// wait is answered with what there is now.
+fn handle(server: &mut Server, line: &str) -> Option<String> {
+    match server.receive(line) {
+        Received::Nothing => None,
+        Received::Reply(reply) => Some(reply),
+        Received::Wait(call) => {
+            let answer = server.look(&call, call.limit);
+            server.delivered();
+            answer
+        }
+    }
+}
+
 fn call(server: &mut Server, message: Value) -> Value {
-    serde_json::from_str(&server.handle(&message.to_string()).expect("a reply")).unwrap()
+    serde_json::from_str(&handle(server, &message.to_string()).expect("a reply")).unwrap()
 }
 
 fn tool(server: &mut Server, name: &str, arguments: Value) -> (String, bool) {
@@ -26,7 +40,7 @@ fn the_handshake_and_the_list() {
     assert_eq!(reply["result"]["serverInfo"]["name"], "rustc4");
     assert!(reply["result"]["capabilities"]["tools"].is_object());
     // A notification gets no reply.
-    assert!(server.handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+    assert!(handle(&mut server, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
     assert_eq!(
         call(&mut server, json!({ "jsonrpc": "2.0", "id": "a", "method": "ping" }))["result"],
         json!({})
@@ -45,6 +59,7 @@ fn the_handshake_and_the_list() {
             "path",
             "views",
             "view",
+            "await_review",
             "comments",
             "comment",
             "reply"
@@ -58,7 +73,7 @@ fn the_handshake_and_the_list() {
 
     let reply = call(&mut server, json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/list" }));
     assert_eq!(reply["error"]["code"], -32601);
-    let reply: Value = serde_json::from_str(&server.handle("{not json").unwrap()).unwrap();
+    let reply: Value = serde_json::from_str(&handle(&mut server, "{not json").unwrap()).unwrap();
     assert_eq!(reply["error"]["code"], -32700);
 }
 
@@ -126,7 +141,7 @@ fn a_whole_session_over_the_wire() {
         "\n"
     );
     let mut output = Vec::new();
-    serve(vec![PathBuf::from("examples/shop.c4")], &mut input.as_bytes(), &mut output);
+    serve(vec![PathBuf::from("examples/shop.c4")], input.as_bytes(), &mut output);
     let lines: Vec<Value> =
         String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), 2, "one reply per request, none for the notification");
@@ -168,10 +183,10 @@ fn the_review_is_read_and_answered() {
 
     // The reviewer says something, as the page would through `serve`.
     let reviewer = Change::Reply { thread: 1, author: Author::Reviewer, text: "Two.".into() };
-    review::change(&file, &[reviewer, Change::Resolve { thread: 3 }]).unwrap();
+    review::change(&file, &[reviewer, Change::Resolve { thread: 3 }, Change::Send]).unwrap();
     let (text, _) = tool(&mut server, "comments", json!({}));
     assert!(text.starts_with("2 open threads: 1 waiting for the agent, 1 for the reviewer. 1 resolved (not listed: ask for all)."), "{text}");
-    assert!(text.contains("#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer: Two."), "{text}");
+    assert!(text.contains("#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer (new): Two."), "{text}");
     assert!(
         tool(&mut server, "comments", json!({ "all": true }))
             .0
@@ -232,4 +247,215 @@ fn what_cannot_be_said_says_why() {
     assert!(failed(&mut server, "reply", json!({ "thread": 1, "text": "Hi" })).contains("not a review"));
     // The model is still there to ask about.
     assert!(!tool(&mut server, "views", json!({})).1);
+}
+
+/// What the reviewer does, as the page would through `serve`.
+fn reviewer(dir: &std::path::Path, changes: &[Change]) {
+    review::change(&dir.join("rustc4-review.json"), changes).unwrap();
+}
+
+fn writes(thread: u32, text: &str) -> Change {
+    Change::Reply { thread, author: Author::Reviewer, text: text.into() }
+}
+
+#[test]
+fn waiting_for_the_reviewer_gives_what_they_sent_once() {
+    let (dir, mut server) = reviewed("mcp-await");
+    tool(&mut server, "comment", json!({ "view": "index", "on": "b", "text": "One service or two?" }));
+    // Asked without waiting: nothing came.
+    let nothing = "The reviewer has sent nothing in 25 minutes. Call await_review again to keep waiting.";
+    assert_eq!(tool(&mut server, "await_review", json!({})), (nothing.into(), false));
+    assert_eq!(
+        tool(&mut server, "await_review", json!({ "minutes": 1 })).0,
+        "The reviewer has sent nothing in 1 minute. Call await_review again to keep waiting."
+    );
+
+    // Written is not sent.
+    reviewer(&dir, &[writes(1, "Two.")]);
+    assert_eq!(tool(&mut server, "await_review", json!({})).0, nothing);
+    assert!(!tool(&mut server, "comments", json!({})).0.contains("Two."));
+
+    reviewer(&dir, &[Change::Send]);
+    let (text, failed) = tool(&mut server, "await_review", json!({}));
+    assert!(!failed);
+    assert!(text.starts_with("The reviewer sent 1 comment in 1 thread:\n\n#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer (new): Two.\n\nChange the model for each"), "{text}");
+    assert!(text.ends_with("call await_review again."), "{text}");
+    // Told once: it is the agent's now, and the file says so.
+    assert_eq!(tool(&mut server, "await_review", json!({})).0, nothing);
+    assert!(!std::fs::read_to_string(dir.join("rustc4-review.json")).unwrap().contains("delivery"));
+    assert!(tool(&mut server, "comments", json!({})).0.contains("\n  reviewer: Two."));
+
+    // A file that is not a review: said, not waited on.
+    std::fs::write(dir.join("rustc4-review.json"), "oops").unwrap();
+    let (text, failed) = tool(&mut server, "await_review", json!({}));
+    assert!(failed && text.contains("not a review"), "{text}");
+}
+
+#[test]
+fn a_call_waits_while_the_rest_is_answered() {
+    let (dir, mut server) = reviewed("mcp-await-steps");
+    server.tell = Duration::ZERO;
+    tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    let mut waiting = None;
+    let call = |id: u32, name: &str, meta: Value| {
+        json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "_meta": meta } })
+            .to_string()
+    };
+    let parsed = |replies: Vec<String>| -> Vec<Value> {
+        replies.iter().map(|r| serde_json::from_str(r).unwrap()).collect()
+    };
+
+    // The call is not answered; the client that asked is told it waits.
+    let replies =
+        parsed(server.step(&call(1, "await_review", json!({ "progressToken": "t1" })), &mut waiting));
+    assert!(waiting.is_some());
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["method"], "notifications/progress");
+    assert_eq!(replies[0]["params"]["progressToken"], "t1");
+    assert_eq!(replies[0]["params"]["message"], "Waiting for the reviewer to send comments");
+    // Other calls are answered meanwhile; a second wait is refused.
+    let replies = parsed(server.step(&call(2, "views", json!({})), &mut waiting));
+    assert_eq!(replies[0]["id"], 2);
+    assert!(replies[0]["result"]["content"][0]["text"].as_str().unwrap().starts_with("- index: Landscape"));
+    let replies = parsed(server.step(&call(3, "await_review", json!({})), &mut waiting));
+    assert_eq!(replies[0]["id"], 3);
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(waiting.is_some());
+
+    // The reviewer sends: the next look answers the call that waited.
+    reviewer(&dir, &[writes(1, "Yes."), Change::Send]);
+    let replies = parsed(server.step("", &mut waiting));
+    server.delivered();
+    assert!(waiting.is_none());
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], 1);
+    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("reviewer (new): Yes."), "{text}");
+
+    // A call the client cancels is dropped, and never answered.
+    assert!(server.step(&call(4, "await_review", json!({})), &mut waiting).is_empty());
+    let other = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":9}}"#;
+    assert!(server.step(other, &mut waiting).is_empty() && waiting.is_some());
+    let cancel = r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":4}}"#;
+    assert!(server.step(cancel, &mut waiting).is_empty() && waiting.is_none());
+    reviewer(&dir, &[writes(1, "And more."), Change::Send]);
+    assert!(server.step("", &mut waiting).is_empty());
+    // What was sent is still there for the next call.
+    assert!(tool(&mut server, "await_review", json!({})).0.contains("reviewer (new): And more."));
+}
+
+#[test]
+fn a_client_that_does_not_ask_is_not_told() {
+    let call = |token: Value, args: Value| Waiting::new(json!(1), &token, &args);
+    let mut quiet = call(Value::Null, json!({}));
+    assert_eq!(quiet.limit, QUIET_WAIT);
+    assert_eq!(quiet.still(Duration::from_secs(60), Duration::from_secs(20)), None);
+    let mut told = call(json!(7), json!({}));
+    assert_eq!(told.limit, TOLD_WAIT);
+    // Every so often, not at every look.
+    assert_eq!(told.still(Duration::from_secs(19), Duration::from_secs(20)), None);
+    let first: Value =
+        serde_json::from_str(&told.still(Duration::from_secs(20), Duration::from_secs(20)).unwrap()).unwrap();
+    assert_eq!(
+        (first["params"]["progressToken"].clone(), first["params"]["progress"].clone()),
+        (json!(7), json!(20))
+    );
+    assert_eq!(told.still(Duration::from_secs(39), Duration::from_secs(20)), None);
+    assert!(told.still(Duration::from_secs(40), Duration::from_secs(20)).is_some());
+    // As long as asked, up to a day.
+    assert_eq!(call(json!(7), json!({ "minutes": 5 })).limit, Duration::from_secs(300));
+    assert_eq!(call(Value::Null, json!({ "minutes": 99999 })).limit, Duration::from_secs(24 * 3600));
+}
+
+/// The server on its own thread, as a client has it: lines in, lines out.
+#[test]
+fn a_waiting_call_is_answered_over_the_wire_when_the_reviewer_sends() {
+    let (dir, server) = reviewed("mcp-await-wire");
+    let (from_client, mut to_server) = std::io::pipe().unwrap();
+    let (from_server, mut to_client) = std::io::pipe().unwrap();
+    let running =
+        std::thread::spawn(move || server.run(std::io::BufReader::new(from_client), &mut to_client));
+    let mut replies = std::io::BufReader::new(from_server);
+    let mut next = || -> Value {
+        let mut line = String::new();
+        assert!(replies.read_line(&mut line).unwrap() > 0, "the server stopped");
+        serde_json::from_str(&line).unwrap()
+    };
+    let call = |id: u32, name: &str, arguments: Value| {
+        let params = json!({ "name": name, "arguments": arguments });
+        format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params }))
+    };
+
+    to_server
+        .write_all(call(1, "comment", json!({ "view": "index", "text": "Is this all?" })).as_bytes())
+        .unwrap();
+    assert_eq!(next()["id"], 1);
+    to_server.write_all(call(2, "await_review", json!({})).as_bytes()).unwrap();
+    // Still answering while it waits.
+    to_server.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n").unwrap();
+    assert_eq!(next()["id"], 3);
+    reviewer(&dir, &[writes(1, "No: add the warehouse."), Change::Send]);
+    let answer = next();
+    assert_eq!(answer["id"], 2);
+    let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("reviewer (new): No: add the warehouse."), "{text}");
+
+    // The client goes away while a call waits: so does the server.
+    to_server.write_all(call(4, "await_review", json!({})).as_bytes()).unwrap();
+    drop(to_server);
+    running.join().unwrap();
+}
+
+#[test]
+fn what_was_sent_is_seen_only_once_its_answer_has_gone_out() {
+    let (dir, mut server) = reviewed("mcp-await-delivery");
+    tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    reviewer(&dir, &[writes(1, "No."), Change::Send]);
+    let call = Waiting::new(json!(1), &Value::Null, &json!({}));
+    let kept = || std::fs::read_to_string(dir.join("rustc4-review.json")).unwrap();
+
+    // Answered, and the answer never went out: it is told again.
+    assert!(server.look(&call, Duration::ZERO).unwrap().contains("reviewer (new): No."));
+    server.told = None;
+    assert!(kept().contains(r#""delivery": "sent""#));
+    assert!(server.look(&call, Duration::ZERO).unwrap().contains("reviewer (new): No."));
+
+    // More is sent before the answer is out: nothing is marked, and the
+    // next answer has both.
+    reviewer(&dir, &[writes(1, "Add the warehouse."), Change::Send]);
+    server.delivered();
+    let both = server.look(&call, Duration::ZERO).unwrap();
+    assert!(
+        both.contains("reviewer (new): No.") && both.contains("reviewer (new): Add the warehouse."),
+        "{both}"
+    );
+
+    // Something written and not sent meanwhile is no reason to tell it again.
+    reviewer(&dir, &[writes(1, "Still thinking")]);
+    server.delivered();
+    assert!(!kept().contains(r#""delivery": "sent""#));
+    assert!(kept().contains(r#""delivery": "draft""#));
+    assert!(server.look(&call, Duration::ZERO).is_none());
+}
+
+#[test]
+fn a_thread_the_reviewer_has_not_sent_is_not_the_agents_to_know() {
+    let (dir, mut server) = reviewed("mcp-unsent-thread");
+    tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    // A thread of the reviewer's own, not sent yet.
+    let unsent = Change::Comment {
+        view: "index".into(),
+        on: c4_review::Subject::View,
+        about: "Landscape".into(),
+        author: Author::Reviewer,
+        text: "Thinking aloud".into(),
+    };
+    reviewer(&dir, &[unsent]);
+    let (text, failed) = tool(&mut server, "reply", json!({ "thread": 2, "text": "Hello" }));
+    assert!(failed);
+    assert_eq!(text, "There is no thread 2. There are: 1.");
+    assert_eq!(review::read(&dir.join("rustc4-review.json")).unwrap().thread(2).unwrap().messages.len(), 1);
+    // Sent, it is.
+    reviewer(&dir, &[Change::Send]);
+    assert!(!tool(&mut server, "reply", json!({ "thread": 2, "text": "Hello" })).1);
 }

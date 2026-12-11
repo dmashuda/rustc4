@@ -9,6 +9,12 @@
 //! viewer, the server it posts to and the MCP server all do the same thing
 //! with the same [`Change`].
 //!
+//! What the reviewer writes is a draft until they send it
+//! ([`Change::Send`]), all of it at once, so the agent starts on a round of
+//! comments and not on the first of them. The agent is not shown a draft
+//! ([`Review::without_drafts`]), and is told when something is sent
+//! ([`Review::sent`]).
+//!
 //! Nothing here knows what a diagram looks like; of the model it asks only
 //! whether a view still shows what a thread is on.
 
@@ -103,16 +109,52 @@ pub enum State {
     Resolved,
 }
 
+/// How far something said has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Delivery {
+    /// Written by the reviewer and not sent: the agent is not shown it.
+    Draft,
+    /// Sent by the reviewer, and not yet given to the agent.
+    Sent,
+    /// With whoever it is for. What the agent says always is: the
+    /// reviewer is looking at it. A file does not say so of each message.
+    #[default]
+    Seen,
+}
+
+impl Delivery {
+    fn is_seen(&self) -> bool {
+        *self == Delivery::Seen
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     pub author: Author,
     /// Markdown, as a description is.
     pub text: String,
+    #[serde(default, skip_serializing_if = "Delivery::is_seen")]
+    pub delivery: Delivery,
+}
+
+/// Where a thread stands: what is to happen to it next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Turn {
+    /// The reviewer wrote something in it and has not sent it.
+    Unsent,
+    /// The reviewer is to say something: the agent spoke last.
+    Reviewer,
+    /// The agent is to.
+    Agent,
+    /// Nobody is: it is settled.
+    Resolved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
-    /// Counted from 1, and never used again.
+    /// Counted from 1.
     pub id: u32,
     /// The view it was made in: the same box in another view is another
     /// place to comment.
@@ -127,17 +169,26 @@ pub struct Thread {
 }
 
 impl Thread {
-    /// Whose turn it is to say something: whoever did not speak last.
-    /// Nobody's, once it is resolved.
-    pub fn waits_for(&self) -> Option<Author> {
-        match self.state {
-            State::Open => self.messages.last().map(|m| m.author.other()),
-            State::Resolved => None,
+    /// What is to happen to it next. Whoever did not speak last is to
+    /// speak, unless the reviewer has still to send what they wrote.
+    pub fn turn(&self) -> Turn {
+        match (self.state, self.messages.last()) {
+            (State::Resolved, _) | (_, None) => Turn::Resolved,
+            _ if self.has(Delivery::Draft) => Turn::Unsent,
+            (State::Open, Some(last)) => match last.author {
+                Author::Reviewer => Turn::Agent,
+                Author::Agent => Turn::Reviewer,
+            },
         }
     }
 
     pub fn is_open(&self) -> bool {
         self.state == State::Open
+    }
+
+    /// Whether anything said in it has got this far and no further.
+    pub fn has(&self, delivery: Delivery) -> bool {
+        self.messages.iter().any(|m| m.delivery == delivery)
     }
 }
 
@@ -165,6 +216,16 @@ pub enum Change {
     Reopen {
         thread: u32,
     },
+    /// The reviewer's: everything they wrote and have not sent goes to the
+    /// agent.
+    Send,
+    /// The reviewer's: takes back what they wrote in a thread and have not
+    /// sent. A thread with nothing else in it goes with it.
+    Discard {
+        thread: u32,
+    },
+    /// The agent's: it has been given everything sent.
+    Seen,
 }
 
 impl Change {
@@ -172,22 +233,26 @@ impl Change {
     /// is already there.
     pub fn thread(&self) -> Option<u32> {
         match self {
-            Change::Comment { .. } => None,
-            Change::Reply { thread, .. } | Change::Resolve { thread } | Change::Reopen { thread } => {
-                Some(*thread)
-            }
+            Change::Comment { .. } | Change::Send | Change::Seen => None,
+            Change::Reply { thread, .. }
+            | Change::Resolve { thread }
+            | Change::Reopen { thread }
+            | Change::Discard { thread } => Some(*thread),
         }
     }
 
     /// The same change, as this author's: what a server makes of one it
-    /// was sent, whoever the sender said they were.
-    pub fn by(self, author: Author) -> Change {
+    /// was sent, whoever the sender said they were. `None` for one that
+    /// is not this author's to make.
+    pub fn by(self, author: Author) -> Option<Change> {
         match self {
             Change::Comment { view, on, about, text, .. } => {
-                Change::Comment { view, on, about, author, text }
+                Some(Change::Comment { view, on, about, author, text })
             }
-            Change::Reply { thread, text, .. } => Change::Reply { thread, author, text },
-            other @ (Change::Resolve { .. } | Change::Reopen { .. }) => other,
+            Change::Reply { thread, text, .. } => Some(Change::Reply { thread, author, text }),
+            other @ (Change::Resolve { .. } | Change::Reopen { .. }) => Some(other),
+            other @ (Change::Send | Change::Discard { .. }) => (author == Author::Reviewer).then_some(other),
+            Change::Seen => (author == Author::Agent).then_some(Change::Seen),
         }
     }
 }
@@ -232,11 +297,20 @@ impl Review {
     }
 
     /// Does one thing to it. Returns the id of the thread it was done to,
-    /// or says why it could not be.
-    pub fn apply(&mut self, change: &Change) -> Result<u32, String> {
-        let words = |text: &str| -> Result<String, String> {
+    /// if it was done to one, or says why it could not be.
+    pub fn apply(&mut self, change: &Change) -> Result<Option<u32>, String> {
+        // What the reviewer writes waits to be sent; the agent's is read
+        // as it is written.
+        let said = |author: Author, text: &str| -> Result<Message, String> {
             let text = text.trim();
-            if text.is_empty() { Err("A comment needs words.".to_string()) } else { Ok(text.to_string()) }
+            if text.is_empty() {
+                return Err("A comment needs words.".to_string());
+            }
+            let delivery = match author {
+                Author::Reviewer => Delivery::Draft,
+                Author::Agent => Delivery::Seen,
+            };
+            Ok(Message { author, text: text.to_string(), delivery })
         };
         match change {
             Change::Comment { view, on, about, author, text } => {
@@ -247,24 +321,75 @@ impl Review {
                     on: on.clone(),
                     about: about.clone(),
                     state: State::Open,
-                    messages: vec![Message { author: *author, text: words(text)? }],
+                    messages: vec![said(*author, text)?],
                 });
-                Ok(id)
+                Ok(Some(id))
             }
             Change::Reply { thread, author, text } => {
-                let text = words(text)?;
-                self.thread_mut(*thread)?.messages.push(Message { author: *author, text });
-                Ok(*thread)
+                let message = said(*author, text)?;
+                self.thread_mut(*thread)?.messages.push(message);
+                Ok(Some(*thread))
             }
             Change::Resolve { thread } => {
                 self.thread_mut(*thread)?.state = State::Resolved;
-                Ok(*thread)
+                Ok(Some(*thread))
             }
             Change::Reopen { thread } => {
                 self.thread_mut(*thread)?.state = State::Open;
-                Ok(*thread)
+                Ok(Some(*thread))
+            }
+            Change::Discard { thread } => {
+                self.thread_mut(*thread)?.messages.retain(|m| m.delivery != Delivery::Draft);
+                self.threads.retain(|t| !t.messages.is_empty());
+                Ok(Some(*thread))
+            }
+            Change::Send => {
+                // What is sent is said now: after whatever the agent said
+                // in the thread while it was still unsent, so that the
+                // last to speak is the one not yet answered.
+                for thread in &mut self.threads {
+                    let all = std::mem::take(&mut thread.messages);
+                    let (unsent, said): (Vec<_>, Vec<_>) =
+                        all.into_iter().partition(|m| m.delivery == Delivery::Draft);
+                    thread.messages = said;
+                    thread.messages.extend(unsent);
+                }
+                self.deliver(Delivery::Draft, Delivery::Sent);
+                Ok(None)
+            }
+            Change::Seen => {
+                self.deliver(Delivery::Sent, Delivery::Seen);
+                Ok(None)
             }
         }
+    }
+
+    /// Everything that has got as far as `from` gets to `to`.
+    fn deliver(&mut self, from: Delivery, to: Delivery) {
+        let messages = self.threads.iter_mut().flat_map(|t| &mut t.messages);
+        messages.filter(|m| m.delivery == from).for_each(|m| m.delivery = to);
+    }
+
+    /// How many things the reviewer has written and not sent.
+    pub fn drafts(&self) -> usize {
+        self.threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Draft).count()
+    }
+
+    /// The threads in which something was sent that the agent has not
+    /// been given yet.
+    pub fn sent(&self) -> impl Iterator<Item = &Thread> {
+        self.threads.iter().filter(|t| t.has(Delivery::Sent))
+    }
+
+    /// The review as the agent is shown it: without what the reviewer has
+    /// not sent, and so without the threads that are nothing else.
+    pub fn without_drafts(&self) -> Review {
+        let mut shown = self.clone();
+        for thread in &mut shown.threads {
+            thread.messages.retain(|m| m.delivery != Delivery::Draft);
+        }
+        shown.threads.retain(|t| !t.messages.is_empty());
+        shown
     }
 
     /// The threads whose view no longer shows what they are on: the view

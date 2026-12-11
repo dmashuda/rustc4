@@ -7,12 +7,15 @@
 //! is then to send wherever the review is kept comes from
 //! [`C4Ui::take_changes`]; what is kept there comes back by
 //! [`C4Ui::set_review`].
+//!
+//! What the reviewer writes is theirs until they tap `send`: it is kept
+//! with the review as it is written, and the agent is not shown it.
 
 use std::collections::BTreeSet;
 
 use c4_layout::Diagram;
 use c4_model::{Text, plural};
-use c4_review::{Author, Change, Review, Subject, Thread};
+use c4_review::{Author, Change, Delivery, Review, Subject, Thread, Turn};
 use serde::Serialize;
 
 use crate::{Block, C4Ui, Details, Item, Screen, Section, Selection};
@@ -50,9 +53,9 @@ pub struct Pin {
     /// How many threads are open there.
     pub text: String,
     pub hint: String,
-    /// Whose turn it is: the reviewer's, if any thread there waits for
-    /// them.
-    pub waits_for: Author,
+    /// What is to happen next there: with several threads, what the
+    /// reviewer is to do comes first, to answer and then to send.
+    pub turn: Turn,
 }
 
 /// Somewhere to type. `id` is what to pass to [`C4Ui::say`] with the text.
@@ -71,6 +74,10 @@ pub struct Said {
     /// Who, in words.
     pub who: String,
     pub author: Author,
+    /// How far it has got.
+    pub delivery: Delivery,
+    /// That in words, where it is not yet with whom it is for.
+    pub note: String,
     pub text: Vec<Block>,
 }
 
@@ -84,11 +91,11 @@ pub struct Conversation {
     pub title: String,
     /// Whose turn it is, or that it is resolved.
     pub status: String,
-    pub waits_for: Option<Author>,
+    pub turn: Turn,
     pub messages: Vec<Said>,
     /// `None` once it is resolved.
     pub reply: Option<Compose>,
-    /// Resolves it, or opens it again.
+    /// Resolves it, or opens it again; and takes back what is not sent.
     pub actions: Vec<Item>,
 }
 
@@ -106,11 +113,25 @@ pub struct Discussion {
 
 /// Whose turn it is, as the reviewer reads it.
 fn status(thread: &Thread) -> &'static str {
-    match thread.waits_for() {
-        Some(Author::Reviewer) => "Waiting for you",
-        Some(Author::Agent) => "Waiting for the agent",
-        None => "Resolved",
+    match thread.turn() {
+        Turn::Unsent => "Not sent yet",
+        Turn::Reviewer => "Waiting for you",
+        Turn::Agent if thread.has(Delivery::Sent) => "Sent, not read yet",
+        Turn::Agent => "Waiting for the agent",
+        Turn::Resolved => "Resolved",
     }
+}
+
+/// Which of two things to happen at one place its pin shows: what the
+/// reviewer is to do before what the agent is.
+fn sooner(a: Turn, b: Turn) -> Turn {
+    let rank = |turn| match turn {
+        Turn::Reviewer => 0,
+        Turn::Unsent => 1,
+        Turn::Agent => 2,
+        Turn::Resolved => 3,
+    };
+    if rank(b) < rank(a) { b } else { a }
 }
 
 /// The start of what was said first, for a row or a tooltip.
@@ -222,6 +243,7 @@ impl C4Ui {
     pub(crate) fn tap_review(&mut self, id: &str) {
         let Some(reviewing) = &mut self.review else { return };
         let number = |text: &str| text.parse::<u32>().ok();
+        let drafts = reviewing.said.drafts();
         match id.split_once('.') {
             None if id == "review" => {
                 self.selected =
@@ -244,6 +266,13 @@ impl C4Ui {
                     self.change(Change::Reopen { thread });
                 }
             }
+            Some(("discard", n)) => {
+                if let Some(thread) = number(n) {
+                    self.change(Change::Discard { thread });
+                }
+            }
+            // With nothing written, there is nothing to tell anyone.
+            None if id == "send" && drafts > 0 => self.change(Change::Send),
             _ => {}
         }
     }
@@ -257,7 +286,7 @@ impl C4Ui {
             return;
         }
         if let Ok(thread) = reviewing.said.apply(&change) {
-            if matches!(change, Change::Comment { .. }) {
+            if let (Change::Comment { .. }, Some(thread)) = (&change, thread) {
                 reviewing.unkept.insert(thread);
             }
             reviewing.outbox.push(change);
@@ -311,7 +340,7 @@ impl C4Ui {
     pub(crate) fn review_item(&self) -> Option<Item> {
         let review = &self.review.as_ref()?.said;
         let open = review.threads.iter().filter(|t| t.is_open()).count();
-        let mine = review.threads.iter().filter(|t| t.waits_for() == Some(Author::Reviewer)).count();
+        let mine = review.threads.iter().filter(|t| t.turn() == Turn::Reviewer).count();
         let mut item = Item::new("review", "Comments").hint(match (open, mine) {
             (0, _) => "Comment on this view as a whole".to_string(),
             (_, 0) => format!("{}, none waiting for you", plural(open, "open thread", "open threads")),
@@ -324,28 +353,41 @@ impl C4Ui {
         Some(item)
     }
 
+    /// The button that sends what the reviewer has written to the agent:
+    /// `detail` is how many things. Not enabled with nothing to send.
+    pub(crate) fn send_item(&self) -> Option<Item> {
+        let drafts = self.review.as_ref()?.said.drafts();
+        let mut item = Item::new("send", "Send").hint(match drafts {
+            0 => "Nothing to send: what you write waits here until you send it".to_string(),
+            _ => format!("Send {} to the agent", plural(drafts, "comment", "comments")),
+        });
+        if drafts > 0 {
+            item = item.detail(drafts.to_string());
+        }
+        item.enabled = drafts > 0;
+        Some(item)
+    }
+
     pub(crate) fn pins(&self) -> Vec<Pin> {
         let (Some(reviewing), Some(diagram)) = (&self.review, &self.diagram) else { return Vec::new() };
         let mut pins: Vec<Pin> = Vec::new();
         for thread in reviewing.said.threads.iter().filter(|t| t.view == self.view && t.is_open()) {
             let Some((x, y)) = pin_point(diagram, &thread.on) else { continue };
-            let waits_for = thread.waits_for().unwrap_or(Author::Agent);
-            let id = thread.on.id();
+            let (id, turn) = (thread.on.id(), thread.turn());
             match pins.iter_mut().find(|p| p.id == id) {
                 Some(pin) => {
                     pin.text = (pin.text.parse::<usize>().unwrap_or(1) + 1).to_string();
-                    if waits_for == Author::Reviewer {
-                        pin.waits_for = waits_for;
-                    }
+                    pin.turn = sooner(pin.turn, turn);
                 }
-                None => pins.push(Pin { id, x, y, text: "1".into(), hint: String::new(), waits_for }),
+                None => pins.push(Pin { id, x, y, text: "1".into(), hint: String::new(), turn }),
             }
         }
         for pin in &mut pins {
             let threads = plural(pin.text.parse().unwrap_or(1), "comment thread", "comment threads");
-            pin.hint = match pin.waits_for {
-                Author::Reviewer => format!("{threads}, waiting for you"),
-                Author::Agent => format!("{threads}, waiting for the agent"),
+            pin.hint = match pin.turn {
+                Turn::Reviewer => format!("{threads}, waiting for you"),
+                Turn::Unsent => format!("{threads}, not sent yet"),
+                Turn::Agent | Turn::Resolved => format!("{threads}, waiting for the agent"),
             };
         }
         pins
@@ -371,9 +413,19 @@ impl C4Ui {
                     Author::Agent => "Agent".into(),
                 },
                 author: m.author,
+                delivery: m.delivery,
+                note: match m.delivery {
+                    Delivery::Draft => "not sent yet".into(),
+                    Delivery::Sent => "sent, not read yet".into(),
+                    Delivery::Seen => String::new(),
+                },
                 text: self.reader().blocks(&Text::markdown(&m.text)),
             })
             .collect();
+        let discard = thread.has(Delivery::Draft).then(|| {
+            Item::new(format!("discard.{}", thread.id), "Discard")
+                .hint("Take back what you wrote here and have not sent")
+        });
         let (reply, action) = if thread.is_open() {
             let reply = Compose {
                 id: format!("reply.{}", thread.id),
@@ -393,10 +445,10 @@ impl C4Ui {
             id: format!("thread.{}", thread.id),
             title,
             status: if kept { status(thread) } else { "Not kept yet" }.to_string(),
-            waits_for: thread.waits_for(),
+            turn: thread.turn(),
             messages,
             reply: reply.filter(|_| kept),
-            actions: if kept { vec![action] } else { Vec::new() },
+            actions: if kept { discard.into_iter().chain([action]).collect() } else { Vec::new() },
         }
     }
 

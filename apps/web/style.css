@@ -637,8 +637,38 @@ button {
 }
 
 /* The reviewer's turn: the ones to look at. */
-.pin[data-waits="reviewer"] {
+.pin[data-turn="reviewer"] {
   background: var(--warn);
+}
+
+/* Written and not sent: still the reviewer's own. */
+.pin[data-turn="unsent"] {
+  border: 2px dashed var(--accent);
+  background: var(--panel);
+  color: var(--accent);
+}
+
+/* What sends: the one thing in the bar that does something elsewhere. */
+#send button:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+#send button:not(:disabled) .count {
+  background: #fff;
+  color: var(--accent);
+}
+
+.bar button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bar button:disabled:hover {
+  border-color: var(--line);
+  color: inherit;
 }
 
 .pin[data-selected="true"] {
@@ -676,11 +706,16 @@ button {
   border-radius: 8px;
 }
 
-.details .thread[data-waits="reviewer"] {
+.details .thread[data-turn="reviewer"] {
   border-left-color: var(--warn);
 }
 
-.details .thread[data-waits=""] {
+.details .thread[data-turn="unsent"] {
+  border-left-color: var(--accent);
+  border-left-style: dashed;
+}
+
+.details .thread[data-turn="resolved"] {
   opacity: 0.75;
 }
 
@@ -709,6 +744,17 @@ button {
   color: var(--accent);
 }
 
+.details .message .note {
+  margin-left: 6px;
+  font-weight: 400;
+  font-style: italic;
+}
+
+.details .message[data-delivery="draft"] .description {
+  padding-left: 8px;
+  border-left: 2px dashed var(--accent);
+}
+
 .details .message .description {
   margin-top: 2px;
 }
@@ -716,6 +762,7 @@ button {
 .details .thread-foot {
   display: flex;
   justify-content: flex-end;
+  gap: 6px;
   margin-top: 8px;
 }
 

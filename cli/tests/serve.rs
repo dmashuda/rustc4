@@ -157,6 +157,8 @@ fn keeps_a_review_when_asked_to() {
     said.push(refused(&json, r#"[{"do":"resolve","thread":9}]"#));
     said.push(refused(&json, "[{"));
     said.push(refused(&format!("host: {addr}\r\ncontent-type: text/plain\r\n"), comment));
+    // What is the agent's to do is not the page's.
+    said.push(refused(&json, r#"[{"do":"seen"}]"#));
     // Another site's page, and a name that only points here.
     said.push(refused(
         &format!("host: {addr}\r\norigin: http://evil.example\r\ncontent-type: application/json\r\n"),
@@ -167,7 +169,8 @@ fn keeps_a_review_when_asked_to() {
         comment,
     ));
     let statuses: Vec<&str> = said.iter().map(|(status, _)| status.as_str()).collect();
-    assert_eq!(statuses, ["409", "400", "415", "403", "403"]);
+    assert_eq!(statuses, ["409", "400", "415", "403", "403", "403"]);
+    assert_eq!(said[3].1, "that is not the reviewer's to do\n");
     assert_eq!(said[0].1, "There is no thread 9. There are: 1.\n");
     assert!(said[1].1.starts_with("not a list of what was done: "));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), review.write());
@@ -177,6 +180,10 @@ fn keeps_a_review_when_asked_to() {
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    // What was written is the reviewer's until they send it.
+    assert!(std::fs::read_to_string(&file).unwrap().contains(r#""delivery": "draft""#));
+    let answer = post(addr, "/review", &json, r#"[{"do":"send"}]"#);
+    assert!(body(&answer).contains(r#""delivery": "sent""#), "{answer}");
     // And as localhost, from a tool that says no origin.
     let answer = post(
         addr,

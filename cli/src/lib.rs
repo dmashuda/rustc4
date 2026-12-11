@@ -263,7 +263,7 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
             let o = options(rest)?;
             // Fail now, in words, rather than serve nothing.
             read_sources(&o.paths)?;
-            mcp::serve(o.paths, &mut std::io::stdin().lock(), out);
+            mcp::serve(o.paths, std::io::BufReader::new(std::io::stdin()), out);
             Ok(0)
         }
         "lsp" => {

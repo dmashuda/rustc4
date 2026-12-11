@@ -98,19 +98,34 @@ impl Drop for Lock {
     }
 }
 
-/// Does these things to the review as the file has it now, all or none,
-/// and writes it back. Returns it, with the thread each was done to.
-pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<u32>), Failed> {
+/// Does something to the review as the file has it now, and writes it
+/// back if that could be done. Returns what doing it gave.
+pub(crate) fn update<T>(
+    file: &Path,
+    change: impl FnOnce(&mut Review) -> Result<T, String>,
+) -> Result<T, Failed> {
     let _held = Lock::take(file)?;
-    let mut review = read(file).map_err(Failed::Refused)?;
-    let done: Result<Vec<u32>, String> = changes.iter().map(|c| review.apply(c)).collect();
-    let threads = done.map_err(Failed::Refused)?;
-    // Whole or not at all: a reader never finds half of it. Written under
-    // a name of this process's own first, then put in the file's place.
-    let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
-    let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
-    written.map_err(|e| Failed::Refused(format!("{}: {e}", file.display())))?;
-    Ok((review, threads))
+    let before = read(file).map_err(Failed::Refused)?;
+    let mut review = before.clone();
+    let done = change(&mut review).map_err(Failed::Refused)?;
+    if review != before {
+        // Whole or not at all: a reader never finds half of it. Written
+        // under a name of this process's own first, then put in the
+        // file's place.
+        let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
+        let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
+        written.map_err(|e| Failed::Refused(format!("{}: {e}", file.display())))?;
+    }
+    Ok(done)
+}
+
+/// Does these things to the review as the file has it now, all or none.
+/// Returns it, with the thread each was done to, if it was to one.
+pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), Failed> {
+    update(file, |review| {
+        let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<_>, String>>()?;
+        Ok((review.clone(), threads))
+    })
 }
 
 #[cfg(test)]

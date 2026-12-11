@@ -32,14 +32,17 @@ type Block =
   | { kind: "rule" };
 // A review, as c4_ui shows it (core/c4_ui/src/review.rs).
 type Author = "reviewer" | "agent";
-type Pin = { id: string; x: number; y: number; text: string; hint: string; waitsFor: Author };
+// What is to happen next to a thread: the reviewer is to send what they
+// wrote, or to answer; the agent is to; or it is settled.
+type Turn = "unsent" | "reviewer" | "agent" | "resolved";
+type Pin = { id: string; x: number; y: number; text: string; hint: string; turn: Turn };
 type Compose = { id: string; placeholder: string; send: string };
-type Said = { who: string; author: Author; text: Block[] };
+type Said = { who: string; author: Author; delivery: "draft" | "sent" | "seen"; note: string; text: Block[] };
 type Conversation = {
   id: string;
   title: string;
   status: string;
-  waitsFor: Author | null;
+  turn: Turn;
   messages: Said[];
   reply: Compose | null;
   actions: Item[];
@@ -73,6 +76,7 @@ type Screen = {
   related: string[];
   pins: Pin[];
   review: Item | null;
+  send: Item | null;
   notice: Item | null;
   details: Details | null;
   exports: Export[];
@@ -534,13 +538,14 @@ function drawDiscussion(discussion: Discussion, where: string): Node[] {
     const messages = thread.messages.map((message) =>
       el(
         "div",
-        { className: "message", data: { author: message.author } },
+        { className: "message", data: { author: message.author, delivery: message.delivery } },
         el("small", { textContent: message.who }),
+        ...(message.note ? [el("small", { className: "note", textContent: message.note })] : []),
         el("div", { className: "description" }, ...message.text.map(drawBlock)),
       ),
     );
     const foot = el("div", { className: "thread-foot" }, ...thread.actions.map((action) => button(action, "quiet")));
-    const node = el("div", { className: "thread", data: { waits: thread.waitsFor ?? "" } }, top, ...messages);
+    const node = el("div", { className: "thread", data: { turn: thread.turn } }, top, ...messages);
     if (thread.reply) node.append(compose(thread.reply, where));
     node.append(foot);
     return node;
@@ -665,7 +670,7 @@ function drawDiagram(screen: Screen) {
     ...screen.pins.map((pin) => {
       const node = el("button", { type: "button", className: "pin", textContent: pin.text, title: pin.hint });
       node.dataset.pin = pin.id;
-      node.dataset.waits = pin.waitsFor;
+      node.dataset.turn = pin.turn;
       node.dataset.selected = String(pin.id === screen.selected);
       node.style.left = `${pin.x}px`;
       node.style.top = `${pin.y}px`;
@@ -695,6 +700,7 @@ function draw(screen: Screen) {
   $("status").textContent = screen.status;
   $("back").replaceChildren(...(screen.back ? [button(screen.back)] : []));
   $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));
+  $("send").replaceChildren(...(screen.send ? [counted(screen.send)] : []));
   $("notice").replaceChildren(...(screen.notice ? [button(screen.notice)] : []));
   $("legend").replaceChildren(...(screen.legend ? [button(screen.legend)] : []));
   $("exports").replaceChildren(

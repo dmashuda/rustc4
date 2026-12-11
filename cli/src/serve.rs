@@ -349,8 +349,13 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
     };
     let changes: Vec<Change> = serde_json::from_slice(body)
         .map_err(|e| ("400 Bad Request", format!("not a list of what was done: {e}\n")))?;
-    // Whoever it says it is from: what comes from the page is the reviewer's.
-    let changes: Vec<Change> = changes.into_iter().map(|c| c.by(Author::Reviewer)).collect();
+    // Whoever it says it is from: what comes from the page is the
+    // reviewer's, and so only what is the reviewer's to do.
+    let changes: Vec<Change> = changes
+        .into_iter()
+        .map(|c| c.by(Author::Reviewer))
+        .collect::<Option<_>>()
+        .ok_or(("403 Forbidden", "that is not the reviewer's to do\n".to_string()))?;
     // One at a time: each is done to what the one before left.
     let mut live = lock(&shared.live);
     let (review, _) = review::change(file, &changes).map_err(|failed| match failed {

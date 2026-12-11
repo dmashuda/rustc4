@@ -25,27 +25,94 @@ fn a_subject_is_written_as_the_viewer_names_things() {
 #[test]
 fn threads_are_started_answered_and_settled() {
     let mut review = Review::default();
-    assert_eq!(review.apply(&comment("index", "node.a", Author::Reviewer, "  Split this?\n")), Ok(1));
-    assert_eq!(review.apply(&comment("index", "view", Author::Agent, "One actor or two?")), Ok(2));
+    assert_eq!(review.apply(&comment("index", "node.a", Author::Reviewer, "  Split this?\n")), Ok(Some(1)));
+    assert_eq!(review.apply(&comment("index", "view", Author::Agent, "One actor or two?")), Ok(Some(2)));
     let first = review.thread(1).unwrap();
     assert_eq!(first.messages[0].text, "Split this?");
-    assert_eq!(
-        (first.waits_for(), review.thread(2).unwrap().waits_for()),
-        (Some(Author::Agent), Some(Author::Reviewer))
-    );
+    // What the reviewer wrote is theirs until it is sent.
+    assert_eq!((first.turn(), review.thread(2).unwrap().turn()), (Turn::Unsent, Turn::Reviewer));
+    assert_eq!(review.apply(&Change::Send), Ok(None));
+    assert_eq!(review.thread(1).unwrap().turn(), Turn::Agent);
 
     let reply = Change::Reply { thread: 1, author: Author::Agent, text: "Done.".into() };
-    assert_eq!(review.apply(&reply), Ok(1));
-    assert_eq!(review.thread(1).unwrap().waits_for(), Some(Author::Reviewer));
-    assert_eq!(review.apply(&Change::Resolve { thread: 1 }), Ok(1));
+    assert_eq!(review.apply(&reply), Ok(Some(1)));
+    assert_eq!(review.thread(1).unwrap().turn(), Turn::Reviewer);
+    assert_eq!(review.apply(&Change::Resolve { thread: 1 }), Ok(Some(1)));
     let first = review.thread(1).unwrap();
-    assert!(!first.is_open() && first.waits_for().is_none() && first.messages.len() == 2);
-    assert_eq!(review.apply(&Change::Reopen { thread: 1 }), Ok(1));
+    assert!(!first.is_open() && first.turn() == Turn::Resolved && first.messages.len() == 2);
+    assert_eq!(review.apply(&Change::Reopen { thread: 1 }), Ok(Some(1)));
     assert!(review.thread(1).unwrap().is_open());
 
-    // A number is not used again, whatever became of its thread.
+    // A number is not used again while a later thread has a higher one.
     review.threads.remove(0);
-    assert_eq!(review.apply(&comment("index", "view", Author::Reviewer, "More")), Ok(3));
+    assert_eq!(review.apply(&comment("index", "view", Author::Reviewer, "More")), Ok(Some(3)));
+}
+
+#[test]
+fn what_the_reviewer_writes_is_a_draft_until_it_is_sent() {
+    let mut review = Review::default();
+    review.apply(&comment("index", "node.a", Author::Reviewer, "One")).unwrap();
+    review.apply(&comment("index", "node.b", Author::Agent, "A question")).unwrap();
+    let answer = Change::Reply { thread: 2, author: Author::Reviewer, text: "An answer".into() };
+    review.apply(&answer).unwrap();
+    let delivery = |review: &Review| -> Vec<Delivery> {
+        review.threads.iter().flat_map(|t| &t.messages).map(|m| m.delivery).collect()
+    };
+    assert_eq!(delivery(&review), [Delivery::Draft, Delivery::Seen, Delivery::Draft]);
+    assert_eq!(review.drafts(), 2);
+    assert_eq!(review.sent().count(), 0);
+
+    // The agent is shown neither draft, nor the thread that is only one.
+    let shown = review.without_drafts();
+    assert_eq!(shown.threads.len(), 1);
+    let only = &shown.threads[0];
+    assert_eq!((only.id, only.messages.len(), only.turn()), (2, 1, Turn::Reviewer));
+
+    // One taken back: a draft goes, and a thread that was nothing else.
+    review.apply(&comment("index", "view", Author::Reviewer, "Never mind")).unwrap();
+    assert_eq!(review.apply(&Change::Discard { thread: 3 }), Ok(Some(3)));
+    assert_eq!(review.apply(&Change::Discard { thread: 2 }), Ok(Some(2)));
+    assert_eq!(review.threads.iter().map(|t| (t.id, t.messages.len())).collect::<Vec<_>>(), [(1, 1), (2, 1)]);
+    assert_eq!(
+        review.apply(&Change::Discard { thread: 3 }).unwrap_err(),
+        "There is no thread 3. There are: 1, 2."
+    );
+
+    // Sent, all at once; then given to the agent.
+    review.apply(&answer).unwrap();
+    review.apply(&Change::Send).unwrap();
+    assert_eq!(delivery(&review), [Delivery::Sent, Delivery::Seen, Delivery::Sent]);
+    assert_eq!(review.drafts(), 0);
+    assert_eq!(review.sent().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(review.without_drafts(), review);
+    review.apply(&Change::Seen).unwrap();
+    assert_eq!(delivery(&review), [Delivery::Seen; 3]);
+    assert_eq!(review.sent().count(), 0);
+    // Nothing to send, nothing to have seen: nothing happens.
+    let before = review.clone();
+    review.apply(&Change::Send).unwrap();
+    review.apply(&Change::Seen).unwrap();
+    assert_eq!(review, before);
+}
+
+#[test]
+fn what_is_sent_is_said_after_what_the_agent_said_meanwhile() {
+    let mut review = Review::default();
+    review.apply(&comment("index", "node.a", Author::Reviewer, "First")).unwrap();
+    review.apply(&Change::Send).unwrap();
+    review.apply(&Change::Seen).unwrap();
+    // The reviewer writes more; the agent, who is not shown it, answers
+    // what it was sent.
+    review.apply(&Change::Reply { thread: 1, author: Author::Reviewer, text: "And more".into() }).unwrap();
+    review.apply(&Change::Reply { thread: 1, author: Author::Agent, text: "Done.".into() }).unwrap();
+    assert_eq!(review.thread(1).unwrap().turn(), Turn::Unsent);
+    review.apply(&Change::Send).unwrap();
+    let thread = review.thread(1).unwrap();
+    let said: Vec<_> = thread.messages.iter().map(|m| (m.text.as_str(), m.delivery)).collect();
+    assert_eq!(said, [("First", Delivery::Seen), ("Done.", Delivery::Seen), ("And more", Delivery::Sent)]);
+    // It is the agent that has something to answer.
+    assert_eq!(thread.turn(), Turn::Agent);
+    assert_eq!(review.sent().count(), 1);
 }
 
 #[test]
@@ -74,10 +141,14 @@ fn what_cannot_be_done_says_why_and_changes_nothing() {
 fn a_review_is_a_file_and_a_change_is_a_message() {
     let mut review = Review::default();
     review.apply(&comment("shop", "edge.shop.web->shop.api", Author::Reviewer, "Why HTTPS?")).unwrap();
+    review.apply(&Change::Reply { thread: 1, author: Author::Agent, text: "Because.".into() }).unwrap();
     let text = review.write();
     assert!(text.ends_with("}\n"));
     assert!(text.contains(r#""on": "edge.shop.web->shop.api""#), "{text}");
     assert!(text.contains(r#""state": "open""#) && text.contains(r#""author": "reviewer""#), "{text}");
+    // How far a thing has got is said only while it is on its way.
+    assert_eq!(text.matches("\"delivery\"").count(), 1);
+    assert!(text.contains(r#""delivery": "draft""#), "{text}");
     assert_eq!(Review::read(&text).unwrap(), review);
 
     // No file yet, or an empty one: nothing said.
@@ -96,18 +167,24 @@ fn a_review_is_a_file_and_a_change_is_a_message() {
 
     // What the viewer posts.
     let posted = r#"[{"do":"comment","view":"index","on":"node.a","about":"About","author":"agent","text":"Hi"},
-        {"do":"reply","thread":1,"author":"reviewer","text":"Yes"},{"do":"resolve","thread":1},{"do":"reopen","thread":1}]"#;
+        {"do":"reply","thread":1,"author":"reviewer","text":"Yes"},{"do":"resolve","thread":1},
+        {"do":"reopen","thread":1},{"do":"discard","thread":1},{"do":"send"},{"do":"seen"}]"#;
     let changes: Vec<Change> = serde_json::from_str(posted).unwrap();
     assert_eq!(changes[0], comment("index", "node.a", Author::Agent, "Hi"));
-    assert_eq!(
-        serde_json::from_str::<Vec<Change>>(&serde_json::to_string(&changes).unwrap()).unwrap(),
-        changes
-    );
-    // Whoever it says it is from, a server knows who sent it.
-    let by: Vec<Change> = changes.into_iter().map(|c| c.by(Author::Reviewer)).collect();
-    assert_eq!(by[0], comment("index", "node.a", Author::Reviewer, "Hi"));
-    assert_eq!(by[1], Change::Reply { thread: 1, author: Author::Reviewer, text: "Yes".into() });
-    assert_eq!(by[2], Change::Resolve { thread: 1 });
+    assert_eq!(changes[4..], [Change::Discard { thread: 1 }, Change::Send, Change::Seen]);
+    let again: Vec<Change> = serde_json::from_str(&serde_json::to_string(&changes).unwrap()).unwrap();
+    assert_eq!(again, changes);
+    // Whoever it says it is from, a server knows who sent it, and what
+    // is theirs to do.
+    let by = |author| -> Vec<Option<Change>> { changes.iter().cloned().map(|c| c.by(author)).collect() };
+    let reviewer = by(Author::Reviewer);
+    assert_eq!(reviewer[0], Some(comment("index", "node.a", Author::Reviewer, "Hi")));
+    assert_eq!(reviewer[1], Some(Change::Reply { thread: 1, author: Author::Reviewer, text: "Yes".into() }));
+    assert_eq!(reviewer[2..6], changes[2..6].iter().cloned().map(Some).collect::<Vec<_>>());
+    assert_eq!(reviewer[6], None);
+    let agent = by(Author::Agent);
+    assert_eq!(agent[1], Some(Change::Reply { thread: 1, author: Author::Agent, text: "Yes".into() }));
+    assert_eq!(agent[4..], [None, None, Some(Change::Seen)]);
 }
 
 #[test]
