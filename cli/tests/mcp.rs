@@ -419,7 +419,10 @@ fn says_what_differs_from_the_design_last_accepted() {
     // The reviewer accepts: news for a call that waits, once.
     reviewer(&dir, &[Change::Accept]);
     let (text, _) = tool(&mut server, "await_review", json!({}));
-    assert!(text.starts_with("The reviewer accepted the design as it stands."), "{text}");
+    assert_eq!(
+        text,
+        "The reviewer accepted the design as it stands. What you change from here is shown to them against it.\n\nNothing is asked of you. Call await_review again if the review goes on."
+    );
     assert!(tool(&mut server, "await_review", json!({})).0.starts_with("The reviewer has sent nothing"));
 
     // What is kept there is not a design: said, and the rest still answers.

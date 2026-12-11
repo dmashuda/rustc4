@@ -465,15 +465,21 @@ impl Server {
         // Told and marked as told in one writing of the file, so nothing
         // sent in between is marked without having been told.
         let taken = review::update(&self.review, |review| {
+            // What to do next depends on whether anything was said: news
+            // alone, that the design was accepted, asks for nothing.
+            let threads = review.sent().next().is_some();
             let sent = c4_query::sent(model, review);
             if sent.is_some() {
                 review.apply(&Change::Seen)?;
             }
-            Ok(sent)
+            Ok(sent.map(|sent| (sent, threads)))
         });
         let answer = match taken {
-            Ok(Some(sent)) => Ok(format!(
+            Ok(Some((sent, true))) => Ok(format!(
                 "{sent}\n\nFor each thread, change the model, then reply in it saying what you changed, or why not. When every one is answered, call await_review again."
+            )),
+            Ok(Some((sent, false))) => Ok(format!(
+                "{sent}\n\nNothing is asked of you. Call await_review again if the review goes on."
             )),
             Ok(None) if waited >= call.limit => Ok(format!(
                 "The reviewer has sent nothing in {}. Call await_review again to keep waiting.",
