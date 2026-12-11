@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use c4_model::{Model, Relation, TreeKind, plural};
 
-pub use review::{comments, subject};
+pub use review::{comments, sent, subject};
 
 /// Which way to follow relationships from an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

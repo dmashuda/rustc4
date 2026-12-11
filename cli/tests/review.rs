@@ -22,11 +22,11 @@ fn changes_are_made_to_the_file_as_it_is_now() {
         text: text.into(),
     };
     let (_, threads) = change(&file, &[comment(Author::Reviewer, "One")]).unwrap();
-    assert_eq!(threads, [1]);
+    assert_eq!(threads, [Some(1)]);
     // Someone else adds to it in between.
     let (review, threads) =
         change(&file, &[comment(Author::Agent, "Two"), Change::Resolve { thread: 1 }]).unwrap();
-    assert_eq!(threads, [2, 1]);
+    assert_eq!(threads, [Some(2), Some(1)]);
     assert_eq!(read(&file).unwrap(), review);
     assert_eq!(text(&file).unwrap(), review.write());
     assert!(!file.with_extension("json.tmp").exists());

@@ -76,6 +76,12 @@ assert.deepEqual(JSON.parse(reviewed.takeChanges()), [
   { do: "comment", view: "index", on: "node.shop", about: "Shop", author: "reviewer", text: "Too big?" },
 ]);
 assert.equal(reviewed.takeChanges(), "[]");
+// What is written waits to be sent.
+assert.equal(screen.pins[0].turn, "unsent");
+assert.deepEqual([screen.send.detail, screen.send.enabled], ["1", true]);
+screen = JSON.parse(reviewed.tap("send"));
+assert.equal(screen.send.enabled, false);
+assert.equal(reviewed.takeChanges(), '[{"do":"send"}]');
 const kept = {
   threads: [
     {
@@ -92,7 +98,7 @@ const kept = {
   ],
 };
 screen = JSON.parse(reviewed.setReview(JSON.stringify(kept)));
-assert.equal(screen.pins[0].waitsFor, "reviewer");
+assert.equal(screen.pins[0].turn, "reviewer");
 assert.equal(screen.details.discussion.threads[0].messages.length, 2);
 
 // Sources that are not JSON are no sources.

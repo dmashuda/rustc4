@@ -235,17 +235,27 @@ claude mcp add design -- /path/to/rustc4 mcp /path/to/designs/checkout    # the 
 
 Click a box or a line and type what should change there, or **Comments**
 for the view as a whole (something is missing, it shows too much). Each
-comment starts a thread, and a pin on the diagram marks where. The
-assistant reads the threads, changes the files, which the page redraws as
-they are saved, and answers in the thread; it can start one of its own, to
-ask you something. A pin is orange when it is your turn. **Resolve** a
-thread once it is settled: it leaves the diagram and is kept.
+comment starts a thread, and a pin on the diagram marks where. What you
+write is yours until you press **Send**: go round the whole design, then
+send it all at once. The assistant, which has been waiting for that, reads
+the threads, changes the files, which the page redraws as they are saved,
+and answers in each thread; it can start one of its own, to ask you
+something. A pin is dashed while what is in it is not sent, and orange when
+it is your turn. **Resolve** a thread once it is settled: it leaves the
+diagram and is kept.
 
 | Tool | Does |
 | --- | --- |
-| `comments` | What has been said, thread by thread: on which box, line or view, and whose turn it is |
+| `await_review` | Waits until you press Send, then gives what you sent: each thread with something new in it |
+| `comments` | Everything said, thread by thread: on which box, line or view, and whose turn it is |
 | `reply` | Answers in a thread: what was changed for it, or why not |
 | `comment` | Starts a thread on a view, or on a box or a line of one, for you to answer |
+
+An assistant that has proposed a design calls `await_review` and stays
+there until you send: nothing has to be typed to it in between. A client
+that asks to be told how a call is going is, every few seconds, so that it
+keeps the call open; where it does not ask, the call returns after 25
+minutes with nothing, to be made again.
 
 What is said is kept in one file beside the model: `rustc4-review.json` in
 a directory, `shop.review.json` for `shop.c4`. Commit it as a record of why

@@ -3,7 +3,7 @@
 //! line of a view means to comment on.
 
 use c4_model::{Model, plural};
-use c4_review::{Author, Review, Subject, Thread, called};
+use c4_review::{Author, Delivery, Review, Subject, Thread, Turn, called};
 
 use crate::{listed, views};
 
@@ -28,27 +28,47 @@ fn place(thread: &Thread, attached: bool) -> String {
 }
 
 /// A thread: where it is and whose turn, then each thing said, by whom.
+/// What was sent and has not been given to the agent yet says it is new.
 fn thread_lines(thread: &Thread, attached: bool) -> String {
-    let turn = match thread.waits_for() {
-        Some(author) => format!("Waiting for {}.", who(author)),
-        None => "Resolved.".to_string(),
+    let turn = match thread.turn() {
+        Turn::Reviewer | Turn::Unsent => format!("Waiting for {}.", who(Author::Reviewer)),
+        Turn::Agent => format!("Waiting for {}.", who(Author::Agent)),
+        Turn::Resolved => "Resolved.".to_string(),
     };
     let mut out = format!("#{}, {}. {turn}", thread.id, place(thread, attached));
     for message in &thread.messages {
+        let new = if message.delivery == Delivery::Sent { " (new)" } else { "" };
         // What runs over several lines stays under who said it.
-        out.push_str(&format!("\n  {}: {}", message.author.word(), message.text.replace('\n', "\n    ")));
+        let said = message.text.replace('\n', "\n    ");
+        out.push_str(&format!("\n  {}{new}: {said}", message.author.word()));
     }
     out
 }
 
+/// That the reviewer has written things and not sent them, if so: they
+/// are not shown until they are.
+fn unsent(review: &Review) -> Option<String> {
+    let drafts = review.drafts();
+    (drafts > 0).then(|| {
+        format!(
+            "The reviewer has written {} and not sent {} yet.",
+            plural(drafts, "more comment", "more comments"),
+            if drafts == 1 { "it" } else { "them" }
+        )
+    })
+}
+
 /// What has been said in the review: the open threads, and with `all` the
-/// resolved ones too.
+/// resolved ones too. Not what the reviewer has written and not sent.
 pub fn comments(model: &Model, review: &Review, all: bool) -> String {
+    let unsent = unsent(review);
+    let review = review.without_drafts();
     if review.threads.is_empty() {
-        return "Nothing has been said in the review yet.".into();
+        let nothing = "Nothing has been said in the review yet.".to_string();
+        return unsent.map_or(nothing.clone(), |unsent| format!("{nothing} {unsent}"));
     }
-    let waiting = |author| review.threads.iter().filter(|t| t.waits_for() == Some(author)).count();
-    let (agent, reviewer) = (waiting(Author::Agent), waiting(Author::Reviewer));
+    let waiting = |turn| review.threads.iter().filter(|t| t.turn() == turn).count();
+    let (agent, reviewer) = (waiting(Turn::Agent), waiting(Turn::Reviewer));
     let resolved = review.threads.len() - agent - reviewer;
     let mut out = match agent + reviewer {
         0 => "No thread is open.".to_string(),
@@ -61,6 +81,9 @@ pub fn comments(model: &Model, review: &Review, all: bool) -> String {
         let hidden = if all { "" } else { " (not listed: ask for all)" };
         out.push_str(&format!(" {resolved} resolved{hidden}."));
     }
+    if let Some(unsent) = unsent {
+        out.push_str(&format!(" {unsent}"));
+    }
     let unattached = review.unattached(model);
     let shown = review.threads.iter().filter(|t| all || t.is_open());
     let threads: Vec<String> = shown.map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
@@ -69,6 +92,26 @@ pub fn comments(model: &Model, review: &Review, all: bool) -> String {
         out.push_str(&threads.join("\n"));
     }
     out
+}
+
+/// What the reviewer has sent and the agent has not been given yet: each
+/// thread any of it is in, whole, with what is new marked. `None` when
+/// there is nothing.
+pub fn sent(model: &Model, review: &Review) -> Option<String> {
+    let review = review.without_drafts();
+    let threads: Vec<&Thread> = review.sent().collect();
+    if threads.is_empty() {
+        return None;
+    }
+    let new = threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Sent).count();
+    let unattached = review.unattached(model);
+    let lines: Vec<String> = threads.iter().map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
+    Some(format!(
+        "The reviewer sent {} in {}:\n\n{}",
+        plural(new, "comment", "comments"),
+        plural(threads.len(), "thread", "threads"),
+        lines.join("\n")
+    ))
 }
 
 /// What a comment is to be on, and what the view calls it. `on` names a

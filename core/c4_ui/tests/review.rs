@@ -24,21 +24,30 @@ fn review(ui: &C4Ui) -> &Review {
     &ui.review.as_ref().unwrap().said
 }
 
-/// What the threads of a panel say, who said it first.
+/// The threads of a panel: what each is called, where it stands, and how
+/// much was said in it.
 fn threads(details: &Details) -> Vec<(String, String, usize)> {
     let said = details.discussion.as_ref().unwrap().threads.iter();
     said.map(|t| (t.title.clone(), t.status.clone(), t.messages.len())).collect()
+}
+
+/// What the agent says, as the review kept elsewhere comes back with it.
+fn agent(ui: &mut C4Ui, change: Change) -> Screen {
+    let mut kept = review(ui).clone();
+    kept.apply(&change).unwrap();
+    ui.set_review(&kept.write())
 }
 
 #[test]
 fn nothing_of_a_review_shows_until_there_is_one() {
     let mut plain = C4Ui::new(vec![Source { name: "m.c4".into(), text: MODEL.into() }], false);
     let screen = plain.tap("node.a");
-    assert!(screen.review.is_none() && screen.pins.is_empty());
+    assert!(screen.review.is_none() && screen.send.is_none() && screen.pins.is_empty());
     assert!(screen.details.unwrap().discussion.is_none());
     // Nor does anything of it do anything.
     assert!(plain.tap("review").details.is_some());
     plain.say("comment", "Hello");
+    plain.tap("send");
     assert!(plain.take_changes().is_empty() && plain.screen().pins.is_empty());
     assert_eq!(plain.tap("canvas").selected, "");
     assert!(plain.tap("review").details.is_none());
@@ -51,6 +60,12 @@ fn nothing_of_a_review_shows_until_there_is_one() {
     );
     assert_eq!(button.hint, "Comment on this view as a whole");
     assert!(screen.pins.is_empty());
+    let send = screen.send.unwrap();
+    assert_eq!(
+        (send.id.as_str(), send.text.as_str(), send.detail.as_str(), send.enabled),
+        ("send", "Send", "", false)
+    );
+    assert_eq!(send.hint, "Nothing to send: what you write waits here until you send it");
 }
 
 #[test]
@@ -74,15 +89,18 @@ fn a_comment_is_on_what_is_selected_and_is_passed_on() {
     let thread = &screen.details.as_ref().unwrap().discussion.as_ref().unwrap().threads[0];
     assert_eq!(
         (thread.id.as_str(), thread.title.as_str(), thread.status.as_str()),
-        ("thread.1", "#1", "Waiting for the agent")
+        ("thread.1", "#1", "Not sent yet")
     );
-    assert_eq!(thread.waits_for, Some(Author::Agent));
-    assert_eq!((thread.messages[0].who.as_str(), thread.messages[0].author), ("You", Author::Reviewer));
+    assert_eq!(thread.turn, Turn::Unsent);
+    let first = &thread.messages[0];
+    assert_eq!((first.who.as_str(), first.author), ("You", Author::Reviewer));
+    assert_eq!((first.delivery, first.note.as_str()), (Delivery::Draft, "not sent yet"));
     // What was said is Markdown.
-    let Block::Paragraph { spans } = &thread.messages[0].text[0] else { panic!("a paragraph") };
+    let Block::Paragraph { spans } = &first.text[0] else { panic!("a paragraph") };
     assert!(matches!(&spans[1], Span::Strong { .. }), "{spans:?}");
     assert_eq!(thread.reply.as_ref().unwrap().id, "reply.1");
-    assert_eq!(thread.actions[0].id, "resolve.1");
+    let actions: Vec<_> = thread.actions.iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(actions, ["discard.1", "resolve.1"]);
     let changes = ui.take_changes();
     assert_eq!(
         changes,
@@ -126,6 +144,58 @@ fn a_comment_is_on_what_is_selected_and_is_passed_on() {
 }
 
 #[test]
+fn what_is_written_waits_until_it_is_sent() {
+    let mut ui = ui();
+    ui.tap("node.a");
+    ui.say("comment", "One");
+    ui.tap("node.b");
+    let screen = ui.say("comment", "Two");
+    let send = screen.send.unwrap();
+    assert_eq!((send.detail.as_str(), send.enabled), ("2", true));
+    assert_eq!(send.hint, "Send 2 comments to the agent");
+    assert!(screen.pins.iter().all(|p| p.turn == Turn::Unsent));
+    assert_eq!(screen.pins[0].hint, "1 comment thread, not sent yet");
+
+    // One taken back: the thread it was all of goes with it.
+    let screen = ui.tap("discard.2");
+    assert!(screen.details.unwrap().discussion.unwrap().threads.is_empty());
+    assert_eq!(screen.send.unwrap().hint, "Send 1 comment to the agent");
+    assert_eq!(screen.pins.len(), 1);
+
+    let screen = ui.tap("send");
+    assert!(!screen.send.unwrap().enabled);
+    assert_eq!(screen.pins[0].turn, Turn::Agent);
+    let thread = &ui.tap("node.a").details.unwrap().discussion.unwrap().threads[0];
+    assert_eq!((thread.status.as_str(), thread.turn), ("Sent, not read yet", Turn::Agent));
+    assert_eq!(
+        (thread.messages[0].delivery, thread.messages[0].note.as_str()),
+        (Delivery::Sent, "sent, not read yet")
+    );
+    // Nothing left to take back.
+    assert_eq!(thread.actions.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["resolve.1"]);
+    assert_eq!(ui.take_changes()[2..], [Change::Discard { thread: 2 }, Change::Send]);
+    // With nothing to send, sending is nothing.
+    ui.tap("send");
+    assert!(ui.take_changes().is_empty());
+
+    // The agent has it, and answers; a reply to that waits to be sent too.
+    let screen = agent(&mut ui, Change::Seen);
+    let thread = &screen.details.unwrap().discussion.unwrap().threads[0];
+    assert_eq!((thread.status.as_str(), thread.messages[0].note.as_str()), ("Waiting for the agent", ""));
+    agent(&mut ui, Change::Reply { thread: 1, author: Author::Agent, text: "Done".into() });
+    let screen = ui.say("reply.1", "Not quite");
+    let thread = &screen.details.as_ref().unwrap().discussion.as_ref().unwrap().threads[0];
+    assert_eq!((thread.status.as_str(), thread.messages.len()), ("Not sent yet", 3));
+    assert_eq!(thread.actions[0].id, "discard.1");
+    // Taken back, the thread is the agent's answer again.
+    let screen = ui.tap("discard.1");
+    assert_eq!(
+        threads(screen.details.as_ref().unwrap()),
+        [("#1".to_string(), "Waiting for you".to_string(), 2)]
+    );
+}
+
+#[test]
 fn pins_are_where_the_open_threads_are() {
     let mut ui = ui();
     ui.tap("node.b");
@@ -135,7 +205,7 @@ fn pins_are_where_the_open_threads_are() {
     ui.say("comment", "Three");
     ui.tap("review");
     ui.say("comment", "On the view: no pin");
-    let screen = ui.screen();
+    let screen = ui.tap("send");
     let diagram = screen.diagram.as_ref().unwrap();
     let (node, edge) = (diagram.nodes.iter().find(|n| n.id == "b").unwrap(), &diagram.edges[0]);
     let pins: Vec<_> = screen.pins.iter().map(|p| (p.id.as_str(), p.text.as_str(), p.x, p.y)).collect();
@@ -144,18 +214,20 @@ fn pins_are_where_the_open_threads_are() {
         [("node.b", "2", node.x + node.width, node.y), ("edge.a->b", "1", edge.middle().x, edge.middle().y)]
     );
     assert_eq!(screen.pins[0].hint, "2 comment threads, waiting for the agent");
-    assert_eq!(screen.pins[0].waits_for, Author::Agent);
+    assert_eq!(screen.pins[0].turn, Turn::Agent);
     let button = screen.review.unwrap();
     assert_eq!((button.detail.as_str(), button.hint.as_str()), ("4", "4 open threads, none waiting for you"));
 
     // The agent answers one: the reviewer's turn there, and so the pin's.
-    let mut kept = review(&ui).clone();
-    kept.apply(&Change::Reply { thread: 2, author: Author::Agent, text: "Done".into() }).unwrap();
-    let screen = ui.set_review(&kept.write());
-    assert_eq!(screen.pins[0].waits_for, Author::Reviewer);
+    let screen = agent(&mut ui, Change::Reply { thread: 2, author: Author::Agent, text: "Done".into() });
+    assert_eq!(screen.pins[0].turn, Turn::Reviewer);
     assert_eq!(screen.pins[0].hint, "2 comment threads, waiting for you");
     assert_eq!(screen.pins[1].hint, "1 comment thread, waiting for the agent");
     assert_eq!(screen.review.unwrap().hint, "4 open threads, 1 waiting for you");
+    // Something written there and not sent does not hide that.
+    ui.tap("node.b");
+    assert_eq!(ui.say("reply.1", "More").pins[0].turn, Turn::Reviewer);
+    ui.tap("discard.1");
 
     // A pin is in the view its thread was made in, and gone when resolved.
     assert!(ui.tap("view.inside").pins.is_empty());
@@ -171,10 +243,11 @@ fn a_thread_is_answered_resolved_and_opened_again() {
     let mut ui = ui();
     ui.tap("node.a");
     ui.say("comment", "First");
-    let screen = ui.say("reply.1", "And another thing");
+    ui.say("reply.1", "And another thing");
+    let screen = ui.tap("send");
     assert_eq!(
         threads(screen.details.as_ref().unwrap()),
-        [("#1".to_string(), "Waiting for the agent".to_string(), 2)]
+        [("#1".to_string(), "Sent, not read yet".to_string(), 2)]
     );
 
     let screen = ui.tap("resolve.1");
@@ -191,24 +264,25 @@ fn a_thread_is_answered_resolved_and_opened_again() {
     let discussion = ui.tap("resolved").details.unwrap().discussion.unwrap();
     assert!(discussion.resolved.unwrap().selected);
     let thread = &discussion.threads[0];
-    assert_eq!((thread.status.as_str(), thread.waits_for), ("Resolved", None));
+    assert_eq!((thread.status.as_str(), thread.turn), ("Resolved", Turn::Resolved));
     assert!(thread.reply.is_none());
     assert_eq!((thread.actions[0].id.as_str(), thread.actions[0].text.as_str()), ("reopen.1", "Reopen"));
 
     let screen = ui.tap("reopen.1");
-    assert_eq!(threads(screen.details.as_ref().unwrap())[0].1, "Waiting for the agent");
+    assert_eq!(threads(screen.details.as_ref().unwrap())[0].1, "Sent, not read yet");
     assert_eq!(
         ui.take_changes()[1..],
         [
             Change::Reply { thread: 1, author: Author::Reviewer, text: "And another thing".into() },
+            Change::Send,
             Change::Resolve { thread: 1 },
             Change::Reopen { thread: 1 }
         ]
     );
     // What is not a thread: nothing.
-    ui.tap("resolve.x");
-    ui.tap("resolve.7");
-    ui.tap("thread.7");
+    for nothing in ["resolve.x", "resolve.7", "thread.7", "discard.7", "discard.x"] {
+        ui.tap(nothing);
+    }
     assert!(ui.take_changes().is_empty());
 }
 
@@ -220,21 +294,27 @@ fn the_panel_about_a_view_says_where_the_rest_is() {
     ui.tap("view.inside");
     ui.tap("node.b.inner");
     ui.say("comment", "About orders");
+    ui.tap("send");
+    ui.tap("node.a");
+    ui.say("comment", "About the storefront");
     let panel = ui.tap("review").details.unwrap();
     let rows: Vec<_> = panel
         .sections
         .iter()
         .flat_map(|s| {
-            s.rows.iter().map(|r| {
-                (s.title.as_str(), r.id.as_str(), r.text.as_str(), r.detail.as_str(), r.hint.as_str())
-            })
+            let row = |r: &Item| (r.id.clone(), r.text.clone(), r.detail.clone(), r.hint.clone());
+            s.rows.iter().map(move |r| (s.title.as_str(), row(r)))
         })
         .collect();
+    let row = |id: &str, text: &str, detail: &str, hint: &str| {
+        (id.to_string(), text.to_string(), detail.to_string(), hint.to_string())
+    };
     assert_eq!(
         rows,
         [
-            ("On this diagram", "thread.2", "Orders", "Waiting for the agent", "About orders"),
-            ("In other views", "thread.1", "API", "Landscape · Waiting for the agent", "About the API"),
+            ("On this diagram", row("thread.2", "Orders", "Sent, not read yet", "About orders")),
+            ("On this diagram", row("thread.3", "Storefront", "Not sent yet", "About the storefront")),
+            ("In other views", row("thread.1", "API", "Landscape · Sent, not read yet", "About the API")),
         ]
     );
 
@@ -249,6 +329,11 @@ fn the_panel_about_a_view_says_where_the_rest_is() {
     let screen = ui.tap("view.index");
     assert_eq!(screen.selected, "review");
     assert_eq!(screen.details.unwrap().title, "Landscape");
+    // One on a view as a whole is called by the view alone.
+    ui.say("comment", "About the landscape");
+    let panel = ui.tap("view.inside").details.unwrap();
+    let other = &panel.sections.iter().find(|s| s.title == "In other views").unwrap().rows;
+    assert_eq!((other[1].text.as_str(), other[1].detail.as_str()), ("Landscape", "Not sent yet"));
 }
 
 #[test]
@@ -261,6 +346,7 @@ fn a_thread_with_nowhere_to_be_is_kept_with_the_view() {
     ui.tap("view.inside");
     ui.tap("review");
     ui.say("comment", "About the inside");
+    ui.tap("send");
     ui.take_changes();
 
     // The storefront is renamed, and the view of the inside removed.
@@ -277,16 +363,13 @@ fn a_thread_with_nowhere_to_be_is_kept_with_the_view() {
     assert_eq!(screen.selected, "review");
     let panel = screen.details.unwrap();
     assert!(panel.sections.is_empty());
+    let sent = "Sent, not read yet".to_string();
     assert_eq!(
         threads(&panel),
         [
-            ("#1 · was on “Storefront” in “Landscape”".to_string(), "Waiting for the agent".to_string(), 1),
-            (
-                "#2 · was on “Storefront → API” in “Landscape”".to_string(),
-                "Waiting for the agent".to_string(),
-                1
-            ),
-            ("#3 · was on “inside”, which is gone".to_string(), "Waiting for the agent".to_string(), 1),
+            ("#1 · was on “Storefront” in “Landscape”".to_string(), sent.clone(), 1),
+            ("#2 · was on “Storefront → API” in “Landscape”".to_string(), sent.clone(), 1),
+            ("#3 · was on “inside”, which is gone".to_string(), sent, 1),
         ]
     );
     // Going to one opens that panel, wherever it was asked from.
@@ -335,11 +418,13 @@ fn the_screen_crosses_as_json_with_its_review() {
     ui.tap("node.a");
     let screen = serde_json::to_value(ui.say("comment", "Hello")).unwrap();
     assert_eq!(screen["pins"][0]["id"], "node.a");
-    assert_eq!(screen["pins"][0]["waitsFor"], "agent");
+    assert_eq!(screen["pins"][0]["turn"], "unsent");
     assert_eq!(screen["review"]["detail"], "1");
+    assert_eq!(screen["send"]["detail"], "1");
     let thread = &screen["details"]["discussion"]["threads"][0];
-    assert_eq!(thread["waitsFor"], "agent");
+    assert_eq!(thread["turn"], "unsent");
     assert_eq!(thread["messages"][0]["author"], "reviewer");
+    assert_eq!(thread["messages"][0]["delivery"], "draft");
     assert_eq!(thread["reply"]["placeholder"], "Reply…");
     assert_eq!(screen["details"]["discussion"]["compose"]["send"], "Comment");
 }

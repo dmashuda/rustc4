@@ -32,16 +32,31 @@ pub(crate) fn read(file: &Path) -> Result<Review, String> {
     Review::read(&text(file)?).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-/// Does these things to the review as the file has it now, all or none,
-/// and writes it back. Returns it, with the thread each was done to.
-pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<u32>), String> {
-    let mut review = read(file)?;
-    let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<u32>, String>>()?;
-    // Whole or not at all: a reader never finds half of it.
-    let fresh = file.with_extension("json.tmp");
-    let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
-    written.map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok((review, threads))
+/// Does something to the review as the file has it now, and writes it
+/// back if that could be done. Returns what doing it gave.
+pub(crate) fn update<T>(
+    file: &Path,
+    change: impl FnOnce(&mut Review) -> Result<T, String>,
+) -> Result<T, String> {
+    let before = read(file)?;
+    let mut review = before.clone();
+    let done = change(&mut review)?;
+    if review != before {
+        // Whole or not at all: a reader never finds half of it.
+        let fresh = file.with_extension("json.tmp");
+        let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
+        written.map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(done)
+}
+
+/// Does these things to the review as the file has it now, all or none.
+/// Returns it, with the thread each was done to, if it was to one.
+pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), String> {
+    update(file, |review| {
+        let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<_>, String>>()?;
+        Ok((review.clone(), threads))
+    })
 }
 
 #[cfg(test)]
