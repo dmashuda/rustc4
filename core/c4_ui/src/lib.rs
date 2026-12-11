@@ -38,6 +38,8 @@
 //! | `resolved` | shows the resolved threads of what is selected, or hides them |
 //! | `discard.<n>` | takes back what was written in a thread and not sent |
 //! | `send` | sends everything written and not sent to the agent |
+//! | `changes` | hides what differs from the design last accepted, or shows it again |
+//! | `accept` | accepts the design as it stands: what changes after is shown against it |
 //! | `notice.close` | takes away the notice that something was not kept |
 //!
 //! and [`C4Ui::say`] takes what was typed, with the id of where:
@@ -47,6 +49,7 @@
 //! | `comment` | starts a thread on what is selected |
 //! | `reply.<n>` | adds to a thread |
 
+mod compare;
 mod review;
 mod text;
 
@@ -247,6 +250,13 @@ pub struct Screen {
     /// many things, and it is not enabled when there are none. `None`
     /// unless it is being reviewed.
     pub send: Option<Item>,
+    /// Shows or hides what differs from the design last accepted;
+    /// `selected` while it shows, and `detail` is how much differs in this
+    /// view. `None` when nothing differs anywhere.
+    pub changes: Option<Item>,
+    /// Accepts the design as it stands; not enabled when it is as it was
+    /// accepted. `None` unless there is a design to compare with.
+    pub accept: Option<Item>,
     /// Something to tell the reviewer over everything else: what they did
     /// was not kept, and why. Tapping it takes it away. `None` for
     /// nothing.
@@ -323,6 +333,7 @@ impl C4Ui {
                 .or_else(|| model.views.first().map(|v| v.id.clone()))
                 .unwrap_or_default();
         }
+        self.compare_all();
         self.layout();
         self.drop_stale_selection();
         self.review_changed();
@@ -333,7 +344,11 @@ impl C4Ui {
         let view = model.compute_view(&self.view);
         self.has_legend = view.as_ref().is_some_and(c4_layout::has_legend);
         let options = c4_layout::Options { legend: self.legend };
-        self.diagram = view.map(|view| c4_layout::layout_with(&view, &model.colors, options));
+        // Beside what it was, where it is being compared and differs.
+        self.diagram = match self.compared() {
+            Some(compared) => Some(c4_layout::layout_compared(&compared, &model.colors, options)),
+            None => view.map(|view| c4_layout::layout_with(&view, &model.colors, options)),
+        };
     }
 
     fn drop_stale_selection(&mut self) {
@@ -420,7 +435,9 @@ impl C4Ui {
                 }
             }
             Some(("edge", edge)) => {
-                if self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == edge)) {
+                // One of the view as it is: not one put back to show it is gone.
+                let there = |e: &c4_layout::Edge| e.id == edge && compare::still_there(&e.mark);
+                if self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(there)) {
                     self.selected = Selection::Edge(edge.to_string());
                 }
             }
@@ -493,8 +510,9 @@ impl C4Ui {
             .views
             .iter()
             .map(|v| {
-                let mut item =
-                    Item::new(format!("view.{}", v.id), &v.title).hint(model.words(&v.description));
+                let mut item = Item::new(format!("view.{}", v.id), &v.title)
+                    .hint(model.words(&v.description))
+                    .detail(self.view_change(&v.id));
                 item.selected = v.id == self.view;
                 item
             })
@@ -520,6 +538,8 @@ impl C4Ui {
             pins: self.pins(),
             review: self.review_item(),
             send: self.send_item(),
+            changes: self.changes_item(),
+            accept: self.accept_item(),
             notice: self.notice_item(),
             details: self.details(),
             exports: self.exports(),

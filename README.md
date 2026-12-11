@@ -246,8 +246,9 @@ diagram and is kept.
 
 | Tool | Does |
 | --- | --- |
-| `await_review` | Waits until you press Send, then gives what you sent: each thread with something new in it |
+| `await_review` | Waits until you press Send or Accept, then gives what you sent: each thread with something new in it |
 | `comments` | Everything said, thread by thread: on which box, line or view, and whose turn it is |
+| `changes` | What differs from the design you last accepted: each thing added, changed or gone, once, with the views that show it |
 | `reply` | Answers in a thread: what was changed for it, or why not |
 | `comment` | Starts a thread on a view, or on a box or a line of one, for you to answer |
 
@@ -257,6 +258,16 @@ that asks to be told how a call is going is, every few seconds, so that it
 keeps the call open; where it does not ask, the call returns after 25
 minutes with nothing, to be made again.
 
+When the assistant changes a design you have looked at, the diagram shows
+what changed: a box or a line that was added is green, one that changed is
+amber, and one that was removed is still drawn where it was, faint, in a
+dashed red outline. Every view that is not as it was says so beside its
+name, and **Comments** lists what differs in the one showing. **Changes**
+takes the marks off, to see the design as it is. **Accept** says the design
+is right as it stands: the marks go, the assistant is told, and what it
+changes after that is shown against the design you accepted. Until you
+accept one, that is the design `serve --review` first showed.
+
 What is said is kept in one file beside the model: `rustc4-review.json` in
 a directory, `shop.review.json` for `shop.c4`. Commit it as a record of why
 the design is as it is, or leave it out. An empty file ending `.lock`
@@ -265,8 +276,11 @@ is, and out of what you commit. A thread is on a box or a line of
 one view, by its name there. Rename or remove that and the thread is kept:
 **Comments** lists it as having nowhere to be, until it is resolved.
 `rustc4 query designs/checkout -- comments` says the same as the tool.
+The design last accepted is kept beside it as a bundle, `rustc4-baseline.json`
+(`shop.baseline.json`), which anything here reads as a model: `rustc4 serve
+designs/checkout/rustc4-baseline.json` shows it.
 
-With `--review`, `serve` writes that file from what is posted to it. A
+With `--review`, `serve` writes those two files from what is posted to it. A
 browser can post only from the page `serve` itself shows: another site's
 page is refused. That keeps a web page from speaking for you, and is not a
 lock. Anything else that can reach the port, a script or `curl`, can post

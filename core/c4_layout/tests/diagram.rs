@@ -12,6 +12,7 @@ fn edge(path: &[(f64, f64)]) -> Edge {
         labels: Vec::new(),
         title: String::new(),
         navigate_to: None,
+        mark: None,
     }
 }
 

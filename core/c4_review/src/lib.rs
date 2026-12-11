@@ -20,7 +20,7 @@
 
 use std::collections::BTreeSet;
 
-use c4_model::{ComputedView, Model};
+use c4_model::{ComputedView, Model, Source};
 use serde::{Deserialize, Serialize};
 
 /// Who wrote something.
@@ -224,7 +224,17 @@ pub enum Change {
     Discard {
         thread: u32,
     },
-    /// The agent's: it has been given everything sent.
+    /// The reviewer's: the design is right as it stands. What changes
+    /// after is shown against it. Whoever keeps the design as it was
+    /// accepted does so; the review only has it to tell the agent.
+    /// `design` is the [`fingerprint`] of the design the reviewer was
+    /// looking at, for whoever keeps it to see that it is the one they
+    /// have: one changed since has not been looked at.
+    Accept {
+        #[serde(default)]
+        design: String,
+    },
+    /// The agent's: it has been given everything sent, and the news.
     Seen,
 }
 
@@ -233,7 +243,7 @@ impl Change {
     /// is already there.
     pub fn thread(&self) -> Option<u32> {
         match self {
-            Change::Comment { .. } | Change::Send | Change::Seen => None,
+            Change::Comment { .. } | Change::Send | Change::Accept { .. } | Change::Seen => None,
             Change::Reply { thread, .. }
             | Change::Resolve { thread }
             | Change::Reopen { thread }
@@ -251,10 +261,44 @@ impl Change {
             }
             Change::Reply { thread, text, .. } => Some(Change::Reply { thread, author, text }),
             other @ (Change::Resolve { .. } | Change::Reopen { .. }) => Some(other),
-            other @ (Change::Send | Change::Discard { .. }) => (author == Author::Reviewer).then_some(other),
+            other @ (Change::Send | Change::Discard { .. } | Change::Accept { .. }) => {
+                (author == Author::Reviewer).then_some(other)
+            }
             Change::Seen => (author == Author::Agent).then_some(Change::Seen),
         }
     }
+}
+
+/// A design, as a few letters that are the same for the same sources and
+/// as good as never the same for others: each source's name and text, in
+/// order. Nothing is kept of it anywhere; two who each have a design work
+/// it out and see whether they have the same one.
+pub fn fingerprint(sources: &[Source]) -> String {
+    // FNV-1a, 64 bits: the same on every target, which a hasher of the
+    // standard library's does not promise to be.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut take = |bytes: &[u8]| {
+        for byte in bytes {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for source in sources {
+        // With what no name or text has in it between them, so that where
+        // one ends and the next begins is part of what is hashed.
+        take(source.name.as_bytes());
+        take(&[0]);
+        take(source.text.as_bytes());
+        take(&[0]);
+    }
+    format!("{hash:016x}")
+}
+
+/// Something the agent is to be told that is not said in any thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum News {
+    /// The reviewer accepted the design as it stood.
+    Accepted,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +306,9 @@ pub struct Review {
     /// In the order they were started.
     #[serde(default)]
     pub threads: Vec<Thread>,
+    /// What the agent has not been told yet, each thing once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub news: Vec<News>,
 }
 
 impl Review {
@@ -357,8 +404,15 @@ impl Review {
                 self.deliver(Delivery::Draft, Delivery::Sent);
                 Ok(None)
             }
+            Change::Accept { .. } => {
+                if !self.news.contains(&News::Accepted) {
+                    self.news.push(News::Accepted);
+                }
+                Ok(None)
+            }
             Change::Seen => {
                 self.deliver(Delivery::Sent, Delivery::Seen);
+                self.news.clear();
                 Ok(None)
             }
         }

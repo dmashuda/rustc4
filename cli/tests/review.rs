@@ -49,6 +49,35 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     assert_eq!(text(&file).unwrap(), "{ oops");
 }
 
+#[test]
+fn the_design_last_accepted_is_kept_beside_the_review() {
+    let dir = crate::tests::scratch("review-accept");
+    assert_eq!(baseline_for(&dir.join("rustc4-review.json")), dir.join("rustc4-baseline.json"));
+    assert_eq!(baseline_for(&dir.join("shop.review.json")), dir.join("shop.baseline.json"));
+
+    let file = dir.join("shop.review.json");
+    assert_eq!(accepted(&file).unwrap().map(|s| s.len()), None);
+    let sources = vec![
+        Source { name: format!("{}/shop.c4", dir.display()), text: "model {}".into() },
+        Source { name: format!("{}/more/views.c4", dir.display()), text: "views {}".into() },
+    ];
+    // Kept as a bundle is: each by where it is among them.
+    let kept = accept(&file, &sources).unwrap();
+    let names: Vec<_> = kept.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["shop.c4", "more/views.c4"]);
+    let again = accepted(&file).unwrap().unwrap();
+    assert_eq!(again.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["model {}", "views {}"]);
+    // Nothing half written is left beside it.
+    assert!(
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+    );
+    // Anything rustc4 reads a bundle with reads it.
+    assert_eq!(crate::read_sources(&[dir.join("shop.baseline.json")]).unwrap().len(), 2);
+}
+
 /// As `serve` and `mcp` do, each from its own process: many writers at
 /// once, and nothing any of them wrote is lost.
 #[test]
@@ -114,4 +143,37 @@ fn a_lock_is_waited_for_and_gone_with_whoever_held_it() {
     let started = Instant::now();
     assert_eq!(change(&file, &[said()]).unwrap().1, [Some(2)]);
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_design_is_accepted_in_both_files_or_in_neither() {
+    let dir = crate::tests::scratch("review-accepting");
+    let file = dir.join("rustc4-review.json");
+    let design =
+        |title: &str| vec![Source { name: "m.c4".into(), text: format!("model {{ a = system '{title}' }}") }];
+    let texts = |kept: &[Source]| kept.iter().map(|s| s.text.clone()).collect::<Vec<_>>();
+    let half_written = || {
+        let beside = std::fs::read_dir(&dir).unwrap().flatten();
+        beside.filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).count()
+    };
+    accept(&file, &design("Before")).unwrap();
+    let accepting = Change::Accept { design: "any".into() };
+
+    // With something that cannot be done: the design is as it was, the
+    // agent is told of nothing, and nothing is left half written.
+    let failed =
+        change_accepting(&file, &[accepting.clone(), Change::Resolve { thread: 9 }], &design("After"));
+    assert_eq!(
+        failed.unwrap_err(),
+        Failed::Refused("There is no thread 9: nobody has commented yet.".into())
+    );
+    assert_eq!(texts(&accepted(&file).unwrap().unwrap()), texts(&design("Before")));
+    assert_eq!((read(&file).unwrap(), half_written()), (Review::default(), 0));
+
+    // Alone: both.
+    let (review, kept) = change_accepting(&file, &[accepting], &design("After")).unwrap();
+    assert_eq!(texts(&kept), texts(&design("After")));
+    assert_eq!(texts(&accepted(&file).unwrap().unwrap()), texts(&design("After")));
+    assert_eq!((read(&file).unwrap(), half_written()), (review.clone(), 0));
+    assert_eq!(review.news, [c4_review::News::Accepted]);
 }

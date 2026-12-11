@@ -30,6 +30,8 @@ pub(crate) struct Reviewing {
     /// What was done here and has not been taken yet.
     outbox: Vec<Change>,
     show_resolved: bool,
+    /// The design last accepted, to show what differs from it.
+    pub(crate) against: crate::compare::Baseline,
     /// What to tell the reviewer that is not in any thread: that
     /// something they did was not kept. Empty for nothing.
     notice: String,
@@ -273,13 +275,13 @@ impl C4Ui {
             }
             // With nothing written, there is nothing to tell anyone.
             None if id == "send" && drafts > 0 => self.change(Change::Send),
-            _ => {}
+            _ => self.tap_compare(id),
         }
     }
 
     /// Does something to the review here, and remembers it for whoever
     /// keeps the review. What cannot be done is not passed on.
-    fn change(&mut self, change: Change) {
+    pub(crate) fn change(&mut self, change: Change) {
         let Some(reviewing) = &mut self.review else { return };
         // Not to a thread that is known by a number of this's own making.
         if change.thread().is_some_and(|thread| reviewing.unkept.contains(&thread)) {
@@ -371,7 +373,10 @@ impl C4Ui {
     pub(crate) fn pins(&self) -> Vec<Pin> {
         let (Some(reviewing), Some(diagram)) = (&self.review, &self.diagram) else { return Vec::new() };
         let mut pins: Vec<Pin> = Vec::new();
-        for thread in reviewing.said.threads.iter().filter(|t| t.view == self.view && t.is_open()) {
+        // Those on what the view still shows: one on something that is
+        // only put back to show it is gone has nowhere to be.
+        let here = |t: &&Thread| t.view == self.view && t.is_open() && !reviewing.unattached.contains(&t.id);
+        for thread in reviewing.said.threads.iter().filter(here) {
             let Some((x, y)) = pin_point(diagram, &thread.on) else { continue };
             let (id, turn) = (thread.on.id(), thread.turn());
             match pins.iter_mut().find(|p| p.id == id) {
@@ -455,7 +460,9 @@ impl C4Ui {
     /// What is said about the thing selected, and somewhere to say more.
     pub(crate) fn discussion(&self) -> Option<Discussion> {
         let reviewing = self.review.as_ref()?;
-        let on = self.subject()?;
+        // Only on what the view shows: something selected from a list,
+        // or put back to show it is gone, is not there to comment on.
+        let on = self.subject().filter(|on| self.shows(on))?;
         // Those on what is selected; and with the view, those with nowhere
         // to be, whatever view they were made in.
         let here = |t: &&Thread| match self.unattached(t) {
@@ -528,6 +535,7 @@ impl C4Ui {
         if !other.is_empty() {
             sections.push(Section { title: "In other views".into(), rows: other });
         }
+        sections.extend(self.changed_sections());
         Some(Details {
             title: view.title.clone(),
             subtitle: format!("view · {}", view.id),

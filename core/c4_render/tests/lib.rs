@@ -215,3 +215,57 @@ fn a_frame_is_drawn_over_the_lines_down_and_under_the_steps() {
             && drawn.contains(">else</text>")
     );
 }
+
+#[test]
+fn what_differs_from_what_it_was_is_marked() {
+    let model = |text: &str| load(&[Source { name: "t.c4".into(), text: text.into() }]).model;
+    let before = model(
+        "specification { element box } model { a = box 'A'; old = box 'Old'; a -> old 'asks' }
+         views { view index { include * } }",
+    );
+    let now = model(
+        "specification { element box } model { a = box 'A2'; new = box 'New'; a -> new 'tells' }
+         views { view index { include * } }",
+    );
+    let compared = now.compare_view(&before, "index").unwrap();
+    let diagram = c4_layout::layout_compared(&compared, &now.colors, c4_layout::Options::default());
+    let svg = svg(&diagram, &SvgOptions::default());
+    // Which way each differs is said for a page to style, and what is
+    // gone is faint.
+    assert!(svg.contains(r#"<g class="node" data-id="new" data-kind="box" data-delta="added">"#), "{svg}");
+    assert!(svg.contains(r#"<g class="node" data-id="a" data-kind="box" data-delta="changed">"#), "{svg}");
+    assert!(
+        svg.contains(r#"<g class="node" data-id="old" data-kind="box" data-delta="removed" opacity="0.45">"#),
+        "{svg}"
+    );
+    assert!(svg.contains(r#"data-source="a" data-target="new" data-delta="added">"#), "{svg}");
+    assert!(
+        svg.contains(r#"data-source="a" data-target="old" data-delta="removed" opacity="0.45">"#),
+        "{svg}"
+    );
+    assert!(
+        svg.contains(r#"<g class="edge-label" data-id="a-&gt;old" data-delta="removed" opacity="0.45">"#),
+        "{svg}"
+    );
+    // The outline round each box is drawn where the diagram says, in the
+    // color for how; dashed round what is gone.
+    let node = diagram.nodes.iter().find(|n| n.id == "old").unwrap();
+    let mark = node.mark.as_ref().unwrap();
+    let around = mark.outline.as_ref().unwrap();
+    let outline = format!(
+        r#"<rect class="mark" x="{}" y="{}" width="{}" height="{}" rx="{}" fill="none" stroke="{}" stroke-width="{}" stroke-dasharray="#,
+        around.x, around.y, around.width, around.height, around.radius, mark.color, around.thickness
+    );
+    assert!(svg.contains(&outline), "{outline}\n{svg}");
+    assert_eq!(svg.matches(r#"<rect class="mark""#).count(), 3);
+    // A view that is as it was has none of it.
+    let same = now.compare_view(&now, "index").unwrap();
+    let plain = c4_layout::layout_compared(&same, &now.colors, c4_layout::Options::default());
+    let plain = super::svg(&plain, &SvgOptions::default());
+    assert!(!plain.contains("data-delta") && !plain.contains("class=\"mark\""));
+    assert_eq!(plain, render_model(&now));
+}
+
+fn render_model(model: &c4_model::Model) -> String {
+    svg(&c4_layout::layout(&model.compute_view("index").unwrap(), &model.colors), &SvgOptions::default())
+}

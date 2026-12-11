@@ -621,3 +621,66 @@ fn frames_move_down_with_everything_under_a_legend() {
     assert!((with.frames[0].labels[0].y - without.frames[0].labels[0].y - down).abs() < 0.01);
     assert_eq!(with.frames[0].labels[1].text, "[maybe]");
 }
+
+#[test]
+fn a_view_beside_what_it_was_marks_what_differs() {
+    let model = |text: &str| c4_model::load(&[Source { name: "t.c4".into(), text: text.into() }]).model;
+    let before = model(
+        "specification { element box } model { a = box 'A'; old = box 'Old'; a -> old 'asks' }
+         views { view index { include * } }",
+    );
+    let now = model(
+        "specification { element box } model { a = box 'A2'; new = box 'New'; a -> new 'tells' { style { color red } } }
+         views { view index { include * } }",
+    );
+    let compared = now.compare_view(&before, "index").unwrap();
+    let diagram = layout_compared(&compared, &now.colors, Options::default());
+    let marks: Vec<_> = diagram
+        .nodes
+        .iter()
+        .map(|n| {
+            let mark = n.mark.as_ref();
+            let line = mark.and_then(|m| m.outline.as_ref()).map(|o| o.line);
+            (n.id.as_str(), mark.map(|m| (m.delta, m.color.as_str(), line.unwrap(), m.opacity)))
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("a", Some((Delta::Changed, theme::delta(Delta::Changed), LineStyle::Solid, 1.0))),
+            ("new", Some((Delta::Added, theme::delta(Delta::Added), LineStyle::Solid, 1.0))),
+            ("old", Some((Delta::Removed, theme::delta(Delta::Removed), LineStyle::Dashed, 0.45))),
+        ]
+    );
+    // The outline is a little outside its box, all round; a line has none.
+    for node in &diagram.nodes {
+        let around = node.mark.as_ref().unwrap().outline.as_ref().unwrap();
+        assert_eq!((around.x, around.y), (node.x - 5.0, node.y - 5.0), "{}", node.id);
+        assert_eq!((around.width, around.height), (node.width + 10.0, node.height + 10.0), "{}", node.id);
+    }
+    assert!(diagram.edges.iter().filter_map(|e| e.mark.as_ref()).all(|m| m.outline.is_none()));
+    // What is gone has its place: no box is on another.
+    for (i, a) in diagram.nodes.iter().enumerate() {
+        for b in &diagram.nodes[i + 1..] {
+            let apart = a.x + a.width <= b.x
+                || b.x + b.width <= a.x
+                || a.y + a.height <= b.y
+                || b.y + b.height <= a.y;
+            assert!(apart, "{} is on {}", a.id, b.id);
+        }
+    }
+    // A line is drawn in the color for how it differs, its words too,
+    // whatever color it was; one that is gone dashed.
+    let line = |id: &str| diagram.edges.iter().find(|e| e.id == id).unwrap();
+    let (added, gone) = (line("a->new"), line("a->old"));
+    assert_eq!(added.color, theme::delta(Delta::Added));
+    assert!(added.labels.iter().all(|l| l.color == theme::delta(Delta::Added)));
+    assert_eq!((gone.color.as_str(), gone.line), (theme::delta(Delta::Removed), LineStyle::Dashed));
+    assert_eq!(gone.mark.as_ref().unwrap().delta, Delta::Removed);
+
+    // As JSON, a mark is there only where something differs.
+    let json = serde_json::to_value(&diagram).unwrap();
+    assert_eq!(json["nodes"][1]["mark"]["delta"], "Added");
+    let plain = serde_json::to_value(layout(&now.compute_view("index").unwrap(), &now.colors)).unwrap();
+    assert!(plain["nodes"][0].get("mark").is_none() && plain["edges"][0].get("mark").is_none());
+}

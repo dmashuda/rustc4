@@ -61,6 +61,7 @@ fn the_handshake_and_the_list() {
             "view",
             "await_review",
             "comments",
+            "changes",
             "comment",
             "reply"
         ]
@@ -278,7 +279,7 @@ fn waiting_for_the_reviewer_gives_what_they_sent_once() {
     reviewer(&dir, &[Change::Send]);
     let (text, failed) = tool(&mut server, "await_review", json!({}));
     assert!(!failed);
-    assert!(text.starts_with("The reviewer sent 1 comment in 1 thread:\n\n#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer (new): Two.\n\nChange the model for each"), "{text}");
+    assert!(text.starts_with("The reviewer sent 1 comment in 1 thread:\n\n#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer (new): Two.\n\nFor each thread, change the model"), "{text}");
     assert!(text.ends_with("call await_review again."), "{text}");
     // Told once: it is the agent's now, and the file says so.
     assert_eq!(tool(&mut server, "await_review", json!({})).0, nothing);
@@ -404,6 +405,39 @@ fn a_waiting_call_is_answered_over_the_wire_when_the_reviewer_sends() {
     to_server.write_all(call(4, "await_review", json!({})).as_bytes()).unwrap();
     drop(to_server);
     running.join().unwrap();
+}
+
+#[test]
+fn says_what_differs_from_the_design_last_accepted() {
+    let (dir, mut server) = reviewed("mcp-changes");
+    let (text, failed) = tool(&mut server, "changes", json!({}));
+    assert!(!failed && text.starts_with("No design has been accepted yet"), "{text}");
+
+    // As `serve --review` keeps it when it first shows the model.
+    let sources = crate::read_sources(std::slice::from_ref(&dir)).unwrap();
+    review::accept(&dir.join("rustc4-review.json"), &sources).unwrap();
+    assert_eq!(tool(&mut server, "changes", json!({})).0, "No view differs from what it was.");
+
+    let model = std::fs::read_to_string(dir.join("m.c4")).unwrap();
+    std::fs::write(dir.join("m.c4"), model.replace("'API'", "'Gateway'")).unwrap();
+    assert_eq!(
+        tool(&mut server, "changes", json!({})).0,
+        "1 thing differs from what it was, in 1 view:\n- changed: b (Gateway): title. In view index."
+    );
+    // The reviewer accepts: news for a call that waits, once.
+    reviewer(&dir, &[Change::Accept { design: String::new() }]);
+    let (text, _) = tool(&mut server, "await_review", json!({}));
+    assert_eq!(
+        text,
+        "The reviewer accepted the design as it stands. What you change from here is shown to them against it.\n\nNothing is asked of you. Call await_review again if the review goes on."
+    );
+    assert!(tool(&mut server, "await_review", json!({})).0.starts_with("The reviewer has sent nothing"));
+
+    // What is kept there is not a design: said, and the rest still answers.
+    std::fs::write(dir.join("rustc4-baseline.json"), "oops").unwrap();
+    let (text, failed) = tool(&mut server, "changes", json!({}));
+    assert!(failed && text.contains("rustc4-baseline.json: not a bundle"), "{text}");
+    assert!(!tool(&mut server, "views", json!({})).1);
 }
 
 #[test]

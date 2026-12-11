@@ -77,6 +77,8 @@ type Screen = {
   pins: Pin[];
   review: Item | null;
   send: Item | null;
+  changes: Item | null;
+  accept: Item | null;
   notice: Item | null;
   details: Details | null;
   exports: Export[];
@@ -93,7 +95,8 @@ type Source = { name: string; text: string };
 // `rustc4 build`) and only shows it. `rustc4 serve` says with the model
 // where to listen for its files changing (`changes`), and the page then
 // reads it again; and, if the model is being reviewed, where what is said
-// about it is kept (`review`). Without a model this is the playground:
+// about it is kept (`review`) and the design last accepted (`baseline`), to
+// show what has changed since. Without a model this is the playground:
 // the source is edited here and kept in the browser.
 
 const STORE_KEY = "rustc4.playground.v1";
@@ -118,7 +121,7 @@ function store(sources: Source[]) {
   }
 }
 
-type Published = { sources: Source[]; changes: string | null; review: string | null };
+type Published = { sources: Source[]; baseline: Source[] | null; changes: string | null; review: string | null };
 
 /// The model beside the page, if there is one.
 async function published(): Promise<Published | null> {
@@ -128,7 +131,8 @@ async function published(): Promise<Published | null> {
       const model = await response.json();
       if (Array.isArray(model?.sources)) {
         const said = (name: string) => response.headers.get(name);
-        return { sources: model.sources, changes: said("x-rustc4-changes"), review: said("x-rustc4-review") };
+        const baseline = Array.isArray(model.baseline) ? model.baseline : null;
+        return { sources: model.sources, baseline, changes: said("x-rustc4-changes"), review: said("x-rustc4-review") };
       }
     }
   } catch {
@@ -141,7 +145,7 @@ async function loadSources(): Promise<Published & { editable: boolean }> {
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
-  if (saved) return { sources: saved, editable: true, changes: null, review: null };
+  if (saved) return { sources: saved, baseline: null, editable: true, changes: null, review: null };
   let text = "";
   try {
     const response = await fetch("example.c4");
@@ -149,10 +153,10 @@ async function loadSources(): Promise<Published & { editable: boolean }> {
   } catch {
     // Start empty; the screen says what to type.
   }
-  return { sources: [{ name: "model.c4", text }], editable: true, changes: null, review: null };
+  return { sources: [{ name: "model.c4", text }], baseline: null, editable: true, changes: null, review: null };
 }
 
-const { sources, editable, changes, review } = await loadSources();
+const { sources, baseline, editable, changes, review } = await loadSources();
 const ui = new C4Ui(JSON.stringify(sources), editable);
 
 /// The review as it is kept, for Rust to show; nothing if it cannot be had.
@@ -191,6 +195,14 @@ function showReview(text: string): Screen {
   return JSON.parse(ui.setReview(text));
 }
 
+/// Shows the model and the design last accepted as they have just been
+/// read from where they are kept, if they could be.
+function showModel(model: Published | null) {
+  if (!model) return;
+  ui.setSources(JSON.stringify(model.sources), false);
+  if (model.baseline) ui.setBaseline(JSON.stringify(model.baseline));
+}
+
 // A reading of the review was not shown, for what was in its way. That
 // may have been older than the reading: the answer to something sent
 // before another wrote to the review. So it is read again once nothing is
@@ -203,13 +215,14 @@ function catchUp() {
   void refresh();
 }
 
-/// Shows everything as it is where it is kept: the model and the review.
+/// Shows everything as it is where it is kept: the model, the design last
+/// accepted and the review.
 async function refresh() {
   const [mine, before] = [++reading, showing];
   const [model, now] = await Promise.all([published(), kept()]);
   // A later reading has begun: it shows what there is.
   if (mine !== reading) return;
-  if (model) ui.setSources(JSON.stringify(model.sources), false);
+  showModel(model);
   // Not over a review shown since this began to read, nor over what was
   // done here and is still on its way there.
   if (now !== null && before === showing && !ahead()) showReview(now);
@@ -240,14 +253,15 @@ async function sendChanges() {
         if (unsent.length === 0) draw(showReview(answer));
         continue;
       }
-      // Refused: it will not be taken however often it is sent, and what
-      // was done after it was done to a review that is not so, while the
-      // review as it is kept was being read too. All of it goes, the
-      // review is shown as it is kept, and the screen says what was lost
-      // and why.
+      // Refused: it will not be taken however often it is sent (the
+      // design changed under an Accept, say), and what was done after it
+      // was done to a review that is not so, while everything as it is
+      // kept was being read too. All of it goes, everything is shown as
+      // it is kept, and the screen says what was lost and why.
       const lost = unsent.splice(0);
-      const now = await kept();
+      const [model, now] = await Promise.all([published(), kept()]);
       lost.push(...unsent.splice(0));
+      showModel(model);
       if (now !== null) showReview(now);
       draw(JSON.parse(ui.notKept(JSON.stringify(lost.flatMap((lot) => JSON.parse(lot))), answer)));
     }
@@ -262,6 +276,7 @@ async function sendChanges() {
 
 const said = await kept();
 if (said !== null) ui.setReview(said);
+if (baseline) ui.setBaseline(JSON.stringify(baseline));
 
 // -------------------------------------------------------------------- dom --
 
@@ -684,7 +699,8 @@ function drawDiagram(screen: Screen) {
   empty.textContent = screen.empty;
 }
 
-/// A button for an Item that counts something: its `detail`, beside it.
+/// A button for an Item that says something more of itself in a word or a
+/// number: its `detail`, beside it.
 function counted(item: Item): HTMLButtonElement {
   const node = button(item);
   if (item.detail) node.append(el("span", { className: "count", textContent: item.detail }));
@@ -696,11 +712,12 @@ function draw(screen: Screen) {
   $("title").textContent = screen.title;
   $("description").textContent = screen.description;
   $("views-title").textContent = screen.viewsTitle;
-  $("views").replaceChildren(...screen.views.map((item) => button(item)));
+  $("views").replaceChildren(...screen.views.map(counted));
   $("status").textContent = screen.status;
   $("back").replaceChildren(...(screen.back ? [button(screen.back)] : []));
   $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));
   $("send").replaceChildren(...(screen.send ? [counted(screen.send)] : []));
+  $("compare").replaceChildren(...[screen.changes, screen.accept].flatMap((item) => (item ? [counted(item)] : [])));
   $("notice").replaceChildren(...(screen.notice ? [button(screen.notice)] : []));
   $("legend").replaceChildren(...(screen.legend ? [button(screen.legend)] : []));
   $("exports").replaceChildren(

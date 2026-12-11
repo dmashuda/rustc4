@@ -11,12 +11,14 @@
 //! what it reaches is named as services; ask about one component and only
 //! that component's own relationships are followed.
 
+mod changes;
 mod review;
 
 use std::collections::BTreeMap;
 
 use c4_model::{Model, Relation, TreeKind, plural};
 
+pub use changes::changes;
 pub use review::{comments, sent, subject};
 
 /// Which way to follow relationships from an element.

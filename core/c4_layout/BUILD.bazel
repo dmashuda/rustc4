@@ -22,6 +22,8 @@ rust_test(
     name = "c4_layout_test",
     size = "small",
     crate = ":c4_layout",
+    # For the tests alone: what a diagram is when it is written out.
+    deps = ["@crates//:serde_json"],
 )
 
 # Every Rust file, for the check of how they are laid out.

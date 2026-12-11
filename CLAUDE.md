@@ -109,6 +109,10 @@ One Rust core, thin bindings, renderers that only draw.
 - **A review is changed by a `Change`** (`c4_review`), whoever makes it:
   the viewer, `serve` and the MCP server apply the same one. A thread is on
   a view's box or line by its id there, never a position.
+- **What differs from the design last accepted** is worked out once, by
+  `c4_model::compare`: boxes and lines by their ids, a dynamic view's steps
+  by what they say. `layout_compared` marks it on the `Diagram`, `c4_ui`
+  lists it and `c4_query::changes` says it; none of them compares anew.
 - Something new the release binary needs at run time has to be put in a
   layer of the image (`//tools/docker`).
 

@@ -3,11 +3,17 @@
 //! it again before adding to it and puts the new one in its place whole,
 //! holding a lock beside it meanwhile, so neither needs to know the other
 //! is running and neither undoes what the other just wrote.
+//!
+//! Beside it, the design the reviewer last accepted: a bundle of the
+//! sources as they were then, which what changes after is shown against.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use c4_model::Source;
 use c4_review::{Change, Review};
+
+use crate::site;
 
 /// The review of the model at these paths: beside the first of them.
 /// `shop.c4` has `shop.review.json`; a directory has `rustc4-review.json`
@@ -19,6 +25,61 @@ pub(crate) fn file_for(paths: &[PathBuf]) -> PathBuf {
     }
     let stem = first.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
     first.with_file_name(format!("{stem}.review.json"))
+}
+
+/// Where the design last accepted is kept, for a review kept in `file`:
+/// `rustc4-baseline.json` beside `rustc4-review.json`, `shop.baseline.json`
+/// beside `shop.review.json`.
+pub(crate) fn baseline_for(file: &Path) -> PathBuf {
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let stem = name.strip_suffix("review.json").unwrap_or(name);
+    file.with_file_name(format!("{stem}baseline.json"))
+}
+
+/// The design last accepted, if one has been: as a bundle has it.
+pub(crate) fn accepted(file: &Path) -> Result<Option<Vec<Source>>, String> {
+    let kept = baseline_for(file);
+    match std::fs::read(&kept) {
+        Ok(bytes) => site::unbundle(&bytes).map(Some).map_err(|e| format!("{}: {e}", kept.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", kept.display())),
+    }
+}
+
+/// Keeps these sources as the design last accepted. Returns them as they
+/// are kept. Written as the review is: whole or not at all, and by one
+/// writer at a time.
+pub(crate) fn accept(file: &Path, sources: &[Source]) -> Result<Vec<Source>, String> {
+    let bundle = site::bundle(sources)?;
+    let _held = Lock::take(file)?;
+    Fresh::write(&baseline_for(file), &bundle)?.place()?;
+    site::unbundle(&bundle)
+}
+
+/// Does these things to the review, the accepting of a design among them,
+/// and keeps these sources as that design: both or neither. Returns the
+/// review, and the design as it is kept.
+///
+/// Both are written beside their files before either is put in its place,
+/// so that what can go wrong (a thread that is not there, a disk that is
+/// full) does while nothing has changed yet, and there is nothing to put
+/// back.
+pub(crate) fn change_accepting(
+    file: &Path,
+    changes: &[Change],
+    sources: &[Source],
+) -> Result<(Review, Vec<Source>), Failed> {
+    let bundle = site::bundle(sources).map_err(Failed::Refused)?;
+    let accepted = site::unbundle(&bundle).map_err(Failed::Refused)?;
+    let _held = Lock::take(file)?;
+    let design = Fresh::write(&baseline_for(file), &bundle).map_err(Failed::Refused)?;
+    let (review, said) = changed(file, |review| {
+        changes.iter().try_for_each(|c| review.apply(c).map(|_| ()))?;
+        Ok(review.clone())
+    })?;
+    design.place().map_err(Failed::Refused)?;
+    said.map_or(Ok(()), Fresh::place).map_err(Failed::Refused)?;
+    Ok((review, accepted))
 }
 
 /// The file's text; none if there is no file yet.
@@ -98,6 +159,39 @@ impl Drop for Lock {
     }
 }
 
+/// What a file is to hold next, written beside it under a name of this
+/// process's own and then put in its place: whole or not at all, so that
+/// a reader never finds half of it. One that is not put there is taken
+/// away again.
+struct Fresh {
+    written: PathBuf,
+    file: PathBuf,
+}
+
+impl Fresh {
+    fn write(file: &Path, holds: &[u8]) -> Result<Fresh, String> {
+        let written = file.with_extension(format!("json.{}.tmp", std::process::id()));
+        let fresh = Fresh { written, file: file.to_path_buf() };
+        std::fs::write(&fresh.written, holds).map_err(|e| fresh.wrong(&e))?;
+        Ok(fresh)
+    }
+
+    fn place(self) -> Result<(), String> {
+        std::fs::rename(&self.written, &self.file).map_err(|e| self.wrong(&e))
+    }
+
+    fn wrong(&self, e: &std::io::Error) -> String {
+        format!("{}: {e}", self.file.display())
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        // Not there any more if it was put in the file's place.
+        let _ = std::fs::remove_file(&self.written);
+    }
+}
+
 /// Does something to the review as the file has it now, and writes it
 /// back if that could be done. Returns what doing it gave.
 pub(crate) fn update<T>(
@@ -105,18 +199,26 @@ pub(crate) fn update<T>(
     change: impl FnOnce(&mut Review) -> Result<T, String>,
 ) -> Result<T, Failed> {
     let _held = Lock::take(file)?;
+    let (done, fresh) = changed(file, change)?;
+    fresh.map_or(Ok(()), Fresh::place).map_err(Failed::Refused)?;
+    Ok(done)
+}
+
+/// What `update` does short of putting the review in its file's place,
+/// for whoever holds the lock: what doing it gave, and the review to put
+/// there, if it is not as it was.
+fn changed<T>(
+    file: &Path,
+    change: impl FnOnce(&mut Review) -> Result<T, String>,
+) -> Result<(T, Option<Fresh>), Failed> {
     let before = read(file).map_err(Failed::Refused)?;
     let mut review = before.clone();
     let done = change(&mut review).map_err(Failed::Refused)?;
-    if review != before {
-        // Whole or not at all: a reader never finds half of it. Written
-        // under a name of this process's own first, then put in the
-        // file's place.
-        let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
-        let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
-        written.map_err(|e| Failed::Refused(format!("{}: {e}", file.display())))?;
-    }
-    Ok(done)
+    let fresh = match review == before {
+        true => None,
+        false => Some(Fresh::write(file, review.write().as_bytes()).map_err(Failed::Refused)?),
+    };
+    Ok((done, fresh))
 }
 
 /// Does these things to the review as the file has it now, all or none.

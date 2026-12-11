@@ -85,6 +85,7 @@ fn sample_node(
         icon: None,
         labels: Vec::new(),
         navigate_to: None,
+        mark: None,
     }
 }
 
@@ -113,6 +114,7 @@ fn sample_edge(
         labels: Vec::new(),
         title: notation.to_string(),
         navigate_to: None,
+        mark: None,
     }
 }
 

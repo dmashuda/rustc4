@@ -26,6 +26,45 @@ fn shape_name<S: serde::Serializer>(shape: &Shape, to: S) -> Result<S::Ok, S::Er
     to.collect_str(&format_args!("{shape:?}"))
 }
 
+/// How something differs from what it was: the model's word for it.
+pub use c4_model::Delta;
+
+/// As a diagram written out has it: by its name, `Added`.
+fn delta_name<S: serde::Serializer>(delta: &Delta, to: S) -> Result<S::Ok, S::Error> {
+    to.collect_str(&format_args!("{delta:?}"))
+}
+
+/// That a box or a line is not as it was in the design this one is
+/// compared with, and how to show so. A line is already drawn in the
+/// mark's color; round a box, draw `outline` in it. Either is drawn as
+/// faint as `opacity` says: what is gone is still there to see, and no
+/// more.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Mark {
+    #[serde(serialize_with = "delta_name")]
+    pub delta: Delta,
+    pub color: String,
+    /// How much of the thing itself shows, from 0 to 1.
+    pub opacity: f64,
+    /// Round a box, a little outside its own edge. A line has none.
+    pub outline: Option<Outline>,
+}
+
+/// A rectangle with round corners, to draw as a line with nothing in it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Outline {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Of its corners.
+    pub radius: f64,
+    /// Dashed round what is gone.
+    pub line: LineStyle,
+    /// How thick the line is.
+    pub thickness: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum LineStyle {
     Solid,
@@ -112,6 +151,10 @@ pub struct Node {
     pub labels: Vec<Label>,
     /// A view of this element, to open from here.
     pub navigate_to: Option<String>,
+    /// How it differs from the design it is compared with, if it is and
+    /// it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
 }
 
 /// An arrowhead or other end mark.
@@ -144,6 +187,10 @@ pub struct Edge {
     /// A view that shows more of what this line stands for, to open from
     /// here.
     pub navigate_to: Option<String>,
+    /// How it differs from the design it is compared with, if it is and
+    /// it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
 }
 
 /// In a sequence: the line down from a participant, which its steps

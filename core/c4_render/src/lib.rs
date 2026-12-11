@@ -7,7 +7,7 @@
 
 use std::fmt::Write;
 
-use c4_layout::{Anchor, Diagram, Edge, Label, Legend, LineStyle, Node, Shape};
+use c4_layout::{Anchor, Diagram, Edge, Label, Legend, LineStyle, Mark, Node, Shape};
 
 #[derive(Debug, Clone, Default)]
 pub struct SvgOptions {
@@ -302,12 +302,42 @@ fn queue(out: &mut String, at: &Outline) {
     );
 }
 
+/// What a `<g>` says of how its box or line differs from what it was:
+/// which way, and how faint to draw it.
+fn marked(out: &mut String, mark: Option<&Mark>) {
+    let Some(mark) = mark else { return };
+    let _ = write!(out, r#" data-delta="{}""#, format!("{:?}", mark.delta).to_lowercase());
+    if mark.opacity < 1.0 {
+        let _ = write!(out, r#" opacity="{}""#, n(mark.opacity));
+    }
+}
+
+/// The outline round a box that differs from what it was, as the diagram
+/// gives it. Not inside the box's `<g>`: it is not faint when the box is.
+fn outline(out: &mut String, node: &Node) {
+    let Some(mark) = &node.mark else { return };
+    let Some(outline) = &mark.outline else { return };
+    let _ = write!(
+        out,
+        r#"<rect class="mark" x="{}" y="{}" width="{}" height="{}" rx="{}" fill="none" stroke="{}" stroke-width="{}"{}/>"#,
+        n(outline.x),
+        n(outline.y),
+        n(outline.width),
+        n(outline.height),
+        n(outline.radius),
+        esc(&mark.color),
+        n(outline.thickness),
+        dash(outline.line),
+    );
+}
+
 fn node(out: &mut String, node: &Node) {
     let class = if node.group { "node group" } else { "node" };
     let _ = write!(out, r#"<g class="{class}" data-id="{}" data-kind="{}""#, esc(&node.id), esc(&node.kind));
     if let Some(view) = &node.navigate_to {
         let _ = write!(out, r#" data-view="{}""#, esc(view));
     }
+    marked(out, node.mark.as_ref());
     let _ = write!(out, "><title>{}</title>", esc(&node.title));
     if node.group {
         let _ = write!(
@@ -374,6 +404,7 @@ fn edge(out: &mut String, edge: &Edge) {
     if let Some(view) = &edge.navigate_to {
         let _ = write!(out, r#" data-view="{}""#, esc(view));
     }
+    marked(out, edge.mark.as_ref());
     let _ = write!(out, "><title>{}</title>", esc(&edge.title));
     line(out, edge, true);
     out.push_str("</g>");
@@ -524,16 +555,20 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
     // Groups at the back, then lines, then boxes, then the words on lines.
     for item in diagram.nodes.iter().filter(|x| x.group) {
         node(&mut out, item);
+        outline(&mut out, item);
     }
     for item in &diagram.edges {
         edge(&mut out, item);
     }
     for item in diagram.nodes.iter().filter(|x| !x.group) {
         node(&mut out, item);
+        outline(&mut out, item);
     }
     for item in &diagram.edges {
         if !item.labels.is_empty() {
-            let _ = write!(out, r#"<g class="edge-label" data-id="{}">"#, esc(&item.id));
+            let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
+            marked(&mut out, item.mark.as_ref());
+            out.push('>');
             for label in &item.labels {
                 text(&mut out, label);
             }
