@@ -20,6 +20,7 @@ use std::time::{Duration, SystemTime};
 use c4_model::{Source, Workspace};
 use c4_review::{Author, Change, Review};
 
+use crate::review::Failed;
 use crate::{collect, read_sources, report, review, site};
 
 /// How often the files are looked at.
@@ -352,7 +353,12 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
     let changes: Vec<Change> = changes.into_iter().map(|c| c.by(Author::Reviewer)).collect();
     // One at a time: each is done to what the one before left.
     let mut live = lock(&shared.live);
-    let (review, _) = review::change(file, &changes).map_err(|e| ("409 Conflict", format!("{e}\n")))?;
+    let (review, _) = review::change(file, &changes).map_err(|failed| match failed {
+        // What was asked will not be done; or cannot be just now, and
+        // may be if it is asked again, which the page does.
+        Failed::Refused(why) => ("409 Conflict", format!("{why}\n")),
+        Failed::Busy(why) => ("503 Service Unavailable", format!("{why}\n")),
+    })?;
     let text = review.write();
     live.reviewed(text.clone(), &shared.changed);
     Ok(text)

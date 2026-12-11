@@ -249,7 +249,9 @@ thread once it is settled: it leaves the diagram and is kept.
 
 What is said is kept in one file beside the model: `rustc4-review.json` in
 a directory, `shop.review.json` for `shop.c4`. Commit it as a record of why
-the design is as it is, or leave it out. A thread is on a box or a line of
+the design is as it is, or leave it out. An empty file ending `.lock`
+appears beside it, which `serve` and `mcp` take turns by: leave it where it
+is, and out of what you commit. A thread is on a box or a line of
 one view, by its name there. Rename or remove that and the thread is kept:
 **Comments** lists it as having nowhere to be, until it is resolved.
 `rustc4 query designs/checkout -- comments` says the same as the tool.

@@ -24,6 +24,13 @@ fn review(ui: &C4Ui) -> &Review {
     &ui.review.as_ref().unwrap().said
 }
 
+/// Whoever keeps the review has what was done here, and gives the review
+/// back as it is kept: with this model, as it is here.
+fn keep(ui: &mut C4Ui) -> Screen {
+    let kept = review(ui).write();
+    ui.set_review(&kept)
+}
+
 /// What the threads of a panel say, who said it first.
 fn threads(details: &Details) -> Vec<(String, String, usize)> {
     let said = details.discussion.as_ref().unwrap().threads.iter();
@@ -71,6 +78,17 @@ fn a_comment_is_on_what_is_selected_and_is_passed_on() {
     );
 
     let screen = ui.say("comment", "Split **this**?");
+    // Until whoever keeps the review has it, it has only the number this
+    // gave it: it is there to read, and nothing is done to it by number.
+    let thread = &screen.details.as_ref().unwrap().discussion.as_ref().unwrap().threads[0];
+    assert_eq!(
+        (thread.status.as_str(), thread.reply.is_none(), thread.actions.len()),
+        ("Not kept yet", true, 0)
+    );
+    ui.say("reply.1", "Too soon");
+    ui.tap("resolve.1");
+    assert_eq!((review(&ui).threads[0].messages.len(), review(&ui).threads[0].is_open()), (1, true));
+    let screen = keep(&mut ui);
     let thread = &screen.details.as_ref().unwrap().discussion.as_ref().unwrap().threads[0];
     assert_eq!(
         (thread.id.as_str(), thread.title.as_str(), thread.status.as_str()),
@@ -171,6 +189,7 @@ fn a_thread_is_answered_resolved_and_opened_again() {
     let mut ui = ui();
     ui.tap("node.a");
     ui.say("comment", "First");
+    keep(&mut ui);
     let screen = ui.say("reply.1", "And another thing");
     assert_eq!(
         threads(screen.details.as_ref().unwrap()),
@@ -261,6 +280,7 @@ fn a_thread_with_nowhere_to_be_is_kept_with_the_view() {
     ui.tap("view.inside");
     ui.tap("review");
     ui.say("comment", "About the inside");
+    keep(&mut ui);
     ui.take_changes();
 
     // The storefront is renamed, and the view of the inside removed.
@@ -333,7 +353,8 @@ fn the_review_kept_elsewhere_replaces_the_one_here() {
 fn the_screen_crosses_as_json_with_its_review() {
     let mut ui = ui();
     ui.tap("node.a");
-    let screen = serde_json::to_value(ui.say("comment", "Hello")).unwrap();
+    ui.say("comment", "Hello");
+    let screen = serde_json::to_value(keep(&mut ui)).unwrap();
     assert_eq!(screen["pins"][0]["id"], "node.a");
     assert_eq!(screen["pins"][0]["waitsFor"], "agent");
     assert_eq!(screen["review"]["detail"], "1");
@@ -350,6 +371,7 @@ fn what_was_not_kept_is_said_until_it_is_dismissed() {
     assert!(ui.screen().notice.is_none());
     ui.tap("node.a");
     ui.say("comment", "Split this?");
+    keep(&mut ui);
     ui.say("reply.1", "And that");
     ui.tap("resolve.1");
     let lost = ui.take_changes();
@@ -362,6 +384,12 @@ fn what_was_not_kept_is_said_until_it_is_dismissed() {
     // It stays through whatever else happens, until it is tapped.
     assert!(ui.tap("node.b").notice.is_some());
     assert!(ui.set_review("").notice.is_some());
+    // More that is not kept is said after it, not in its place.
+    let screen = ui.not_kept(&[Change::Resolve { thread: 4 }], "There is no thread 4.");
+    assert_eq!(
+        screen.notice.unwrap().text,
+        "What you wrote was not kept: “Split this?”, “And that”. There is no thread 1.\nWhat you did was not kept. There is no thread 4."
+    );
     assert!(ui.tap("notice.close").notice.is_none());
 
     // Something done, with nothing written; and nothing at all.
