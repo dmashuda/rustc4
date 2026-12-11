@@ -414,7 +414,7 @@ fn says_what_differs_from_the_design_last_accepted() {
     std::fs::write(dir.join("m.c4"), model.replace("'API'", "'Gateway'")).unwrap();
     assert_eq!(
         tool(&mut server, "changes", json!({})).0,
-        "1 view differs from what it was.\n\nindex (Landscape), 1 difference:\n- changed: b (Gateway): title"
+        "1 thing differs from what it was, in 1 view:\n- changed: b (Gateway): title. In view index."
     );
     // The reviewer accepts: news for a call that waits, once.
     reviewer(&dir, &[Change::Accept]);
