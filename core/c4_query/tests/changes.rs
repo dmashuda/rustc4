@@ -6,13 +6,14 @@ fn model(text: &str) -> Model {
 }
 
 #[test]
-fn what_differs_is_said_view_by_view() {
+fn each_thing_that_differs_is_said_once_with_the_views_that_show_it() {
     let before = model(
         "specification { element box }
          model { a = box 'App'; api = box 'API'; old = box 'Catalogue'; a -> api 'asks'; api -> old 'reads' }
          views {
             view index { title 'Landscape'; include * }
             view same { include a }
+            view near { title 'Near the API'; include api, old }
             dynamic view flow { title 'A flow'; a -> api 'asks'; api -> old 'reads' }
             view dropped { title 'Dropped'; include a }
          }",
@@ -23,39 +24,72 @@ fn what_differs_is_said_view_by_view() {
          views {
             view index { title 'Landscape'; include * }
             view same { include a }
+            view near { title 'Near the API'; include api }
             dynamic view flow { title 'A flow'; a -> api 'asks' }
             view fresh { title 'Fresh'; include a }
          }",
     );
     assert_eq!(
         changes(&before, &now),
-        "4 views differ from what they were.
-
-index (Landscape), 6 differences:
-- changed: api (Gateway): title
-- removed: old (Catalogue)
-- added: orders (Orders)
-- changed: the line a->api: technology
-- removed: the line api->old
-- added: the line api->orders
-
-flow (A flow), 4 differences:
-- changed: api (Gateway): title
-- removed: old (Catalogue)
-- changed: the step a->api#1: technology
-- removed: the step “API → Catalogue: reads”
+        "8 things differ from what they were, in 3 views:
+- changed: api (Gateway): title. In views index, near, flow.
+- removed: old (Catalogue). In views index, near, flow.
+- added: orders (Orders). In view index.
+- changed: the line a->api: technology. In view index.
+- removed: the line api->old. In views index, near.
+- added: the line api->orders. In view index.
+- changed: the step a->api#1: technology. In view flow.
+- removed: the step “API → Catalogue: reads”. In view flow.
 
 fresh (Fresh) is a new view.
-
 dropped (Dropped) is gone: the view was removed."
     );
     assert_eq!(changes(&now, &now), "No view differs from what it was.");
-    // One alone.
+}
+
+#[test]
+fn one_thing_and_whole_views_alone_are_said_plainly() {
     let one =
         model("specification { element box } model { a = box 'App' } views { view same { include a } }");
     let other =
         model("specification { element box } model { a = box 'Apps' } views { view same { include a } }");
-    assert!(changes(&one, &other).starts_with(
-        "1 view differs from what it was.\n\nsame (same), 1 difference:\n- changed: a (Apps): title"
-    ));
+    assert_eq!(
+        changes(&one, &other),
+        "1 thing differs from what it was, in 1 view:\n- changed: a (Apps): title. In view same."
+    );
+    // Nothing differs in any view both have: only that one is new.
+    let more = model(
+        "specification { element box } model { a = box 'App' }
+         views { view same { include a }; view again { title 'Again'; include a } }",
+    );
+    assert_eq!(changes(&one, &more), "again (Again) is a new view.");
+    assert_eq!(changes(&more, &one), "again (Again) is gone: the view was removed.");
+}
+
+#[test]
+fn a_thing_in_many_views_names_a_few_and_counts_the_rest() {
+    let views = |title: &str| {
+        let views: String = (1..=9).map(|n| format!("view v{n} {{ include a }}\n")).collect();
+        model(&format!("specification {{ element box }} model {{ a = box '{title}' }} views {{ {views} }}"))
+    };
+    assert_eq!(
+        changes(&views("App"), &views("Apps")),
+        "1 thing differs from what it was, in 9 views:
+- changed: a (Apps): title. In views v1, v2, v3, v4, v5, v6 and 3 more."
+    );
+    // The same thing differing another way in one view is another thing to say.
+    let looks = model(
+        "specification { element box } model { a = box 'Apps' }
+         views { view v1 { include a }; view v2 { include a; style a { color red } } }",
+    );
+    let plain = model(
+        "specification { element box } model { a = box 'App' }
+         views { view v1 { include a }; view v2 { include a } }",
+    );
+    assert_eq!(
+        changes(&plain, &looks),
+        "2 things differ from what they were, in 2 views:
+- changed: a (Apps): title. In view v1.
+- changed: a (Apps): title, look. In view v2."
+    );
 }

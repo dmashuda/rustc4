@@ -198,7 +198,7 @@ fn review_tools() -> Vec<Value> {
         }),
         json!({
             "name": "changes",
-            "description": "What differs from the design the reviewer last accepted, view by view: what their diagrams mark as added, changed or gone. Check it after changing the model, to see what the reviewer will be shown.",
+            "description": "What differs from the design the reviewer last accepted: each thing their diagrams mark as added, changed or gone, once, with the views that show it. Check it after changing the model, to see what the reviewer will be shown.",
             "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({

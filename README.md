@@ -248,7 +248,7 @@ diagram and is kept.
 | --- | --- |
 | `await_review` | Waits until you press Send or Accept, then gives what you sent: each thread with something new in it |
 | `comments` | Everything said, thread by thread: on which box, line or view, and whose turn it is |
-| `changes` | What differs from the design you last accepted, view by view |
+| `changes` | What differs from the design you last accepted: each thing added, changed or gone, once, with the views that show it |
 | `reply` | Answers in a thread: what was changed for it, or why not |
 | `comment` | Starts a thread on a view, or on a box or a line of one, for you to answer |
 
