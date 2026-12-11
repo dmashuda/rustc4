@@ -296,8 +296,9 @@ impl Server {
         };
         let (author, said) = (Author::Agent, text("text")?.to_string());
         let change = if tool == "reply" {
-            let thread = args["thread"].as_u64().ok_or("'reply' needs 'thread', a thread's number")?;
-            Change::Reply { thread: thread as u32, author, text: said }
+            let thread = args["thread"].as_u64().and_then(|n| u32::try_from(n).ok());
+            let thread = thread.ok_or("'reply' needs 'thread', a thread's number")?;
+            Change::Reply { thread, author, text: said }
         } else {
             let on = args["on"].as_str().unwrap_or_default();
             let (on, about) = c4_query::subject(&self.workspace.model, text("view")?, on)?;

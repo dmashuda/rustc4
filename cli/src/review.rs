@@ -1,9 +1,11 @@
 //! Where a review is kept: one file beside the model, which `serve` writes
 //! what the reviewer says into and `mcp` what the agent does. Each reads
 //! it again before adding to it and puts the new one in its place whole,
-//! so neither needs to know the other is running.
+//! holding a lock beside it meanwhile, so neither needs to know the other
+//! is running and neither undoes what the other just wrote.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use c4_review::{Change, Review};
 
@@ -32,13 +34,63 @@ pub(crate) fn read(file: &Path) -> Result<Review, String> {
     Review::read(&text(file)?).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// How long a writer waits for another to finish before giving up.
+const WAIT: Duration = Duration::from_secs(5);
+/// A lock this old was left by a writer that died: nobody holds one for
+/// longer than it takes to write a small file.
+const STALE: Duration = Duration::from_secs(10);
+
+/// Held while the review's file is read, changed and written. `serve` and
+/// `mcp` are two processes with one file: without it, whichever wrote
+/// second would put back the file as it read it, and what the other had
+/// just written would be gone with nobody told.
+struct Lock(PathBuf);
+
+impl Lock {
+    /// Takes the lock beside `file`, waiting for whoever has it.
+    fn take(file: &Path) -> Result<Lock, String> {
+        let lock = file.with_extension("json.lock");
+        let started = Instant::now();
+        loop {
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
+                Ok(_) => return Ok(Lock(lock)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: {e}", lock.display())),
+            }
+            let age =
+                std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
+            if age.is_some_and(|age| age > STALE) {
+                // Whoever took it is gone. Another waiter may remove it
+                // too: then one of the two takes it next time round.
+                let _ = std::fs::remove_file(&lock);
+            } else if started.elapsed() > WAIT {
+                return Err(format!(
+                    "{}: something else has been writing it for too long. If nothing is, remove {}",
+                    file.display(),
+                    lock.display()
+                ));
+            } else {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Does these things to the review as the file has it now, all or none,
 /// and writes it back. Returns it, with the thread each was done to.
 pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<u32>), String> {
+    let _held = Lock::take(file)?;
     let mut review = read(file)?;
     let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<u32>, String>>()?;
-    // Whole or not at all: a reader never finds half of it.
-    let fresh = file.with_extension("json.tmp");
+    // Whole or not at all: a reader never finds half of it. Written under
+    // a name of this process's own first, then put in the file's place.
+    let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
     let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
     written.map_err(|e| format!("{}: {e}", file.display()))?;
     Ok((review, threads))
