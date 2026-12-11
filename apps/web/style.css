@@ -605,6 +605,8 @@ button {
   color: var(--danger);
   text-align: left;
   line-height: 1.4;
+  /* One thing not kept to a line. */
+  white-space: pre-line;
   pointer-events: auto;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
 }

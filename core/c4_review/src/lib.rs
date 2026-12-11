@@ -229,6 +229,18 @@ pub enum Change {
 }
 
 impl Change {
+    /// The thread it is done to, by its number, if it is done to one that
+    /// is already there.
+    pub fn thread(&self) -> Option<u32> {
+        match self {
+            Change::Comment { .. } | Change::Send | Change::Seen => None,
+            Change::Reply { thread, .. }
+            | Change::Resolve { thread }
+            | Change::Reopen { thread }
+            | Change::Discard { thread } => Some(*thread),
+        }
+    }
+
     /// The same change, as this author's: what a server makes of one it
     /// was sent, whoever the sender said they were. `None` for one that
     /// is not this author's to make.

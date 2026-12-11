@@ -34,6 +34,25 @@ pub(crate) fn read(file: &Path) -> Result<Review, String> {
     Review::read(&text(file)?).map_err(|e| format!("{}: {e}", file.display()))
 }
 
+/// Why the review could not be changed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failed {
+    /// It will not be, however often it is asked: what was asked cannot
+    /// be done to it, or its file is not one that can be written.
+    Refused(String),
+    /// Not just now: someone else has been writing it. Asked again, it
+    /// may be.
+    Busy(String),
+}
+
+impl From<Failed> for String {
+    fn from(failed: Failed) -> String {
+        match failed {
+            Failed::Refused(why) | Failed::Busy(why) => why,
+        }
+    }
+}
+
 /// How long a writer waits for another to finish before giving up.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -51,15 +70,11 @@ struct Lock(std::fs::File);
 
 impl Lock {
     /// Takes the lock beside `file`, waiting for whoever has it.
-    fn take(file: &Path) -> Result<Lock, String> {
+    fn take(file: &Path) -> Result<Lock, Failed> {
         let beside = file.with_extension("json.lock");
-        let wrong = |e: std::io::Error| format!("{}: {e}", beside.display());
-        let lock = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&beside)
-            .map_err(wrong)?;
+        let wrong = |e: std::io::Error| Failed::Refused(format!("{}: {e}", beside.display()));
+        let options = std::fs::OpenOptions::new().write(true).create(true).truncate(false).clone();
+        let lock = options.open(&beside).map_err(wrong)?;
         let started = Instant::now();
         loop {
             match lock.try_lock() {
@@ -68,10 +83,8 @@ impl Lock {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err(format!(
-                        "{}: something else has been writing it for too long",
-                        file.display()
-                    ));
+                    let why = format!("{}: something else has been writing it for too long", file.display());
+                    return Err(Failed::Busy(why));
                 }
                 Err(std::fs::TryLockError::Error(e)) => return Err(wrong(e)),
             }
@@ -90,25 +103,25 @@ impl Drop for Lock {
 pub(crate) fn update<T>(
     file: &Path,
     change: impl FnOnce(&mut Review) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, Failed> {
     let _held = Lock::take(file)?;
-    let before = read(file)?;
+    let before = read(file).map_err(Failed::Refused)?;
     let mut review = before.clone();
-    let done = change(&mut review)?;
+    let done = change(&mut review).map_err(Failed::Refused)?;
     if review != before {
         // Whole or not at all: a reader never finds half of it. Written
         // under a name of this process's own first, then put in the
         // file's place.
         let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
         let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
-        written.map_err(|e| format!("{}: {e}", file.display()))?;
+        written.map_err(|e| Failed::Refused(format!("{}: {e}", file.display())))?;
     }
     Ok(done)
 }
 
 /// Does these things to the review as the file has it now, all or none.
 /// Returns it, with the thread each was done to, if it was to one.
-pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), String> {
+pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), Failed> {
     update(file, |review| {
         let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<_>, String>>()?;
         Ok((review.clone(), threads))
