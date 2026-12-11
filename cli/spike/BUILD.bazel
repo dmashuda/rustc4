@@ -1,0 +1,13 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+# A spike, not part of the product and in no release: a model beside what
+# the traces saw, written as a `.c4` file with nothing changed in the core.
+# README.md says how to run it and how to read what it draws.
+rust_binary(
+    name = "ground",
+    srcs = glob(["src/**/*.rs"]),
+    deps = [
+        "//core/c4_model",
+        "@crates//:serde_json",
+    ],
+)

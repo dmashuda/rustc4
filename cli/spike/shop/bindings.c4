@@ -1,0 +1,27 @@
+// What each element of examples/shop.c4 is called in the traces: its
+// `service.name`, or the name the tracing backend gives a database or a
+// host it only sees from the calling side.
+//
+// Not here, because they report no spans: the customer and the warehouse
+// staff, the mobile app (not instrumented), and the queue (the backend
+// draws the producer calling the consumer, and no broker between them).
+model {
+  extend shop.web {
+    metadata { otel 'storefront' }
+  }
+  extend shop.api {
+    metadata { otel 'shop-api' }
+  }
+  extend shop.fulfilment {
+    metadata { otel 'fulfilment' }
+  }
+  extend shop.db {
+    metadata { otel 'shop-postgres' }
+  }
+  extend payments {
+    metadata { otel 'card-gateway' }
+  }
+  extend mail {
+    metadata { otel 'mail-relay' }
+  }
+}

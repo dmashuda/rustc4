@@ -1,0 +1,184 @@
+// What cli/spike/shop/traces.json says of the model: written by //cli/spike:ground, not by hand.
+
+specification {
+  // A call the traces saw that the model has no relationship for.
+  relationship observed {
+    notation 'In the traces, not in the model'
+    color red
+    line solid
+  }
+  // A service in the traces that no element says it is.
+  element unclaimed {
+    notation 'In the traces; no element says it is this'
+    style {
+      color red
+      border dashed
+    }
+  }
+  // What the traces say of a relationship the model has.
+  tag seen
+  tag unseen
+  tag untraced
+}
+
+model {
+  extend shop.api.orders -> shop.api.catalogue 'checks prices' {
+    #untraced
+  }
+  extend shop.api.orders -> shop.api.accounts 'checks the customer' {
+    #untraced
+  }
+  extend shop.web -> shop.api 'calls' {
+    #seen
+    metadata {
+      calls '48211'
+    }
+  }
+  extend shop.mobile -> shop.api 'calls' {
+    #untraced
+  }
+  extend shop.api.catalogue -> shop.db 'reads' {
+    #seen
+    metadata {
+      calls '131904'
+    }
+  }
+  extend shop.api.orders -> shop.db 'reads and writes' {
+    #seen
+    metadata {
+      calls '131904'
+    }
+  }
+  extend shop.api.accounts -> shop.db 'reads and writes' {
+    #seen
+    metadata {
+      calls '131904'
+    }
+  }
+  extend shop.api.orders -[async]-> shop.events 'publishes' {
+    #seen
+    metadata {
+      calls '2198'
+    }
+  }
+  extend shop.events -[async]-> shop.fulfilment 'delivers' {
+    #seen
+    metadata {
+      calls '2198'
+    }
+  }
+  extend customer -> shop.web 'shops with' {
+    #untraced
+  }
+  extend customer -> shop.mobile 'shops with' {
+    #untraced
+  }
+  extend shop.api.orders -> payments 'charges cards through' {
+    #seen
+    metadata {
+      calls '2210'
+    }
+  }
+  extend shop.fulfilment -> mail 'sends updates through' {
+    #unseen
+  }
+  extend shop.fulfilment -> staff 'sends pick lists to' {
+    #untraced
+  }
+  extend mail -> customer 'emails' {
+    #untraced
+  }
+
+  notifications = unclaimed 'notifications' 'No element says it is this service: give one `metadata { otel \'notifications\' }`.'
+
+  shop.api -[observed]-> notifications '2,198 calls'
+  notifications -[observed]-> mail '4,391 calls'
+  shop.fulfilment -[observed]-> payments '87 calls'
+}
+
+views {
+  view index_observed extends index {
+    title 'Landscape, against the traces'
+    include * -> * where tag is #untraced with {
+      notation 'In the model; the traces cannot tell'
+    }
+    include * -> * where tag is #seen with {
+      color green
+      line solid
+      notation 'In the model, and in the traces'
+    }
+    include * -> * where tag is #unseen with {
+      color amber
+      line dotted
+      notation 'In the model; the traces saw no call'
+    }
+    include * -> * where kind is observed with {
+      color red
+      line solid
+      notation 'In the traces, not in the model'
+    }
+  }
+  view shop_observed extends shop {
+    title 'Inside the shop, against the traces'
+    include * -> * where tag is #untraced with {
+      notation 'In the model; the traces cannot tell'
+    }
+    include * -> * where tag is #seen with {
+      color green
+      line solid
+      notation 'In the model, and in the traces'
+    }
+    include * -> * where tag is #unseen with {
+      color amber
+      line dotted
+      notation 'In the model; the traces saw no call'
+    }
+    include * -> * where kind is observed with {
+      color red
+      line solid
+      notation 'In the traces, not in the model'
+    }
+  }
+  view api_observed extends api {
+    title 'Inside the API, against the traces'
+    include * -> * where tag is #untraced with {
+      notation 'In the model; the traces cannot tell'
+    }
+    include * -> * where tag is #seen with {
+      color green
+      line solid
+      notation 'In the model, and in the traces'
+    }
+    include * -> * where tag is #unseen with {
+      color amber
+      line dotted
+      notation 'In the model; the traces saw no call'
+    }
+    include * -> * where kind is observed with {
+      color red
+      line solid
+      notation 'In the traces, not in the model'
+    }
+  }
+  view orders_observed extends orders {
+    title 'An order, end to end, against the traces'
+    include * -> * where tag is #untraced with {
+      notation 'In the model; the traces cannot tell'
+    }
+    include * -> * where tag is #seen with {
+      color green
+      line solid
+      notation 'In the model, and in the traces'
+    }
+    include * -> * where tag is #unseen with {
+      color amber
+      line dotted
+      notation 'In the model; the traces saw no call'
+    }
+    include * -> * where kind is observed with {
+      color red
+      line solid
+      notation 'In the traces, not in the model'
+    }
+  }
+}
