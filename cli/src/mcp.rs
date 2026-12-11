@@ -342,13 +342,17 @@ pub struct Server {
     review: PathBuf,
     /// How often a client that asked is told a call still waits.
     tell: Duration,
+    /// The review as it was when a waiting call was last answered with
+    /// what the reviewer sent: that is the agent's to have seen once the
+    /// answer has gone out.
+    told: Option<Review>,
 }
 
 impl Server {
     pub fn new(paths: Vec<PathBuf>) -> Server {
         let review = review::file_for(&paths);
         let (sources, workspace) = (Vec::new(), Workspace::default());
-        let mut server = Server { paths, sources, workspace, review, tell: TELL };
+        let mut server = Server { paths, sources, workspace, review, tell: TELL, told: None };
         server.refresh();
         server
     }
@@ -361,8 +365,9 @@ impl Server {
         };
         let (author, said) = (Author::Agent, text("text")?.to_string());
         let change = if tool == "reply" {
-            let thread = args["thread"].as_u64().ok_or("'reply' needs 'thread', a thread's number")?;
-            Change::Reply { thread: thread as u32, author, text: said }
+            let thread = args["thread"].as_u64().and_then(|n| u32::try_from(n).ok());
+            let thread = thread.ok_or("'reply' needs 'thread', a thread's number")?;
+            Change::Reply { thread, author, text: said }
         } else {
             let on = args["on"].as_str().unwrap_or_default();
             let (on, about) = c4_query::subject(&self.workspace.model, text("view")?, on)?;
@@ -370,8 +375,13 @@ impl Server {
             let view = text("view")?.trim().to_string();
             Change::Comment { view, on, about, author, text: said }
         };
-        let (_, threads) = review::change(&self.review, std::slice::from_ref(&change))?;
-        let thread = threads[0].expect("said in a thread");
+        let thread = review::update(&self.review, |review| {
+            // As the agent is shown it: a thread that is only what the
+            // reviewer has not sent is not there to answer, or to name.
+            review.without_drafts().apply(&change)?;
+            review.apply(&change)
+        })?;
+        let thread = thread.expect("said in a thread");
         Ok(match change {
             Change::Comment { on, view, .. } => {
                 format!(
@@ -456,39 +466,56 @@ impl Server {
     }
 
     /// Looks whether a call that waits has what it waits for: what the
-    /// reviewer sent, which is then the agent's to have seen. Its answer,
-    /// once there is one: that, or after `waited` its limit, that nothing
-    /// came.
+    /// reviewer sent. Its answer, once there is one: that, or after
+    /// `waited` its limit, that nothing came. What it told is the agent's
+    /// to have seen only once the answer has gone out ([`Self::delivered`]).
     fn look(&mut self, call: &Waiting, waited: Duration) -> Option<String> {
         self.refresh();
-        let model = &self.workspace.model;
-        // Told and marked as told in one writing of the file, so nothing
-        // sent in between is marked without having been told.
-        let taken = review::update(&self.review, |review| {
-            // What to do next depends on whether anything was said: news
-            // alone, that the design was accepted, asks for nothing.
-            let threads = review.sent().next().is_some();
-            let sent = c4_query::sent(model, review);
-            if sent.is_some() {
-                review.apply(&Change::Seen)?;
-            }
-            Ok(sent.map(|sent| (sent, threads)))
+        let sent = review::read(&self.review).map(|review| {
+            let sent = c4_query::sent(&self.workspace.model, &review);
+            (sent, review)
         });
-        let answer = match taken {
-            Ok(Some((sent, true))) => Ok(format!(
-                "{sent}\n\nFor each thread, change the model, then reply in it saying what you changed, or why not. When every one is answered, call await_review again."
-            )),
-            Ok(Some((sent, false))) => Ok(format!(
-                "{sent}\n\nNothing is asked of you. Call await_review again if the review goes on."
-            )),
-            Ok(None) if waited >= call.limit => Ok(format!(
+        let answer = match sent {
+            Ok((Some(sent), review)) => {
+                // What to do next depends on whether anything was said:
+                // news alone, that the design was accepted, asks for
+                // nothing.
+                let asked = review.sent().next().is_some();
+                self.told = Some(review);
+                Ok(match asked {
+                    true => format!(
+                        "{sent}\n\nFor each thread, change the model, then reply in it saying what you changed, or why not. When every one is answered, call await_review again."
+                    ),
+                    false => format!(
+                        "{sent}\n\nNothing is asked of you. Call await_review again if the review goes on."
+                    ),
+                })
+            }
+            Ok((None, _)) if waited >= call.limit => Ok(format!(
                 "The reviewer has sent nothing in {}. Call await_review again to keep waiting.",
                 plural((waited.as_secs() / 60) as usize, "minute", "minutes")
             )),
-            Ok(None) => return None,
+            Ok((None, _)) => return None,
             Err(why) => Err(why),
         };
         Some(json!({ "jsonrpc": "2.0", "id": call.id, "result": said(answer) }).to_string())
+    }
+
+    /// The answers so far have gone out: what the last of them told of the
+    /// review is the agent's to have seen. Not if more was sent since it
+    /// was read: then nothing is marked, and the next call tells it all
+    /// again, since told twice is better than marked and never told.
+    fn delivered(&mut self) {
+        let Some(told) = self.told.take() else { return };
+        // What the reviewer has written since and not sent changes
+        // nothing about what the agent was told.
+        let told = told.without_drafts();
+        let _ = review::update(&self.review, |review| {
+            if review.without_drafts() == told {
+                review.apply(&Change::Seen)?;
+            }
+            Ok(())
+        });
     }
 
     /// Answers messages from `input` on `output` until `input` ends. While
@@ -515,10 +542,12 @@ impl Server {
                 };
                 let replies = self.step(line.trim(), &mut waiting);
                 for reply in replies {
+                    // An answer nobody got told nobody anything.
                     if writeln!(output, "{reply}").and_then(|_| output.flush()).is_err() {
                         return;
                     }
                 }
+                self.delivered();
             }
         });
     }

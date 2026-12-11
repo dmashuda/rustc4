@@ -96,6 +96,26 @@ fn what_the_reviewer_writes_is_a_draft_until_it_is_sent() {
 }
 
 #[test]
+fn what_is_sent_is_said_after_what_the_agent_said_meanwhile() {
+    let mut review = Review::default();
+    review.apply(&comment("index", "node.a", Author::Reviewer, "First")).unwrap();
+    review.apply(&Change::Send).unwrap();
+    review.apply(&Change::Seen).unwrap();
+    // The reviewer writes more; the agent, who is not shown it, answers
+    // what it was sent.
+    review.apply(&Change::Reply { thread: 1, author: Author::Reviewer, text: "And more".into() }).unwrap();
+    review.apply(&Change::Reply { thread: 1, author: Author::Agent, text: "Done.".into() }).unwrap();
+    assert_eq!(review.thread(1).unwrap().turn(), Turn::Unsent);
+    review.apply(&Change::Send).unwrap();
+    let thread = review.thread(1).unwrap();
+    let said: Vec<_> = thread.messages.iter().map(|m| (m.text.as_str(), m.delivery)).collect();
+    assert_eq!(said, [("First", Delivery::Seen), ("Done.", Delivery::Seen), ("And more", Delivery::Sent)]);
+    // It is the agent that has something to answer.
+    assert_eq!(thread.turn(), Turn::Agent);
+    assert_eq!(review.sent().count(), 1);
+}
+
+#[test]
 fn what_cannot_be_done_says_why_and_changes_nothing() {
     let mut review = Review::default();
     let reply = |thread| Change::Reply { thread, author: Author::Agent, text: "Yes".into() };

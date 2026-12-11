@@ -349,6 +349,16 @@ impl Review {
                 Ok(Some(*thread))
             }
             Change::Send => {
+                // What is sent is said now: after whatever the agent said
+                // in the thread while it was still unsent, so that the
+                // last to speak is the one not yet answered.
+                for thread in &mut self.threads {
+                    let all = std::mem::take(&mut thread.messages);
+                    let (unsent, said): (Vec<_>, Vec<_>) =
+                        all.into_iter().partition(|m| m.delivery == Delivery::Draft);
+                    thread.messages = said;
+                    thread.messages.extend(unsent);
+                }
                 self.deliver(Delivery::Draft, Delivery::Sent);
                 Ok(None)
             }

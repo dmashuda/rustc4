@@ -29,7 +29,10 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     assert_eq!(threads, [Some(2), Some(1)]);
     assert_eq!(read(&file).unwrap(), review);
     assert_eq!(text(&file).unwrap(), review.write());
-    assert!(!file.with_extension("json.tmp").exists());
+    // Nothing is left beside it.
+    let beside: Vec<_> =
+        std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(beside, ["rustc4-review.json"]);
 
     // One that cannot be done: none is.
     let before = text(&file).unwrap();
@@ -64,4 +67,65 @@ fn the_design_last_accepted_is_kept_beside_the_review() {
     assert_eq!(again.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["model {}", "views {}"]);
     // Anything rustc4 reads a bundle with reads it.
     assert_eq!(crate::read_sources(&[dir.join("shop.baseline.json")]).unwrap().len(), 2);
+}
+
+/// As `serve` and `mcp` do, each from its own process: many writers at
+/// once, and nothing any of them wrote is lost.
+#[test]
+fn writers_at_once_do_not_undo_each_other() {
+    let file = crate::tests::scratch("review-together").join("rustc4-review.json");
+    let comment = |author, text: String| Change::Comment {
+        view: "index".into(),
+        on: Subject::View,
+        about: "Landscape".into(),
+        author,
+        text,
+    };
+    std::thread::scope(|scope| {
+        for (author, who) in [(Author::Reviewer, "reviewer"), (Author::Agent, "agent")] {
+            let (file, comment) = (&file, &comment);
+            scope.spawn(move || {
+                for n in 0..60 {
+                    change(file, &[comment(author, format!("{who} {n}"))]).unwrap();
+                }
+            });
+        }
+    });
+    let review = read(&file).unwrap();
+    assert_eq!(review.threads.len(), 120);
+    let mut ids: Vec<u32> = review.threads.iter().map(|t| t.id).collect();
+    ids.dedup();
+    assert_eq!(ids, (1..=120).collect::<Vec<u32>>());
+    assert!(!file.with_extension("json.lock").exists());
+}
+
+#[test]
+fn a_lock_left_behind_is_waited_out_or_broken() {
+    let file = crate::tests::scratch("review-lock").join("rustc4-review.json");
+    let lock = file.with_extension("json.lock");
+    // Held by someone who lets go: waited for.
+    std::fs::write(&lock, "").unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(100));
+            std::fs::remove_file(&lock).unwrap();
+        });
+        let started = Instant::now();
+        change(&file, &[Change::Resolve { thread: 1 }]).unwrap_err();
+        assert!(started.elapsed() >= Duration::from_millis(90));
+    });
+    assert!(!lock.exists());
+    // Left by someone long gone: broken.
+    std::fs::write(&lock, "").unwrap();
+    let old = std::time::SystemTime::now() - STALE - Duration::from_secs(1);
+    std::fs::File::options().write(true).open(&lock).unwrap().set_modified(old).unwrap();
+    let said = Change::Comment {
+        view: "index".into(),
+        on: Subject::View,
+        about: "Landscape".into(),
+        author: Author::Agent,
+        text: "Hello".into(),
+    };
+    assert_eq!(change(&file, &[said]).unwrap().1, [Some(1)]);
+    assert!(!lock.exists());
 }

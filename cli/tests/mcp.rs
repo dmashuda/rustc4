@@ -6,7 +6,11 @@ fn handle(server: &mut Server, line: &str) -> Option<String> {
     match server.receive(line) {
         Received::Nothing => None,
         Received::Reply(reply) => Some(reply),
-        Received::Wait(call) => server.look(&call, call.limit),
+        Received::Wait(call) => {
+            let answer = server.look(&call, call.limit);
+            server.delivered();
+            answer
+        }
     }
 }
 
@@ -229,6 +233,9 @@ fn what_cannot_be_said_says_why() {
         failed(&mut server, "reply", json!({ "text": "Hi" })),
         "'reply' needs 'thread', a thread's number"
     );
+    // A number too big to be a thread's is not another thread's.
+    let huge = json!({ "thread": 4294967297u64, "text": "Hi" });
+    assert_eq!(failed(&mut server, "reply", huge), "'reply' needs 'thread', a thread's number");
     assert_eq!(
         failed(&mut server, "reply", json!({ "thread": 4, "text": "Hi" })),
         "There is no thread 4: nobody has commented yet."
@@ -319,6 +326,7 @@ fn a_call_waits_while_the_rest_is_answered() {
     // The reviewer sends: the next look answers the call that waited.
     reviewer(&dir, &[writes(1, "Yes."), Change::Send]);
     let replies = parsed(server.step("", &mut waiting));
+    server.delivered();
     assert!(waiting.is_none());
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0]["id"], 1);
@@ -430,4 +438,58 @@ fn says_what_differs_from_the_design_last_accepted() {
     let (text, failed) = tool(&mut server, "changes", json!({}));
     assert!(failed && text.contains("rustc4-baseline.json: not a bundle"), "{text}");
     assert!(!tool(&mut server, "views", json!({})).1);
+}
+
+#[test]
+fn what_was_sent_is_seen_only_once_its_answer_has_gone_out() {
+    let (dir, mut server) = reviewed("mcp-await-delivery");
+    tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    reviewer(&dir, &[writes(1, "No."), Change::Send]);
+    let call = Waiting::new(json!(1), &Value::Null, &json!({}));
+    let kept = || std::fs::read_to_string(dir.join("rustc4-review.json")).unwrap();
+
+    // Answered, and the answer never went out: it is told again.
+    assert!(server.look(&call, Duration::ZERO).unwrap().contains("reviewer (new): No."));
+    server.told = None;
+    assert!(kept().contains(r#""delivery": "sent""#));
+    assert!(server.look(&call, Duration::ZERO).unwrap().contains("reviewer (new): No."));
+
+    // More is sent before the answer is out: nothing is marked, and the
+    // next answer has both.
+    reviewer(&dir, &[writes(1, "Add the warehouse."), Change::Send]);
+    server.delivered();
+    let both = server.look(&call, Duration::ZERO).unwrap();
+    assert!(
+        both.contains("reviewer (new): No.") && both.contains("reviewer (new): Add the warehouse."),
+        "{both}"
+    );
+
+    // Something written and not sent meanwhile is no reason to tell it again.
+    reviewer(&dir, &[writes(1, "Still thinking")]);
+    server.delivered();
+    assert!(!kept().contains(r#""delivery": "sent""#));
+    assert!(kept().contains(r#""delivery": "draft""#));
+    assert!(server.look(&call, Duration::ZERO).is_none());
+}
+
+#[test]
+fn a_thread_the_reviewer_has_not_sent_is_not_the_agents_to_know() {
+    let (dir, mut server) = reviewed("mcp-unsent-thread");
+    tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    // A thread of the reviewer's own, not sent yet.
+    let unsent = Change::Comment {
+        view: "index".into(),
+        on: c4_review::Subject::View,
+        about: "Landscape".into(),
+        author: Author::Reviewer,
+        text: "Thinking aloud".into(),
+    };
+    reviewer(&dir, &[unsent]);
+    let (text, failed) = tool(&mut server, "reply", json!({ "thread": 2, "text": "Hello" }));
+    assert!(failed);
+    assert_eq!(text, "There is no thread 2. There are: 1.");
+    assert_eq!(review::read(&dir.join("rustc4-review.json")).unwrap().thread(2).unwrap().messages.len(), 1);
+    // Sent, it is.
+    reviewer(&dir, &[Change::Send]);
+    assert!(!tool(&mut server, "reply", json!({ "thread": 2, "text": "Hello" })).1);
 }
