@@ -203,6 +203,18 @@ function showModel(model: Published | null) {
   if (model.baseline) ui.setBaseline(JSON.stringify(model.baseline));
 }
 
+// A reading of the review was not shown, for what was in its way. That
+// may have been older than the reading: the answer to something sent
+// before another wrote to the review. So it is read again once nothing is
+// in the way.
+let missed = false;
+
+function catchUp() {
+  if (!missed || ahead()) return;
+  missed = false;
+  void refresh();
+}
+
 /// Shows everything as it is where it is kept: the model, the design last
 /// accepted and the review.
 async function refresh() {
@@ -214,7 +226,9 @@ async function refresh() {
   // Not over a review shown since this began to read, nor over what was
   // done here and is still on its way there.
   if (now !== null && before === showing && !ahead()) showReview(now);
+  else if (now !== null) missed = true;
   if (model || now !== null) draw(JSON.parse(ui.screen()));
+  catchUp();
 }
 
 /// Sends what was done to the review here to where it is kept, and shows
@@ -256,6 +270,7 @@ async function sendChanges() {
     retry = window.setTimeout(sendChanges, 3000);
   } finally {
     sending = false;
+    catchUp();
   }
 }
 
