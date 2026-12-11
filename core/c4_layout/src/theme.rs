@@ -57,6 +57,16 @@ pub fn line_text(name: &str, custom: &BTreeMap<String, String>) -> String {
     }
 }
 
+/// The color that says how something differs from what it was. Each reads
+/// on a light page and a dark one, and beside every element color.
+pub fn delta(delta: c4_model::Delta) -> &'static str {
+    match delta {
+        c4_model::Delta::Added => "#1a9f53",
+        c4_model::Delta::Changed => "#d98200",
+        c4_model::Delta::Removed => "#d6336c",
+    }
+}
+
 fn hex((r, g, b): (u8, u8, u8)) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }

@@ -47,6 +47,7 @@ Questions for query:
   path <from> <to>              How one reaches the other
   views | view <id>             A view, as text
   comments [all]                What has been said in its review
+  changes                       What differs from the design last accepted
 
 Options:
   -o, --out <dir>       Where to write (default: the current directory; for build, ./dist)
@@ -63,7 +64,9 @@ Options:
   --review              With serve: take comments on the diagrams, and keep
                         them in a file beside the model (rustc4-review.json
                         in a directory, shop.review.json for shop.c4), where
-                        an agent reads and answers them through mcp
+                        an agent reads and answers them through mcp; and
+                        show what has changed since the design was accepted
+                        (kept beside it, as rustc4-baseline.json)
 ";
 
 /// Runs the command line; returns the exit code.
@@ -433,12 +436,8 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     }
     let ws = c4_model::load(&read_sources(&paths)?);
     let question = mcp::question(&args[split + 1..])?;
-    // Only a question about the review needs its file to be one.
-    let said = match question {
-        mcp::Question::Comments { .. } => review::read(&review::file_for(&paths))?,
-        _ => c4_review::Review::default(),
-    };
-    match mcp::answer(&ws, &said, &question) {
+    let reviewed = mcp::Reviewed::of(&review::file_for(&paths), &question)?;
+    match mcp::answer(&ws, &reviewed, &question) {
         Ok(text) => {
             let _ = writeln!(out, "{text}");
             Ok(0)

@@ -212,3 +212,63 @@ fn takes_no_comments_unless_asked_to() {
     let refused = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(dir.join("rustc4-review.json")));
     assert!(refused.err().unwrap().contains("rustc4-review.json: not a review: "));
 }
+
+#[test]
+fn keeps_the_design_last_accepted_and_serves_it_with_the_model() {
+    let dir = crate::tests::scratch("serve-accept");
+    let model = |name: &str| {
+        format!(
+            "specification {{ element box }} model {{ a = box '{name}' }} views {{ view index {{ include * }} }}"
+        )
+    };
+    std::fs::write(dir.join("m.c4"), model("Before")).unwrap();
+    let file = dir.join("rustc4-review.json");
+    let kept = dir.join("rustc4-baseline.json");
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let addr = server.addr().unwrap();
+    std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
+    let served = || -> serde_json::Value { serde_json::from_str(body(&get(addr, "/model.json"))).unwrap() };
+    let named = |value: &serde_json::Value| value[0]["text"].as_str().unwrap().contains("'Before'");
+
+    // What it first shows is kept as what was accepted, and goes with the model.
+    assert_eq!(site::unbundle(&std::fs::read(&kept).unwrap()).unwrap()[0].name, "m.c4");
+    let first = served();
+    assert!(named(&first["sources"]) && named(&first["baseline"]));
+
+    let mut events = TcpStream::connect(addr).unwrap();
+    write!(events, "GET /changes HTTP/1.1\r\n\r\n").unwrap();
+    let mut events = BufReader::new(events);
+    let mut next = || loop {
+        let mut line = String::new();
+        assert!(events.read_line(&mut line).unwrap() > 0, "the stream ended");
+        if let Some(data) = line.strip_prefix("data: ") {
+            return data.trim().parse::<u64>().unwrap();
+        }
+    };
+    let mut version = next();
+
+    // The model changes; what was accepted does not.
+    std::fs::write(dir.join("m.c4"), model("After")).unwrap();
+    version = (version + 1..).find(|_| next() > version).map(|_| version + 1).unwrap();
+    let changed = served();
+    assert!(!named(&changed["sources"]) && named(&changed["baseline"]));
+
+    // Accepted: the design as it stands is kept, and the agent has news.
+    let json = format!("host: {addr}\r\ncontent-type: application/json\r\n");
+    let answer = post(addr, "/review", &json, r#"[{"do":"accept"}]"#);
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    assert!(body(&answer).contains(r#""accepted""#), "{answer}");
+    assert!(next() > version);
+    let accepted = served();
+    assert!(!named(&accepted["sources"]) && !named(&accepted["baseline"]));
+    assert!(std::fs::read_to_string(&kept).unwrap().contains("'After'"));
+
+    // Started again, it compares with what was accepted, not with what is there.
+    std::fs::write(dir.join("m.c4"), model("Later")).unwrap();
+    let again = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file)).unwrap();
+    let addr = again.addr().unwrap();
+    std::thread::spawn(move || again.run(&mut std::io::sink(), &mut std::io::sink()));
+    let later: serde_json::Value = serde_json::from_str(body(&get(addr, "/model.json"))).unwrap();
+    assert!(later["baseline"][0]["text"].as_str().unwrap().contains("'After'"));
+    assert!(later["sources"][0]["text"].as_str().unwrap().contains("'Later'"));
+}

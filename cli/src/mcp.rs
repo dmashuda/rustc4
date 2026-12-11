@@ -5,15 +5,16 @@
 //! in //core/c4_query, which answer in text. The sources are read again
 //! whenever they have changed, so the answers follow the files.
 //!
-//! Four of the tools are about the review of the model, kept in a file
+//! Five of the tools are about the review of the model, kept in a file
 //! beside it (`review.rs`): what the reviewer said on the diagrams that
-//! `rustc4 serve --review` shows, two to say something back, and one that
-//! waits until the reviewer sends what they have written. That one is why
+//! `rustc4 serve --review` shows, two to say something back, what differs
+//! from the design the reviewer last accepted, and one that waits until
+//! the reviewer sends what they have written or accepts the design. That one is why
 //! the input is read on a thread of its own: while it waits, the file is
 //! looked at, and whatever else is asked is still answered.
 
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -63,11 +64,37 @@ pub enum Question {
     Comments {
         all: bool,
     },
+    /// What differs from the design the reviewer last accepted.
+    Changes,
+}
+
+/// What of a model's review a question is answered from: what was said,
+/// and the design last accepted. Each is read only for a question about
+/// it, so a model with no review, or one whose file is not one, can still
+/// be asked about.
+#[derive(Default)]
+pub struct Reviewed {
+    said: Review,
+    accepted: Option<Workspace>,
+}
+
+impl Reviewed {
+    /// What the question needs of the review kept in `file`.
+    pub fn of(file: &Path, question: &Question) -> Result<Reviewed, String> {
+        Ok(match question {
+            Question::Comments { .. } => Reviewed { said: review::read(file)?, accepted: None },
+            Question::Changes => {
+                let accepted = review::accepted(file)?.map(|sources| c4_model::load(&sources));
+                Reviewed { said: Review::default(), accepted }
+            }
+            _ => Reviewed::default(),
+        })
+    }
 }
 
 /// The answer, or what was wrong with the question. `said`: the review of
 /// the model, for a question about it.
-pub fn answer(ws: &Workspace, said: &Review, question: &Question) -> Result<String, String> {
+pub fn answer(ws: &Workspace, reviewed: &Reviewed, question: &Question) -> Result<String, String> {
     let model = &ws.model;
     match question {
         Question::Overview => {
@@ -91,7 +118,11 @@ pub fn answer(ws: &Workspace, said: &Review, question: &Question) -> Result<Stri
         Question::Path { from, to } => c4_query::path(model, from, to),
         Question::Views => Ok(c4_query::views(model)),
         Question::View { id } => c4_query::view(model, id),
-        Question::Comments { all } => Ok(c4_query::comments(model, said, *all)),
+        Question::Comments { all } => Ok(c4_query::comments(model, &reviewed.said, *all)),
+        Question::Changes => Ok(match &reviewed.accepted {
+            Some(accepted) => c4_query::changes(&accepted.model, model),
+            None => "No design has been accepted yet, so there is nothing to compare this one with. The first one `rustc4 serve --review` shows is kept as that, until the reviewer accepts another.".to_string(),
+        }),
     }
 }
 
@@ -134,10 +165,11 @@ pub fn question(args: &[String]) -> Result<Question, String> {
         Some("views") => Question::Views,
         Some("view") => Question::View { id: need(1, "a view's id")? },
         Some("comments") => Question::Comments { all: words.get(1) == Some(&"all") },
+        Some("changes") => Question::Changes,
         Some(other) => return Err(format!("unknown question '{other}' (try --help)")),
         None => {
             return Err(
-                "ask something: overview, search, element, uses, used-by, path, views, view or comments"
+                "ask something: overview, search, element, uses, used-by, path, views, view, comments or changes"
                     .into(),
             );
         }
@@ -150,7 +182,7 @@ fn review_tools() -> Vec<Value> {
     vec![
         json!({
             "name": "await_review",
-            "description": "Wait for the reviewer. They comment on the diagrams in a browser and send what they wrote when they are ready; this returns then, with each thread that has something new in it. Call it whenever you have nothing left to answer: after writing a design for review, and again after replying to every thread of the last round. It returns at once if something was sent already, and with nothing after a long while: then call it again.",
+            "description": "Wait for the reviewer. They comment on the diagrams in a browser and send what they wrote when they are ready, or accept the design as it stands; this returns then, with each thread that has something new in it. Call it whenever you have nothing left to answer: after writing a design for review, and again after replying to every thread of the last round. It returns at once if something was sent already, and with nothing after a long while: then call it again.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "minutes": { "type": "integer", "description": "How long to wait before returning with nothing. Leave out to wait as long as the call can stay open." } }
@@ -163,6 +195,11 @@ fn review_tools() -> Vec<Value> {
                 "type": "object",
                 "properties": { "all": { "type": "boolean", "description": "Also the resolved threads (default: only the open ones)." } }
             }
+        }),
+        json!({
+            "name": "changes",
+            "description": "What differs from the design the reviewer last accepted, view by view: what their diagrams mark as added, changed or gone. Check it after changing the model, to see what the reviewer will be shown.",
+            "inputSchema": { "type": "object", "properties": {} }
         }),
         json!({
             "name": "comment",
@@ -292,6 +329,7 @@ fn tool_question(name: &str, args: &Value) -> Result<Question, String> {
         "views" => Question::Views,
         "view" => Question::View { id: text("id")? },
         "comments" => Question::Comments { all: args["all"].as_bool().unwrap_or(false) },
+        "changes" => Question::Changes,
         other => return Err(format!("There is no tool '{other}'.")),
     })
 }
@@ -356,12 +394,7 @@ impl Server {
             return self.say(tool, args);
         }
         let question = tool_question(tool, args)?;
-        // Only a question about the review needs its file to be one.
-        let said = match question {
-            Question::Comments { .. } => review::read(&self.review)?,
-            _ => Review::default(),
-        };
-        answer(&self.workspace, &said, &question)
+        answer(&self.workspace, &Reviewed::of(&self.review, &question)?, &question)
     }
 
     /// Reads the sources again, and the model if any of them changed. If
@@ -440,7 +473,7 @@ impl Server {
         });
         let answer = match taken {
             Ok(Some(sent)) => Ok(format!(
-                "{sent}\n\nChange the model for each, then reply in its thread saying what you changed, or why not. When every one is answered, call await_review again."
+                "{sent}\n\nFor each thread, change the model, then reply in it saying what you changed, or why not. When every one is answered, call await_review again."
             )),
             Ok(None) if waited >= call.limit => Ok(format!(
                 "The reviewer has sent nothing in {}. Call await_review again to keep waiting.",

@@ -13,11 +13,11 @@ pub mod theme;
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, ViewEdge};
+use c4_model::{Comparison, ComputedView, ViewEdge};
 
 pub use diagram::{
-    Anchor, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Marker, Node, Point,
-    Shape, TextRole,
+    Anchor, Delta, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Mark, Marker,
+    Node, Point, Shape, TextRole,
 };
 pub use text::FONT_FAMILY;
 
@@ -134,6 +134,25 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         && let Some(legend) = legend::legend(view, colors, diagram.width)
     {
         legend::put_over(&mut diagram, legend);
+    }
+    diagram
+}
+
+/// Lays out a view beside what it was: every box and line of either, and
+/// each that differs marked as added, changed or gone.
+pub fn layout_compared(
+    compared: &Comparison,
+    colors: &BTreeMap<String, String>,
+    options: Options,
+) -> Diagram {
+    let mut diagram = layout_with(&compared.view, colors, options);
+    for node in &mut diagram.nodes {
+        node.mark = compared.nodes.get(&node.id).map(|difference| draw::mark(difference.delta));
+    }
+    for edge in &mut diagram.edges {
+        if let Some(difference) = compared.edges.get(&edge.id) {
+            draw::mark_edge(edge, difference.delta);
+        }
     }
     diagram
 }

@@ -3,7 +3,7 @@
 //! line of a view means to comment on.
 
 use c4_model::{Model, plural};
-use c4_review::{Author, Delivery, Review, Subject, Thread, Turn, called};
+use c4_review::{Author, Delivery, News, Review, Subject, Thread, Turn, called};
 
 use crate::{listed, views};
 
@@ -95,23 +95,30 @@ pub fn comments(model: &Model, review: &Review, all: bool) -> String {
 }
 
 /// What the reviewer has sent and the agent has not been given yet: each
-/// thread any of it is in, whole, with what is new marked. `None` when
-/// there is nothing.
+/// thread any of it is in, whole, with what is new marked, and the news
+/// that is in no thread. `None` when there is nothing.
 pub fn sent(model: &Model, review: &Review) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for news in &review.news {
+        parts.push(match news {
+            News::Accepted => "The reviewer accepted the design as it stands. What you change from here is shown to them against it.".to_string(),
+        });
+    }
     let review = review.without_drafts();
     let threads: Vec<&Thread> = review.sent().collect();
-    if threads.is_empty() {
-        return None;
+    if !threads.is_empty() {
+        let new = threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Sent).count();
+        let unattached = review.unattached(model);
+        let lines: Vec<String> =
+            threads.iter().map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
+        parts.push(format!(
+            "The reviewer sent {} in {}:\n\n{}",
+            plural(new, "comment", "comments"),
+            plural(threads.len(), "thread", "threads"),
+            lines.join("\n")
+        ));
     }
-    let new = threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Sent).count();
-    let unattached = review.unattached(model);
-    let lines: Vec<String> = threads.iter().map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
-    Some(format!(
-        "The reviewer sent {} in {}:\n\n{}",
-        plural(new, "comment", "comments"),
-        plural(threads.len(), "thread", "threads"),
-        lines.join("\n")
-    ))
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 /// What a comment is to be on, and what the view calls it. `on` names a

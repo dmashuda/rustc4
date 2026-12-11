@@ -43,3 +43,25 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     assert!(failed.starts_with(&format!("{}: not a review: ", file.display())), "{failed}");
     assert_eq!(text(&file).unwrap(), "{ oops");
 }
+
+#[test]
+fn the_design_last_accepted_is_kept_beside_the_review() {
+    let dir = crate::tests::scratch("review-accept");
+    assert_eq!(baseline_for(&dir.join("rustc4-review.json")), dir.join("rustc4-baseline.json"));
+    assert_eq!(baseline_for(&dir.join("shop.review.json")), dir.join("shop.baseline.json"));
+
+    let file = dir.join("shop.review.json");
+    assert_eq!(accepted(&file).unwrap().map(|s| s.len()), None);
+    let sources = vec![
+        Source { name: format!("{}/shop.c4", dir.display()), text: "model {}".into() },
+        Source { name: format!("{}/more/views.c4", dir.display()), text: "views {}".into() },
+    ];
+    // Kept as a bundle is: each by where it is among them.
+    let kept = accept(&file, &sources).unwrap();
+    let names: Vec<_> = kept.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["shop.c4", "more/views.c4"]);
+    let again = accepted(&file).unwrap().unwrap();
+    assert_eq!(again.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["model {}", "views {}"]);
+    // Anything rustc4 reads a bundle with reads it.
+    assert_eq!(crate::read_sources(&[dir.join("shop.baseline.json")]).unwrap().len(), 2);
+}

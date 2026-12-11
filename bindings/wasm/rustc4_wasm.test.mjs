@@ -101,6 +101,17 @@ screen = JSON.parse(reviewed.setReview(JSON.stringify(kept)));
 assert.equal(screen.pins[0].turn, "reviewer");
 assert.equal(screen.details.discussion.threads[0].messages.length, 2);
 
+// The design last accepted comes in as sources do; what differs from it is
+// in the screen and drawn in the SVG.
+screen = JSON.parse(reviewed.setBaseline(JSON.stringify([{ name: "shop.c4", text: text.replace("'Shop'", "'Store'") }])));
+assert.equal(screen.views[0].detail, "changed");
+assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.enabled], ["1", true, true]);
+assert.match(reviewed.svg(undefined), /data-id="shop" data-kind="system" data-view="shop" data-delta="changed"/);
+screen = JSON.parse(reviewed.tap("accept"));
+assert.equal(screen.changes, null);
+assert.equal(reviewed.takeChanges(), '[{"do":"accept"}]');
+assert.ok(!reviewed.svg(undefined).includes("data-delta"));
+
 // Sources that are not JSON are no sources.
 const empty = new C4Ui("not json", false);
 screen = JSON.parse(empty.screen());

@@ -168,6 +168,25 @@ fn a_review_is_a_file_and_a_change_is_a_message() {
 }
 
 #[test]
+fn accepting_is_news_for_the_agent_until_it_is_told() {
+    let mut review = Review::default();
+    assert_eq!(review.apply(&Change::Accept), Ok(None));
+    review.apply(&Change::Accept).unwrap();
+    assert_eq!(review.news, [News::Accepted]);
+    let text = review.write();
+    assert!(text.contains(r#""news": ["#) && text.contains(r#""accepted""#), "{text}");
+    assert_eq!(Review::read(&text).unwrap(), review);
+    review.apply(&Change::Seen).unwrap();
+    assert!(review.news.is_empty());
+    // With nothing to tell, a file says nothing of it.
+    assert!(!review.write().contains("news"));
+    // It is the reviewer's to accept.
+    assert_eq!(Change::Accept.by(Author::Reviewer), Some(Change::Accept));
+    assert_eq!(Change::Accept.by(Author::Agent), None);
+    assert_eq!(serde_json::from_str::<Change>(r#"{"do":"accept"}"#).unwrap(), Change::Accept);
+}
+
+#[test]
 fn a_thread_whose_subject_is_gone_is_unattached() {
     let source = "specification { element box }
         model { a = box; b = box; a -> b }

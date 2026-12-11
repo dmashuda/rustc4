@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use c4_model::{Arrow, ComputedView, IconPosition, Line, ViewEdge, ViewNode};
 
 use crate::diagram::{
-    Anchor, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Marker, Node, Point, TextRole,
+    Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Marker, Node, Point,
+    TextRole,
 };
 use crate::measure::*;
 use crate::{graph, sequence, text, theme};
@@ -171,6 +172,7 @@ pub(crate) fn node(
         icon,
         labels,
         navigate_to: node.navigate_to.clone(),
+        mark: None,
     }
 }
 
@@ -237,7 +239,36 @@ pub(crate) fn edge(
         labels,
         title: edge.label.clone(),
         navigate_to: edge.navigate_to.clone(),
+        mark: None,
     }
+}
+
+/// How to show that something differs from what it was: in the color for
+/// how, with what is gone drawn faint and its outline dashed.
+pub(crate) fn mark(delta: Delta) -> Mark {
+    let gone = delta == Delta::Removed;
+    Mark {
+        delta,
+        color: theme::delta(delta).to_string(),
+        line: if gone { LineStyle::Dashed } else { LineStyle::Solid },
+        width: 3.0,
+        gap: 5.0,
+        opacity: if gone { 0.45 } else { 1.0 },
+    }
+}
+
+/// A line that differs is drawn in the color for how, words and all; one
+/// that is gone dashed as well.
+pub(crate) fn mark_edge(edge: &mut Edge, delta: Delta) {
+    let mark = mark(delta);
+    edge.color = mark.color.clone();
+    for label in &mut edge.labels {
+        label.color = mark.color.clone();
+    }
+    if delta == Delta::Removed {
+        edge.line = LineStyle::Dashed;
+    }
+    edge.mark = Some(mark);
 }
 
 /// What a frame says, at the top of one of its parts.

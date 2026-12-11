@@ -347,7 +347,9 @@ fn the_screen_is_json_without_the_diagram() {
     assert_eq!(
         keys,
         [
+            "accept",
             "back",
+            "changes",
             "controls",
             "description",
             "details",

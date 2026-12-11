@@ -8,6 +8,7 @@
 //! on `c4_markdown`, which reads what is said in Markdown.
 
 mod ast;
+mod compare;
 mod lexer;
 mod load;
 mod model;
@@ -17,6 +18,7 @@ mod text;
 mod view;
 
 pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
+pub use compare::{Comparison, Delta, Difference, compare};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use load::load;
 pub use model::{

@@ -224,7 +224,11 @@ pub enum Change {
     Discard {
         thread: u32,
     },
-    /// The agent's: it has been given everything sent.
+    /// The reviewer's: the design is right as it stands. What changes
+    /// after is shown against it. Whoever keeps the design as it was
+    /// accepted does so; the review only has it to tell the agent.
+    Accept,
+    /// The agent's: it has been given everything sent, and the news.
     Seen,
 }
 
@@ -239,10 +243,20 @@ impl Change {
             }
             Change::Reply { thread, text, .. } => Some(Change::Reply { thread, author, text }),
             other @ (Change::Resolve { .. } | Change::Reopen { .. }) => Some(other),
-            other @ (Change::Send | Change::Discard { .. }) => (author == Author::Reviewer).then_some(other),
+            other @ (Change::Send | Change::Discard { .. } | Change::Accept) => {
+                (author == Author::Reviewer).then_some(other)
+            }
             Change::Seen => (author == Author::Agent).then_some(Change::Seen),
         }
     }
+}
+
+/// Something the agent is to be told that is not said in any thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum News {
+    /// The reviewer accepted the design as it stood.
+    Accepted,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +264,9 @@ pub struct Review {
     /// In the order they were started.
     #[serde(default)]
     pub threads: Vec<Thread>,
+    /// What the agent has not been told yet, each thing once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub news: Vec<News>,
 }
 
 impl Review {
@@ -335,8 +352,15 @@ impl Review {
                 self.deliver(Delivery::Draft, Delivery::Sent);
                 Ok(None)
             }
+            Change::Accept => {
+                if !self.news.contains(&News::Accepted) {
+                    self.news.push(News::Accepted);
+                }
+                Ok(None)
+            }
             Change::Seen => {
                 self.deliver(Delivery::Sent, Delivery::Seen);
+                self.news.clear();
                 Ok(None)
             }
         }

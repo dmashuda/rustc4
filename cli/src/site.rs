@@ -36,17 +36,22 @@ fn relative_names(sources: &[Source]) -> Vec<String> {
         .collect()
 }
 
+/// Sources as a bundle lists them, each by where it is among them.
+fn listed(sources: &[Source]) -> serde_json::Value {
+    let names = relative_names(sources);
+    sources.iter().zip(&names).map(|(s, name)| serde_json::json!({ "name": name, "text": s.text })).collect()
+}
+
 /// The sources as one file: what the viewer loads, and what every command
 /// here reads back in place of the files it was made from.
 pub fn bundle(sources: &[Source]) -> Result<Vec<u8>, String> {
-    let names = relative_names(sources);
-    let model = serde_json::json!({
-        "sources": sources
-            .iter()
-            .zip(&names)
-            .map(|(s, name)| serde_json::json!({ "name": name, "text": s.text }))
-            .collect::<Vec<_>>(),
-    });
+    serde_json::to_vec(&serde_json::json!({ "sources": listed(sources) })).map_err(|e| e.to_string())
+}
+
+/// A bundle that also has the design the sources are compared with, as
+/// `baseline`: what the viewer of a review loads.
+pub(crate) fn bundle_beside(sources: &[Source], baseline: &[Source]) -> Result<Vec<u8>, String> {
+    let model = serde_json::json!({ "sources": listed(sources), "baseline": listed(baseline) });
     serde_json::to_vec(&model).map_err(|e| e.to_string())
 }
 

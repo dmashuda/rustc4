@@ -85,6 +85,13 @@ impl C4Ui {
         json(&self.inner.set_review(text))
     }
 
+    /// The design last accepted, as the constructor takes sources: from
+    /// now on the screen shows what differs from it. Returns the screen.
+    #[wasm_bindgen(js_name = setBaseline)]
+    pub fn set_baseline(&mut self, sources: &str) -> String {
+        json(&self.inner.set_baseline(parse(sources)))
+    }
+
     /// The user typed `text` where the screen said to pass this id;
     /// returns the screen.
     pub fn say(&mut self, id: &str, text: &str) -> String {

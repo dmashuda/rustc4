@@ -77,6 +77,8 @@ type Screen = {
   pins: Pin[];
   review: Item | null;
   send: Item | null;
+  changes: Item | null;
+  accept: Item | null;
   details: Details | null;
   exports: Export[];
   problemsTitle: string;
@@ -92,7 +94,8 @@ type Source = { name: string; text: string };
 // `rustc4 build`) and only shows it. `rustc4 serve` says with the model
 // where to listen for its files changing (`changes`), and the page then
 // reads it again; and, if the model is being reviewed, where what is said
-// about it is kept (`review`). Without a model this is the playground:
+// about it is kept (`review`) and the design last accepted (`baseline`), to
+// show what has changed since. Without a model this is the playground:
 // the source is edited here and kept in the browser.
 
 const STORE_KEY = "rustc4.playground.v1";
@@ -117,7 +120,7 @@ function store(sources: Source[]) {
   }
 }
 
-type Published = { sources: Source[]; changes: string | null; review: string | null };
+type Published = { sources: Source[]; baseline: Source[] | null; changes: string | null; review: string | null };
 
 /// The model beside the page, if there is one.
 async function published(): Promise<Published | null> {
@@ -127,7 +130,8 @@ async function published(): Promise<Published | null> {
       const model = await response.json();
       if (Array.isArray(model?.sources)) {
         const said = (name: string) => response.headers.get(name);
-        return { sources: model.sources, changes: said("x-rustc4-changes"), review: said("x-rustc4-review") };
+        const baseline = Array.isArray(model.baseline) ? model.baseline : null;
+        return { sources: model.sources, baseline, changes: said("x-rustc4-changes"), review: said("x-rustc4-review") };
       }
     }
   } catch {
@@ -140,7 +144,7 @@ async function loadSources(): Promise<Published & { editable: boolean }> {
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
-  if (saved) return { sources: saved, editable: true, changes: null, review: null };
+  if (saved) return { sources: saved, baseline: null, editable: true, changes: null, review: null };
   let text = "";
   try {
     const response = await fetch("example.c4");
@@ -148,10 +152,10 @@ async function loadSources(): Promise<Published & { editable: boolean }> {
   } catch {
     // Start empty; the screen says what to type.
   }
-  return { sources: [{ name: "model.c4", text }], editable: true, changes: null, review: null };
+  return { sources: [{ name: "model.c4", text }], baseline: null, editable: true, changes: null, review: null };
 }
 
-const { sources, editable, changes, review } = await loadSources();
+const { sources, baseline, editable, changes, review } = await loadSources();
 const ui = new C4Ui(JSON.stringify(sources), editable);
 
 /// The review as it is kept, for Rust to show; nothing if it cannot be had.
@@ -185,6 +189,7 @@ async function sendChanges() {
 
 const said = await kept();
 if (said !== null) ui.setReview(said);
+if (baseline) ui.setBaseline(JSON.stringify(baseline));
 
 // -------------------------------------------------------------------- dom --
 
@@ -604,7 +609,8 @@ function drawDiagram(screen: Screen) {
   empty.textContent = screen.empty;
 }
 
-/// A button for an Item that counts something: its `detail`, beside it.
+/// A button for an Item that says something more of itself in a word or a
+/// number: its `detail`, beside it.
 function counted(item: Item): HTMLButtonElement {
   const node = button(item);
   if (item.detail) node.append(el("span", { className: "count", textContent: item.detail }));
@@ -616,11 +622,12 @@ function draw(screen: Screen) {
   $("title").textContent = screen.title;
   $("description").textContent = screen.description;
   $("views-title").textContent = screen.viewsTitle;
-  $("views").replaceChildren(...screen.views.map((item) => button(item)));
+  $("views").replaceChildren(...screen.views.map(counted));
   $("status").textContent = screen.status;
   $("back").replaceChildren(...(screen.back ? [button(screen.back)] : []));
   $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));
   $("send").replaceChildren(...(screen.send ? [counted(screen.send)] : []));
+  $("compare").replaceChildren(...[screen.changes, screen.accept].flatMap((item) => (item ? [counted(item)] : [])));
   $("legend").replaceChildren(...(screen.legend ? [button(screen.legend)] : []));
   $("exports").replaceChildren(
     ...screen.exports.map((item) => {
@@ -720,6 +727,7 @@ if (changes) {
   new EventSource(changes).onmessage = async () => {
     const [model, now] = await Promise.all([published(), kept()]);
     if (model) ui.setSources(JSON.stringify(model.sources), false);
+    if (model?.baseline) ui.setBaseline(JSON.stringify(model.baseline));
     if (now !== null) ui.setReview(now);
     if (model || now !== null) draw(JSON.parse(ui.screen()));
   };

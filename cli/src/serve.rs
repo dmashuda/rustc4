@@ -6,7 +6,10 @@
 //! Asked to (`--review`), it also keeps a review of the model: `review` is
 //! what has been said, read from its file, and what the page posts there
 //! is what the reviewer did, written into it. Whatever else writes that
-//! file (`rustc4 mcp`, for an agent) is followed as the sources are.
+//! file (`rustc4 mcp`, for an agent) is followed as the sources are. The
+//! design the reviewer last accepted is kept beside it, the sources as
+//! they were when this first showed them until one is, and goes to the
+//! page with the model, for it to show what has changed since.
 //!
 //! Only what the standard library has: a thread per connection, every
 //! response closes it, and the files are watched by looking at them.
@@ -40,6 +43,8 @@ struct Live {
     /// The text of the review's file; empty until something is said, and
     /// where there is no review.
     review: String,
+    /// The design last accepted; nothing where there is no review.
+    baseline: Vec<Source>,
 }
 
 impl Live {
@@ -60,6 +65,17 @@ struct Shared {
     /// The file what the reviewer says is kept in; `None`: this only
     /// shows the model.
     review: Option<PathBuf>,
+}
+
+impl Shared {
+    /// `model.json`: the sources, and in a review what they are compared
+    /// with.
+    fn bundle(&self, sources: &[Source], baseline: &[Source]) -> Result<Vec<u8>, String> {
+        match self.review {
+            Some(_) => site::bundle_beside(sources, baseline),
+            None => site::bundle(sources),
+        }
+    }
 }
 
 fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
@@ -139,19 +155,31 @@ impl Server {
         review: Option<PathBuf>,
     ) -> Result<Server, String> {
         let sources = read_sources(&paths)?;
-        let bundle = site::bundle(&sources)?;
-        // One that is not a review is not written over: say so now.
-        let said =
-            review.as_deref().map(|file| Ok::<_, String>((review::read(file)?, review::text(file)?).1));
-        let said = said.transpose()?.unwrap_or_default();
+        let (mut said, mut baseline) = (String::new(), Vec::new());
+        if let Some(file) = &review {
+            // One that is not a review is not written over: say so now.
+            review::read(file)?;
+            said = review::text(file)?;
+            // Until the reviewer accepts a design, the one this first
+            // showed is what changes are shown against.
+            baseline = match review::accepted(file)? {
+                Some(accepted) => accepted,
+                None => review::accept(file, &sources)?,
+            };
+        }
         let listener = TcpListener::bind((host, port))
             .map_err(|e| format!("port {port}: {e} (choose another with --port)"))?;
-        let live = Live { version: 0, sources, bundle, review: said };
-        Ok(Server {
-            listener,
-            paths,
-            shared: Arc::new(Shared { live: Mutex::new(live), changed: Condvar::new(), legend, review }),
-        })
+        let shared = Shared {
+            live: Mutex::new(Live { version: 0, sources, bundle: Vec::new(), review: said, baseline }),
+            changed: Condvar::new(),
+            legend,
+            review,
+        };
+        {
+            let mut live = lock(&shared.live);
+            live.bundle = shared.bundle(&live.sources, &live.baseline)?;
+        }
+        Ok(Server { listener, paths, shared: Arc::new(shared) })
     }
 
     pub fn addr(&self) -> Result<SocketAddr, String> {
@@ -163,15 +191,17 @@ impl Server {
     pub fn run(self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
         let addr = self.addr()?;
         let Server { listener, paths, shared } = self;
-        let (mut watched, mut bundle) = {
+        let mut watched = {
             let live = lock(&shared.live);
             let ws = c4_model::load(&live.sources);
             report(&ws, err);
             let _ = writeln!(out, "http://{addr}: {}; following the files (ctrl-c stops)", counts(&ws));
-            (named(&live.sources, &ws), live.bundle.clone())
+            named(&live.sources, &ws)
         };
         if let Some(file) = &shared.review {
             let _ = writeln!(out, "reviewing: what is said is kept in {}", file.display());
+            let accepted = review::baseline_for(file);
+            let _ = writeln!(out, "           what changes is shown against {}", accepted.display());
         }
         let _ = out.flush();
 
@@ -193,16 +223,17 @@ impl Server {
             if now == before {
                 continue;
             }
-            match read_sources(&paths).and_then(|sources| Ok((site::bundle(&sources)?, sources))) {
+            let mut live = lock(&shared.live);
+            let read = read_sources(&paths)
+                .and_then(|sources| Ok((shared.bundle(&sources, &live.baseline)?, sources)));
+            match read {
                 // Written again with the same in it.
-                Ok((same, _)) if same == bundle => {}
+                Ok((same, _)) if same == live.bundle => {}
                 Ok((new, sources)) => {
                     let ws = c4_model::load(&sources);
                     report(&ws, err);
                     let _ = writeln!(out, "changed: {}", counts(&ws));
                     watched = named(&sources, &ws);
-                    bundle = new.clone();
-                    let mut live = lock(&shared.live);
                     live.version += 1;
                     live.sources = sources;
                     live.bundle = new;
@@ -213,6 +244,7 @@ impl Server {
                     let _ = writeln!(err, "rustc4: {message}");
                 }
             }
+            drop(live);
             let _ = out.flush();
             // Looked at again, since what the sources name may have changed.
             before = stamp(&paths, &watched);
@@ -352,7 +384,15 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
         .ok_or(("403 Forbidden", "that is not the reviewer's to do\n".to_string()))?;
     // One at a time: each is done to what the one before left.
     let mut live = lock(&shared.live);
-    let (review, _) = review::change(file, &changes).map_err(|e| ("409 Conflict", format!("{e}\n")))?;
+    let conflict = |e: String| ("409 Conflict", format!("{e}\n"));
+    let (review, _) = review::change(file, &changes).map_err(conflict)?;
+    if changes.contains(&Change::Accept) {
+        // The design as it stands is the one to compare with from here.
+        live.baseline = review::accept(file, &live.sources).map_err(conflict)?;
+        live.bundle = shared.bundle(&live.sources, &live.baseline).map_err(conflict)?;
+        live.version += 1;
+        shared.changed.notify_all();
+    }
     let text = review.write();
     live.reviewed(text.clone(), &shared.changed);
     Ok(text)
