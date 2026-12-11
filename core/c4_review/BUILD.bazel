@@ -1,0 +1,35 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# What is said about a design while it is reviewed: threads of comments,
+# each on a view or on a box or a line of one, and the file they are kept
+# in. For the viewer, where the reviewer writes them, and for the MCP
+# server, where an agent reads and answers them.
+rust_library(
+    name = "c4_review",
+    # tests/ holds each file's unit tests, compiled only into the test below.
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    visibility = [
+        "//bindings:__subpackages__",
+        "//cli:__subpackages__",
+        "//core:__subpackages__",
+    ],
+    deps = [
+        "//core/c4_model",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "c4_review_test",
+    size = "small",
+    crate = ":c4_review",
+)
+
+# Every Rust file, for the check of how they are laid out.
+filegroup(
+    name = "sources",
+    srcs = glob(["src/**/*.rs", "tests/**/*.rs"], allow_empty = True),
+    visibility = ["//tools/lint:__pkg__"],
+)

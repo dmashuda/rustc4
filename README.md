@@ -221,6 +221,43 @@ Answers are short text that names every element in full, so one answer leads
 to the next question. The same questions work at the command line:
 `rustc4 query org.json -- used-by ledger.api 3`.
 
+## Reviewing a design with an assistant
+
+A design can be worked out between two: an assistant writes the model, and
+you look at the diagrams and say on them what should change. `rustc4 serve
+--review` takes your comments; `rustc4 mcp` on the same paths gives the
+assistant what was said and a way to answer.
+
+```bash
+rustc4 serve designs/checkout --review    # you: the diagrams, in a browser
+claude mcp add design -- /path/to/rustc4 mcp /path/to/designs/checkout    # the assistant
+```
+
+Click a box or a line and type what should change there, or **Comments**
+for the view as a whole (something is missing, it shows too much). Each
+comment starts a thread, and a pin on the diagram marks where. The
+assistant reads the threads, changes the files, which the page redraws as
+they are saved, and answers in the thread; it can start one of its own, to
+ask you something. A pin is orange when it is your turn. **Resolve** a
+thread once it is settled: it leaves the diagram and is kept.
+
+| Tool | Does |
+| --- | --- |
+| `comments` | What has been said, thread by thread: on which box, line or view, and whose turn it is |
+| `reply` | Answers in a thread: what was changed for it, or why not |
+| `comment` | Starts a thread on a view, or on a box or a line of one, for you to answer |
+
+What is said is kept in one file beside the model: `rustc4-review.json` in
+a directory, `shop.review.json` for `shop.c4`. Commit it as a record of why
+the design is as it is, or leave it out. A thread is on a box or a line of
+one view, by its name there. Rename or remove that and the thread is kept:
+**Comments** lists it as having nowhere to be, until it is resolved.
+`rustc4 query designs/checkout -- comments` says the same as the tool.
+
+With `--review`, `serve` writes that file, from what the page it serves
+sends it and nothing else. It still answers this machine only unless told
+otherwise, and whoever can reach it can comment.
+
 ## In an editor
 
 `rustc4 lsp` is a language server on stdio: it colors the source by what

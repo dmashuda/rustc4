@@ -572,6 +572,166 @@ button {
   color: var(--soft);
 }
 
+/* -------------------------------------------------------------- review -- */
+
+/* How many, beside what is counted. */
+.bar button .count {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+/* Over the drawing, moved and scaled with it. */
+.pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.pin {
+  position: absolute;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  /* As big on the screen however far the drawing is zoomed. */
+  transform: translate(-50%, -50%) scale(calc(1 / var(--zoom, 1)));
+  border: 2px solid var(--panel);
+  border-radius: 12px 12px 12px 2px;
+  background: var(--soft);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  pointer-events: auto;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
+}
+
+/* The reviewer's turn: the ones to look at. */
+.pin[data-waits="reviewer"] {
+  background: var(--warn);
+}
+
+.pin[data-selected="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.details .said-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.details .quiet {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.details .quiet:hover,
+.details .quiet[data-selected="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.details .thread {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--soft);
+  border-radius: 8px;
+}
+
+.details .thread[data-waits="reviewer"] {
+  border-left-color: var(--warn);
+}
+
+.details .thread[data-waits=""] {
+  opacity: 0.75;
+}
+
+.details .thread-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.details .thread-top .number {
+  font-weight: 600;
+}
+
+.details .message {
+  margin-top: 8px;
+}
+
+.details .message small {
+  font-weight: 600;
+  color: var(--soft);
+}
+
+.details .message[data-author="agent"] small {
+  color: var(--accent);
+}
+
+.details .message .description {
+  margin-top: 2px;
+}
+
+.details .thread-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.details .compose {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.details .compose textarea {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  line-height: 1.4;
+}
+
+.details .compose textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.details .compose .send {
+  justify-self: end;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.details .compose .send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 @media (max-width: 820px) {
   /* The views over the diagram, and the editor between them when there is
      one: without it, the diagram takes the second row and the rest. A

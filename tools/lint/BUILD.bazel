@@ -12,6 +12,7 @@ CRATES = [
     "//core/c4_model",
     "//core/c4_query",
     "//core/c4_render",
+    "//core/c4_review",
     "//core/c4_ui",
 ]
 

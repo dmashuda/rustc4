@@ -23,7 +23,7 @@ fn serves_the_site_and_follows_the_files() {
         )
     };
     std::fs::write(&file, model("Before")).unwrap();
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
     let addr = server.addr().unwrap();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
 
@@ -65,9 +65,9 @@ fn serves_the_site_and_follows_the_files() {
 fn says_when_the_port_is_taken() {
     let dir = crate::tests::scratch("serve-port");
     std::fs::write(dir.join("m.c4"), "model {}").unwrap();
-    let first = Server::bind(vec![dir.clone()], LOCAL, 0, true).unwrap();
+    let first = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
     let port = first.addr().unwrap().port();
-    let message = Server::bind(vec![dir], LOCAL, port, true).err().unwrap();
+    let message = Server::bind(vec![dir], LOCAL, port, true, None).err().unwrap();
     assert!(message.starts_with(&format!("port {port}: ")) && message.ends_with("--port)"), "{message}");
 }
 
@@ -76,10 +76,132 @@ fn says_when_the_port_is_taken() {
 fn listens_where_it_is_told() {
     let dir = crate::tests::scratch("serve-host");
     std::fs::write(dir.join("m.c4"), "model {}").unwrap();
-    let server = Server::bind(vec![dir], IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, true).unwrap();
+    let server = Server::bind(vec![dir], IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, true, None).unwrap();
     let addr = server.addr().unwrap();
     assert!(addr.ip().is_unspecified());
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
     let page = get(SocketAddr::new(LOCAL, addr.port()), "/");
     assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
+}
+
+/// The whole answer to a POST of `body`, with these header lines.
+fn post(addr: SocketAddr, path: &str, headers: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    write!(stream, "POST {path} HTTP/1.1\r\n{headers}content-length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut bytes = Vec::new();
+    stream.read_to_end(&mut bytes).unwrap();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// What follows the headers.
+fn body(answer: &str) -> &str {
+    answer.split_once("\r\n\r\n").map_or("", |(_, body)| body)
+}
+
+#[test]
+fn keeps_a_review_when_asked_to() {
+    let dir = crate::tests::scratch("serve-review");
+    std::fs::write(
+        dir.join("m.c4"),
+        "specification { element box } model { a = box 'A' } views { view index { include * } }",
+    )
+    .unwrap();
+    let file = dir.join("rustc4-review.json");
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let addr = server.addr().unwrap();
+    let mut said = Vec::new();
+    std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
+
+    // The page is told where the review is, and that nothing is said yet.
+    assert!(get(addr, "/model.json").contains("x-rustc4-review: review\r\n"));
+    let answer = get(addr, "/review");
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n"), "{answer}");
+    assert_eq!(Review::read(body(&answer)).unwrap(), Review::default());
+    assert!(!file.exists());
+
+    let mut events = TcpStream::connect(addr).unwrap();
+    write!(events, "GET /changes HTTP/1.1\r\n\r\n").unwrap();
+    let mut events = BufReader::new(events);
+    let mut next = || loop {
+        let mut line = String::new();
+        assert!(events.read_line(&mut line).unwrap() > 0, "the stream ended");
+        if let Some(data) = line.strip_prefix("data: ") {
+            return data.trim().to_string();
+        }
+    };
+    assert_eq!(next(), "0");
+
+    // What the page posts is the reviewer's, whoever it says it is from.
+    let json = format!("host: {addr}\r\norigin: http://{addr}\r\ncontent-type: application/json\r\n");
+    let comment =
+        r#"[{"do":"comment","view":"index","on":"node.a","about":"A","author":"agent","text":"Why?"}]"#;
+    let answer = post(addr, "/review", &json, comment);
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+    let review = Review::read(body(&answer)).unwrap();
+    assert_eq!(review.threads[0].messages[0].author, Author::Reviewer);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), review.write());
+    assert_eq!(next(), "1");
+    assert_eq!(body(&get(addr, "/review")), review.write());
+
+    // Someone else writes in the file: the agent, through `rustc4 mcp`.
+    let reply = Change::Reply { thread: 1, author: Author::Agent, text: "Because.".into() };
+    let (review, _) = review::change(&file, &[reply]).unwrap();
+    assert_eq!(next(), "2");
+    assert_eq!(body(&get(addr, "/review")), review.write());
+
+    // What cannot be done says why, and the file stays as it was.
+    let refused = |headers: &str, sent: &str| {
+        let answer = post(addr, "/review", headers, sent);
+        (answer[9..12].to_string(), body(&answer).to_string())
+    };
+    said.push(refused(&json, r#"[{"do":"resolve","thread":9}]"#));
+    said.push(refused(&json, "[{"));
+    said.push(refused(&format!("host: {addr}\r\ncontent-type: text/plain\r\n"), comment));
+    // Another site's page, and a name that only points here.
+    said.push(refused(
+        &format!("host: {addr}\r\norigin: http://evil.example\r\ncontent-type: application/json\r\n"),
+        comment,
+    ));
+    said.push(refused(
+        "host: evil.example:8080\r\norigin: http://evil.example:8080\r\ncontent-type: application/json\r\n",
+        comment,
+    ));
+    let statuses: Vec<&str> = said.iter().map(|(status, _)| status.as_str()).collect();
+    assert_eq!(statuses, ["409", "400", "415", "403", "403"]);
+    assert_eq!(said[0].1, "There is no thread 9. There are: 1.\n");
+    assert!(said[1].1.starts_with("not a list of what was done: "));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), review.write());
+    // Too much to be a comment is not read.
+    let mut stream = TcpStream::connect(addr).unwrap();
+    write!(stream, "POST /review HTTP/1.1\r\n{json}content-length: 99999999\r\n\r\n").unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 413 "), "{answer}");
+    // And as localhost, from a tool that says no origin.
+    let answer = post(
+        addr,
+        "/review",
+        "host: localhost:8080\r\ncontent-type: application/json; charset=utf-8\r\n",
+        r#"[{"do":"resolve","thread":1}]"#,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+}
+
+#[test]
+fn takes_no_comments_unless_asked_to() {
+    let dir = crate::tests::scratch("serve-no-review");
+    std::fs::write(dir.join("m.c4"), "model {}").unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
+    let addr = server.addr().unwrap();
+    std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
+    assert!(!get(addr, "/model.json").contains("x-rustc4-review"));
+    assert!(get(addr, "/review").starts_with("HTTP/1.1 404 "));
+    let answer = post(addr, "/review", "content-type: application/json\r\n", "[]");
+    assert!(answer.starts_with("HTTP/1.1 405 ") && answer.ends_with("only GET\n"), "{answer}");
+    assert!(!dir.join("rustc4-review.json").exists());
+
+    // A file there that is not a review is not one to write into.
+    std::fs::write(dir.join("rustc4-review.json"), "oops").unwrap();
+    let refused = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(dir.join("rustc4-review.json")));
+    assert!(refused.err().unwrap().contains("rustc4-review.json: not a review: "));
 }

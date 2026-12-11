@@ -11,6 +11,7 @@ use c4_render::SvgOptions;
 mod lsp;
 mod mcp;
 mod png;
+mod review;
 mod serve;
 mod site;
 
@@ -23,7 +24,7 @@ Usage:
                                                 Write each view to a file
   rustc4 build  <path>... [-o <dir>]            Write a static site: the viewer,
                                                 the model, and every view as SVG
-  rustc4 serve  <path>... [--port <n>] [--host <address>]
+  rustc4 serve  <path>... [--port <n>] [--host <address>] [--review]
                                                 Show the model in a browser, and
                                                 again whenever a file changes
   rustc4 bundle <path>... -o <file.json>        Gather a model into one file
@@ -45,6 +46,7 @@ Questions for query:
   used-by <name> [depth]        What depends on it
   path <from> <to>              How one reaches the other
   views | view <id>             A view, as text
+  comments [all]                What has been said in its review
 
 Options:
   -o, --out <dir>       Where to write (default: the current directory; for build, ./dist)
@@ -58,6 +60,10 @@ Options:
   --no-legend           Leave out the legend: over each diagram, what its
                         shapes and lines mean, for those whose kind has a
                         'notation' in the specification
+  --review              With serve: take comments on the diagrams, and keep
+                        them in a file beside the model (rustc4-review.json
+                        in a directory, shop.review.json for shop.c4), where
+                        an agent reads and answers them through mcp
 ";
 
 /// Runs the command line; returns the exit code.
@@ -80,6 +86,8 @@ struct Options {
     legend: bool,
     port: u16,
     host: IpAddr,
+    /// Where `serve` keeps a review, if it is to.
+    review: Option<PathBuf>,
 }
 
 /// The address `serve` listens on, as `--host` or RUSTC4_HOST gives it.
@@ -105,7 +113,9 @@ fn options(args: &[String]) -> Result<Options, String> {
         legend: true,
         port: 8080,
         host: listen,
+        review: None,
     };
+    let mut reviewing = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -116,6 +126,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             }
             "--background" => o.background = Some(value("--background")?),
             "--no-legend" => o.legend = false,
+            "--review" => reviewing = true,
             "--scale" => {
                 let text = value("--scale")?;
                 o.scale = text
@@ -137,6 +148,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     if o.paths.is_empty() {
         return Err("give at least one file or directory".into());
     }
+    o.review = reviewing.then(|| review::file_for(&o.paths));
     Ok(o)
 }
 
@@ -245,7 +257,7 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
         "query" => query(rest, out, err),
         "serve" => {
             let o = options(rest)?;
-            serve::Server::bind(o.paths, o.host, o.port, o.legend)?.run(out, err)
+            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review)?.run(out, err)
         }
         "mcp" => {
             let o = options(rest)?;
@@ -420,7 +432,13 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
         return Err("give at least one file or directory".into());
     }
     let ws = c4_model::load(&read_sources(&paths)?);
-    match mcp::answer(&ws, &mcp::question(&args[split + 1..])?) {
+    let question = mcp::question(&args[split + 1..])?;
+    // Only a question about the review needs its file to be one.
+    let said = match question {
+        mcp::Question::Comments { .. } => review::read(&review::file_for(&paths))?,
+        _ => c4_review::Review::default(),
+    };
+    match mcp::answer(&ws, &said, &question) {
         Ok(text) => {
             let _ = writeln!(out, "{text}");
             Ok(0)

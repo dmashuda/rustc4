@@ -26,22 +26,43 @@
 //! | `file.<n>` | shows that source file in the editor |
 //! | `file.add` | adds an empty source file and shows it |
 //! | `file.remove` | removes the source file showing, if it is not the only one |
+//!
+//! Where a design is being reviewed ([`C4Ui::set_review`]), also:
+//!
+//! | id | what a tap does |
+//! | --- | --- |
+//! | `review` | shows what is said about the view as a whole, and where the rest is; again, hides it |
+//! | `thread.<n>` | goes to what that thread is on: its view, with the box or line selected |
+//! | `resolve.<n>` | settles a thread: it leaves the diagram and is kept |
+//! | `reopen.<n>` | opens a resolved thread again |
+//! | `resolved` | shows the resolved threads of what is selected, or hides them |
+//!
+//! and [`C4Ui::say`] takes what was typed, with the id of where:
+//!
+//! | id | what saying something there does |
+//! | --- | --- |
+//! | `comment` | starts a thread on what is selected |
+//! | `reply.<n>` | adds to a thread |
 
+mod review;
 mod text;
 
 use c4_layout::Diagram;
 use c4_model::{Severity, Source, Text, TreeKind, Workspace, plural};
 use serde::Serialize;
 
+pub use c4_review::Author;
+pub use review::{Compose, Conversation, Discussion, Pin, Said};
 pub use text::{Block, Span};
 
 /// What is selected: a box or a line of the diagram showing, by its id
-/// there.
+/// there, or in a review the view as a whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Selection {
     Nothing,
     Node(String),
     Edge(String),
+    View,
 }
 
 impl Selection {
@@ -51,6 +72,7 @@ impl Selection {
             Selection::Nothing => String::new(),
             Selection::Node(fqn) => format!("node.{fqn}"),
             Selection::Edge(id) => format!("edge.{id}"),
+            Selection::View => "review".to_string(),
         }
     }
 }
@@ -133,6 +155,8 @@ pub struct Details {
     /// What can be done from here: open the closer view.
     pub actions: Vec<Item>,
     pub sections: Vec<Section>,
+    /// What is said about it in the review; `None` when there is none.
+    pub discussion: Option<Discussion>,
     pub close: Item,
 }
 
@@ -210,6 +234,12 @@ pub struct Screen {
     /// other ends. Draw the rest of the diagram faded, so one element's
     /// connections can be read out of a crowded view. Empty: fade nothing.
     pub related: Vec<String>,
+    /// Where comments are, over the diagram. Empty unless it is being
+    /// reviewed.
+    pub pins: Vec<Pin>,
+    /// Opens what is said about the view as a whole; `detail` is how many
+    /// threads are open anywhere. `None` unless it is being reviewed.
+    pub review: Option<Item>,
     pub details: Option<Details>,
     pub exports: Vec<Export>,
     pub problems_title: String,
@@ -243,6 +273,8 @@ pub struct C4Ui {
     /// Whether the legend is wanted, and whether this view would have one.
     legend: bool,
     has_legend: bool,
+    /// The review of the design; `None` when nobody is reviewing it here.
+    review: Option<review::Reviewing>,
 }
 
 impl C4Ui {
@@ -260,6 +292,7 @@ impl C4Ui {
             diagram: None,
             legend: true,
             has_legend: false,
+            review: None,
         };
         ui.reload();
         ui
@@ -281,6 +314,7 @@ impl C4Ui {
         }
         self.layout();
         self.drop_stale_selection();
+        self.review_changed();
     }
 
     fn layout(&mut self) {
@@ -296,6 +330,7 @@ impl C4Ui {
         let still_there = match &self.selected {
             Selection::Node(fqn) => model.element(fqn).is_some(),
             Selection::Edge(id) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == *id)),
+            Selection::View => self.review.is_some(),
             Selection::Nothing => false,
         };
         if !still_there {
@@ -321,6 +356,8 @@ impl C4Ui {
             Selection::Node(fqn) => {
                 self.diagram.as_ref().is_some_and(|d| d.nodes.iter().any(|n| n.id == *fqn))
             }
+            // What is said about a view, about the next one.
+            Selection::View => true,
             Selection::Edge(_) | Selection::Nothing => false,
         };
         if !keeps {
@@ -406,7 +443,7 @@ impl C4Ui {
                     self.drop_stale_selection();
                 }
             }
-            _ => {}
+            _ => self.tap_review(id),
         }
         self.screen()
     }
@@ -469,6 +506,8 @@ impl C4Ui {
             empty: self.empty(errors),
             selected: self.selected.id(),
             related: self.related(),
+            pins: self.pins(),
+            review: self.review_item(),
             details: self.details(),
             exports: self.exports(),
             problems_title: if self.workspace.diagnostics.is_empty() {
@@ -626,15 +665,24 @@ impl C4Ui {
                     }
                 }
             }
-            Selection::Nothing => {}
+            Selection::View | Selection::Nothing => {}
         }
         out
     }
 
+    /// The panel about what is selected, with what is said about it.
     fn details(&self) -> Option<Details> {
+        let mut details = self.described()?;
+        details.discussion = self.discussion();
+        Some(details)
+    }
+
+    /// What is known of what is selected.
+    fn described(&self) -> Option<Details> {
         match &self.selected {
             Selection::Node(fqn) => self.node_details(fqn),
             Selection::Edge(id) => self.edge_details(id),
+            Selection::View => self.view_details(),
             Selection::Nothing => None,
         }
     }
@@ -711,6 +759,7 @@ impl C4Ui {
             links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
             sections,
+            discussion: None,
             close: Item::new("details.close", "Close"),
         })
     }
@@ -784,6 +833,7 @@ impl C4Ui {
             links,
             actions,
             sections,
+            discussion: None,
             close: Item::new("details.close", "Close"),
         })
     }

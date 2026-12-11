@@ -11,9 +11,13 @@
 //! what it reaches is named as services; ask about one component and only
 //! that component's own relationships are followed.
 
+mod review;
+
 use std::collections::BTreeMap;
 
 use c4_model::{Model, Relation, TreeKind, plural};
+
+pub use review::{comments, subject};
 
 /// Which way to follow relationships from an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

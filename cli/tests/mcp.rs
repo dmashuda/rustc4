@@ -35,7 +35,21 @@ fn the_handshake_and_the_list() {
     let reply = call(&mut server, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
     let tools = reply["result"]["tools"].as_array().unwrap();
     let names: Vec<_> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["overview", "search", "element", "neighbors", "path", "views", "view"]);
+    assert_eq!(
+        names,
+        [
+            "overview",
+            "search",
+            "element",
+            "neighbors",
+            "path",
+            "views",
+            "view",
+            "comments",
+            "comment",
+            "reply"
+        ]
+    );
     assert!(
         tools
             .iter()
@@ -118,4 +132,101 @@ fn a_whole_session_over_the_wire() {
     assert_eq!(lines.len(), 2, "one reply per request, none for the notification");
     assert_eq!(lines[0]["result"]["protocolVersion"], "2025-06-18");
     assert!(lines[1]["result"]["content"][0]["text"].as_str().unwrap().starts_with("- index: Landscape"));
+}
+
+/// A model of its own, in a directory of its own.
+fn reviewed(name: &str) -> (PathBuf, Server) {
+    let dir = crate::tests::scratch(name);
+    let model = "specification { element box }
+        model { a = box 'Storefront'; b = box 'API'; a -> b 'calls' }
+        views { view index { title 'Landscape'; include * } }";
+    std::fs::write(dir.join("m.c4"), model).unwrap();
+    let server = Server::new(vec![dir.clone()]);
+    (dir, server)
+}
+
+#[test]
+fn the_review_is_read_and_answered() {
+    let (dir, mut server) = reviewed("mcp-review");
+    let file = dir.join("rustc4-review.json");
+    assert_eq!(
+        tool(&mut server, "comments", json!({})),
+        ("Nothing has been said in the review yet.".into(), false)
+    );
+    assert!(!file.exists(), "asking writes nothing");
+
+    // The agent starts a thread, on a box, a line and the view.
+    let (text, failed) =
+        tool(&mut server, "comment", json!({ "view": "index", "on": "b", "text": "One service or two?" }));
+    assert_eq!(text, "Started thread #1 on node.b in view index. The reviewer sees it on the diagram.");
+    assert!(!failed);
+    let (text, _) =
+        tool(&mut server, "comment", json!({ "view": " index", "on": "a -> b", "text": "HTTPS?" }));
+    assert!(text.starts_with("Started thread #2 on edge.a->b in view index."), "{text}");
+    let (text, _) = tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
+    assert!(text.starts_with("Started thread #3 on view in view index."), "{text}");
+
+    // The reviewer says something, as the page would through `serve`.
+    let reviewer = Change::Reply { thread: 1, author: Author::Reviewer, text: "Two.".into() };
+    review::change(&file, &[reviewer, Change::Resolve { thread: 3 }]).unwrap();
+    let (text, _) = tool(&mut server, "comments", json!({}));
+    assert!(text.starts_with("2 open threads: 1 waiting for the agent, 1 for the reviewer. 1 resolved (not listed: ask for all)."), "{text}");
+    assert!(text.contains("#1, on b (“API”) in view index. Waiting for the agent.\n  agent: One service or two?\n  reviewer: Two."), "{text}");
+    assert!(
+        tool(&mut server, "comments", json!({ "all": true }))
+            .0
+            .contains("#3, on view index (“Landscape”) as a whole. Resolved.")
+    );
+
+    let (text, failed) =
+        tool(&mut server, "reply", json!({ "thread": 1, "text": "Split into `b` and `c`." }));
+    assert_eq!(text, "Said in thread #1. The reviewer sees it on the diagram, and resolves the thread.");
+    assert!(!failed);
+    let kept = review::read(&file).unwrap();
+    assert_eq!(kept.thread(1).unwrap().messages.len(), 3);
+    assert_eq!(kept.thread(1).unwrap().messages[2].author, Author::Agent);
+    assert_eq!(kept.thread(2).unwrap().view, "index");
+}
+
+#[test]
+fn what_cannot_be_said_says_why() {
+    let (dir, mut server) = reviewed("mcp-review-errors");
+    let failed = |server: &mut Server, name: &str, args: Value| {
+        let (text, failed) = tool(server, name, args);
+        assert!(failed, "{text}");
+        text
+    };
+    assert_eq!(
+        failed(&mut server, "comment", json!({ "view": "index" })),
+        "'comment' needs 'text', a string"
+    );
+    assert_eq!(failed(&mut server, "comment", json!({ "text": "Hi" })), "'comment' needs 'view', a string");
+    assert_eq!(
+        failed(&mut server, "comment", json!({ "view": "index", "on": "c", "text": "Hi" })),
+        "View 'index' does not show 'c'. It shows:\n- a\n- b"
+    );
+    assert!(
+        failed(&mut server, "comment", json!({ "view": "nope", "text": "Hi" }))
+            .starts_with("There is no view 'nope'.")
+    );
+    assert_eq!(
+        failed(&mut server, "comment", json!({ "view": "index", "text": " " })),
+        "A comment needs words."
+    );
+    assert_eq!(
+        failed(&mut server, "reply", json!({ "text": "Hi" })),
+        "'reply' needs 'thread', a thread's number"
+    );
+    assert_eq!(
+        failed(&mut server, "reply", json!({ "thread": 4, "text": "Hi" })),
+        "There is no thread 4: nobody has commented yet."
+    );
+    assert!(!dir.join("rustc4-review.json").exists(), "nothing was said");
+
+    // A file that is not a review is said to be, and left alone.
+    std::fs::write(dir.join("rustc4-review.json"), "oops").unwrap();
+    assert!(failed(&mut server, "comments", json!({})).contains("rustc4-review.json: not a review: "));
+    assert!(failed(&mut server, "reply", json!({ "thread": 1, "text": "Hi" })).contains("not a review"));
+    // The model is still there to ask about.
+    assert!(!tool(&mut server, "views", json!({})).1);
 }

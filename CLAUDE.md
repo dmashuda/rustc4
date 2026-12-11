@@ -14,6 +14,7 @@ bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
     --output_groups=clippy_checks //core/... //bindings/... //cli/...
 bazel run //apps/web:serve             # the playground on :8080
 bazel run //cli -- serve examples/shop.c4   # a model on :8080, redrawn on save
+bazel run //cli -- serve examples/shop.c4 --review   # the same, taking comments
 bazel run //cli -- export png examples -o /tmp/out --background '#fff'
 bazel build //editors/vscode:extension # the VS Code extension, unpacked
 ```
@@ -48,6 +49,9 @@ One Rust core, thin bindings, renderers that only draw.
 - `core/c4_query`: questions about the model, answered in text, for
   `rustc4 query` and the MCP server (`cli/src/mcp.rs`) alike.
 - `core/c4_ide`: what an editor asks; `rustc4 lsp` only converts.
+- `core/c4_review`: what is said about a design while it is reviewed, and
+  the file it is kept in. `serve --review` writes what the reviewer says
+  there, the MCP server what the agent does (`cli/src/review.rs`).
 - `core/c4_render`: a `Diagram` as SVG.
 - `apps/web`: the viewer and playground, embedded in the CLI.
 
@@ -100,6 +104,9 @@ One Rust core, thin bindings, renderers that only draw.
   `apps/web/src/main.ts`; one on `Diagram`, the struct and `c4_render`.
 - A new MCP tool is a function in `c4_query`, a `Question` variant and an
   entry in `tools()`.
+- **A review is changed by a `Change`** (`c4_review`), whoever makes it:
+  the viewer, `serve` and the MCP server apply the same one. A thread is on
+  a view's box or line by its id there, never a position.
 - Something new the release binary needs at run time has to be put in a
   layer of the image (`//tools/docker`).
 

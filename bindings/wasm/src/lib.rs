@@ -77,6 +77,28 @@ impl C4Ui {
         json(&sources)
     }
 
+    /// The review of the model as it is kept, in the text of its file:
+    /// from now on the screen shows it and offers to add to it. Returns
+    /// the screen.
+    #[wasm_bindgen(js_name = setReview)]
+    pub fn set_review(&mut self, text: &str) -> String {
+        json(&self.inner.set_review(text))
+    }
+
+    /// The user typed `text` where the screen said to pass this id;
+    /// returns the screen.
+    pub fn say(&mut self, id: &str, text: &str) -> String {
+        json(&self.inner.say(id, text))
+    }
+
+    /// What has been done to the review here since this was last asked,
+    /// as JSON: a list to send, as it is, to wherever the review is kept.
+    /// `[]` when nothing has.
+    #[wasm_bindgen(js_name = takeChanges)]
+    pub fn take_changes(&mut self) -> String {
+        json(&self.inner.take_changes())
+    }
+
     /// The showing diagram as SVG, or an empty string when there is none.
     /// `background`: a color to paint behind it, for an export; `undefined`
     /// leaves it transparent.

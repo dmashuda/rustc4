@@ -1,0 +1,49 @@
+//! Where a review is kept: one file beside the model, which `serve` writes
+//! what the reviewer says into and `mcp` what the agent does. Each reads
+//! it again before adding to it and puts the new one in its place whole,
+//! so neither needs to know the other is running.
+
+use std::path::{Path, PathBuf};
+
+use c4_review::{Change, Review};
+
+/// The review of the model at these paths: beside the first of them.
+/// `shop.c4` has `shop.review.json`; a directory has `rustc4-review.json`
+/// in it.
+pub(crate) fn file_for(paths: &[PathBuf]) -> PathBuf {
+    let first = paths.first().map(PathBuf::as_path).unwrap_or(Path::new("."));
+    if first.is_dir() {
+        return first.join("rustc4-review.json");
+    }
+    let stem = first.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    first.with_file_name(format!("{stem}.review.json"))
+}
+
+/// The file's text; none if there is no file yet.
+pub(crate) fn text(file: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
+pub(crate) fn read(file: &Path) -> Result<Review, String> {
+    Review::read(&text(file)?).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Does these things to the review as the file has it now, all or none,
+/// and writes it back. Returns it, with the thread each was done to.
+pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<u32>), String> {
+    let mut review = read(file)?;
+    let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<u32>, String>>()?;
+    // Whole or not at all: a reader never finds half of it.
+    let fresh = file.with_extension("json.tmp");
+    let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
+    written.map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok((review, threads))
+}
+
+#[cfg(test)]
+#[path = "../tests/review.rs"]
+mod tests;
