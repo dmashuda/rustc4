@@ -27,6 +27,9 @@ pub(crate) struct Reviewing {
     /// What was done here and has not been taken yet.
     outbox: Vec<Change>,
     show_resolved: bool,
+    /// What to tell the reviewer that is not in any thread: that
+    /// something they did was not kept. Empty for nothing.
+    notice: String,
 }
 
 /// Where on the diagram there is something said: one for each box and
@@ -144,6 +147,40 @@ impl C4Ui {
         self.review.as_mut().map(|r| std::mem::take(&mut r.outbox)).unwrap_or_default()
     }
 
+    /// Whoever keeps the review would not have these, which were done
+    /// here and taken with [`C4Ui::take_changes`]; `why`, in its words.
+    /// The screen says so until the notice is tapped, with what was
+    /// written, so that it is not lost with the saying of it. Call it
+    /// after [`C4Ui::set_review`] with the review as it is kept.
+    pub fn not_kept(&mut self, changes: &[Change], why: &str) -> Screen {
+        let written: Vec<String> = changes
+            .iter()
+            .filter_map(|change| match change {
+                Change::Comment { text, .. } | Change::Reply { text, .. } => {
+                    Some(format!("“{}”", text.trim()))
+                }
+                _ => None,
+            })
+            .collect();
+        let what = match written.is_empty() {
+            true => "What you did was not kept.".to_string(),
+            false => format!("What you wrote was not kept: {}.", written.join(", ")),
+        };
+        if let Some(reviewing) = &mut self.review
+            && !changes.is_empty()
+        {
+            reviewing.notice = format!("{what} {}", why.trim()).trim().to_string();
+        }
+        self.screen()
+    }
+
+    /// The notice that something was not kept, if there is one: tapping
+    /// it takes it away.
+    pub(crate) fn notice_item(&self) -> Option<Item> {
+        let notice = &self.review.as_ref()?.notice;
+        (!notice.is_empty()).then(|| Item::new("notice.close", notice).hint("Dismiss"))
+    }
+
     /// The user typed `text` into the [`Compose`] with this id and sent
     /// it. Unknown ids and no words do nothing.
     pub fn say(&mut self, id: &str, text: &str) -> Screen {
@@ -177,6 +214,7 @@ impl C4Ui {
                     if self.selected == Selection::View { Selection::Nothing } else { Selection::View };
             }
             None if id == "resolved" => reviewing.show_resolved = !reviewing.show_resolved,
+            Some(("notice", "close")) => reviewing.notice.clear(),
             Some(("thread", n)) => {
                 if let Some(n) = number(n) {
                     self.go_to_thread(n);

@@ -343,3 +343,33 @@ fn the_screen_crosses_as_json_with_its_review() {
     assert_eq!(thread["reply"]["placeholder"], "Reply…");
     assert_eq!(screen["details"]["discussion"]["compose"]["send"], "Comment");
 }
+
+#[test]
+fn what_was_not_kept_is_said_until_it_is_dismissed() {
+    let mut ui = ui();
+    assert!(ui.screen().notice.is_none());
+    ui.tap("node.a");
+    ui.say("comment", "Split this?");
+    ui.say("reply.1", "And that");
+    ui.tap("resolve.1");
+    let lost = ui.take_changes();
+    // Whoever keeps the review would not have it: it is as it was there.
+    ui.set_review("");
+    let screen = ui.not_kept(&lost, "There is no thread 1.\n");
+    let notice = screen.notice.unwrap();
+    assert_eq!((notice.id.as_str(), notice.hint.as_str()), ("notice.close", "Dismiss"));
+    assert_eq!(notice.text, "What you wrote was not kept: “Split this?”, “And that”. There is no thread 1.");
+    // It stays through whatever else happens, until it is tapped.
+    assert!(ui.tap("node.b").notice.is_some());
+    assert!(ui.set_review("").notice.is_some());
+    assert!(ui.tap("notice.close").notice.is_none());
+
+    // Something done, with nothing written; and nothing at all.
+    let screen = ui.not_kept(&[Change::Resolve { thread: 1 }], "");
+    assert_eq!(screen.notice.unwrap().text, "What you did was not kept.");
+    ui.tap("notice.close");
+    assert!(ui.not_kept(&[], "Nothing").notice.is_none());
+    // Where nobody is reviewing there is nobody to tell.
+    let mut plain = C4Ui::new(vec![Source { name: "m.c4".into(), text: MODEL.into() }], false);
+    assert!(plain.not_kept(&lost, "Why").notice.is_none());
+}

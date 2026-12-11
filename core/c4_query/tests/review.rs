@@ -42,6 +42,28 @@ fn a_subject_is_named_as_a_view_shows_it() {
 }
 
 #[test]
+fn an_element_called_edge_or_node_is_named_as_any_other() {
+    let source = "specification { element box }
+        model { edge = box 'Edge' { cdn = box 'CDN' }; node = box 'Node'; web = box 'Web'; edge.cdn -> node }
+        views { view index { include *, edge.* } }";
+    let model = c4_model::load(&[Source { name: "m.c4".into(), text: source.into() }]).model;
+    let found = |on: &str| subject(&model, "index", on).map(|(on, about)| (on.id(), about));
+    let ok = |id: &str, about: &str| Ok((id.to_string(), about.to_string()));
+    // By its own name, which starts as an id of the viewer's does.
+    assert_eq!(found("edge.cdn"), ok("node.edge.cdn", "CDN"));
+    assert_eq!(found("edge"), ok("node.edge", "Edge"));
+    assert_eq!(found("node"), ok("node.node", "Node"));
+    assert_eq!(found("edge.cdn->node"), ok("edge.edge.cdn->node", "CDN → Node"));
+    // And still as the viewer has it.
+    assert_eq!(found("node.edge.cdn"), ok("node.edge.cdn", "CDN"));
+    assert_eq!(found("node.web"), ok("node.web", "Web"));
+    assert_eq!(found("edge.edge.cdn->node"), ok("edge.edge.cdn->node", "CDN → Node"));
+    // What is there under neither reading says what is.
+    let nope = found("edge.nope").unwrap_err();
+    assert_eq!(nope, "View 'index' does not show 'nope'. It shows:\n- edge\n- edge.cdn\n- node\n- web");
+}
+
+#[test]
 fn the_review_is_said_in_words() {
     let model = model();
     let mut review = Review::default();

@@ -11,6 +11,7 @@ rust_shared_library(
     deps = [
         "//core/c4_model",
         "//core/c4_render",
+        "//core/c4_review",
         "//core/c4_ui",
         "@crates//:serde",
         "@crates//:serde_json",
