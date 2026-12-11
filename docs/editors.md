@@ -39,9 +39,9 @@ is on disk, plus any open file outside it. If the editor names no folder,
 only the open files are read. To read other folders instead, give them:
 `rustc4 lsp ../other-repo ./here`.
 
-To see the diagrams while you edit, run
-`rustc4 serve <folder>` and open http://localhost:8080 beside the editor; it
-redraws whenever a file is saved.
+To see the diagrams while you edit, run `rustc4 serve <folder>` and open
+http://127.0.0.1:8080 beside the editor. It redraws whenever a file is
+saved.
 
 In every example below, `rustc4` must be on the `PATH` the editor sees. An
 editor started from the dock or a launcher may not see your shell's `PATH`,
@@ -209,8 +209,8 @@ happens, `/plugin` → *Errors* says why (`Executable not found in $PATH`,
 for one).
 
 For questions about the architecture rather than about a file ("what
-depends on the ledger?"), `rustc4 mcp` is the better tool: see the
-README.
+depends on the ledger?"), `rustc4 mcp` is the better tool. See
+[mcp.md](mcp.md).
 
 ## Zed
 

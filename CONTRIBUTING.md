@@ -1,128 +1,128 @@
 # Contributing to rustc4
 
-Issues and pull requests are welcome. This is what building, testing and
-releasing take; [README.md](README.md) is about using the result.
+Issues and pull requests are welcome. This page covers building, testing
+and releasing. For using rustc4, start from the [README](README.md).
 
 ## Building
 
-Everything is built by Bazel. Install
-[Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel` (it reads
-`.bazelversion`); the Rust, C++ and Node toolchains are downloaded by the
-build, so on Linux nothing else needs installing; on macOS it also needs
-Xcode, to link with. It is developed on macOS and tested on Linux. The first build
-fetches and compiles those toolchains and takes a while; later ones are
-quick.
+The build uses Bazel. Install
+[Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`. It reads
+`.bazelversion` and downloads that Bazel, and the build downloads its own
+Rust, C++ and Node toolchains. Linux needs nothing else. macOS also needs
+Xcode, for linking. Development happens on macOS and CI runs on Linux.
+
+The first build downloads and compiles the toolchains, which takes a while.
+Later builds are fast.
 
 ```bash
-bazel run //cli -- check examples/shop.c4   # the command line: anything `rustc4` takes, after the `--`
+bazel run //cli -- check examples/shop.c4   # the CLI: put any rustc4 arguments after `--`
 bazel run //cli -- serve examples/shop.c4   # a model on http://127.0.0.1:8080, redrawn on save
 bazel run //apps/web:serve                  # the playground, on http://localhost:8080
 ```
 
-The `rustc4` of a release is the CLI built with `--config=release`:
+A release's `rustc4` is the CLI built with `--config=release`:
 
 ```bash
 bazel build --config=release //cli   # bazel-bin/cli/cli
 ```
 
-The Windows one is built from Linux or macOS, not on Windows:
+The Windows and macOS binaries are cross-compiled from Linux. The Windows
+one cannot be built on Windows. The macOS build downloads Apple's SDK.
 
 ```bash
 bazel build --config=release --platforms=//bazel:windows_x86_64 //cli   # bazel-bin/cli/cli.exe
-```
-
-and a release's macOS one from Linux, against Apple's SDK, which the build
-downloads:
-
-```bash
-bazel build --config=release --platforms=//bazel:macos_aarch64 //cli   # bazel-bin/cli/cli
+bazel build --config=release --platforms=//bazel:macos_aarch64 //cli    # bazel-bin/cli/cli
 ```
 
 ## Before sending a pull request
 
-What CI checks:
+CI runs these, and all three must pass:
 
 ```bash
-bazel test //...                       # everything
+bazel test //...                       # every test
 bazel run @rules_rust//tools/rustfmt   # format the Rust
 bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
     --output_groups=clippy_checks //core/... //bindings/... //cli/...
 ```
 
-`bazel test //core/...` is Rust only, and the fastest loop.
+`bazel test //core/...` runs only the Rust tests and is the fastest loop
+while you work.
 
-A change to the layout cannot be judged from tests alone: export the
-examples as PNG and look at them.
+Tests cannot tell you whether a layout change looks right. Export the
+examples as PNG and look at them:
 
 ```bash
 bazel run //cli -- export png examples -o /tmp/out --background '#fff'
 ```
 
-(`examples` holds separate models, so that reports what more than one of
-them defines and exits 1; every view is still written.)
+That command exits with status 1, because `examples` holds separate models
+and reading them together reports the names they share. Every view is
+still written.
 
-The rules the code keeps to (what belongs in Rust and what in a renderer,
-why layout must be deterministic, what a new field touches) are in
-[CLAUDE.md](CLAUDE.md), which is written for coding assistants and reads as
-well for people.
+[CLAUDE.md](CLAUDE.md) lists the rules the code follows: what belongs in
+Rust and what in a renderer, why layout must be deterministic, which files
+a new field touches. It is written for coding assistants, and is just as
+useful to people.
 
-## How it is put together
+## How the code is organised
 
-A Bazel monorepo where Rust owns all behaviour and front ends only draw. The
-build and its toolchains descend from
+rustc4 is a Bazel monorepo. Rust owns all behaviour, and the front ends
+only draw. The build and its toolchains descend from
 [rust-core-experiment](https://github.com/dmashuda/rust-core-experiment),
-whose `LOG.md` records what it took to make them work.
+whose `LOG.md` records what it took to get them working.
 
-```
-core/c4_markdown  Rust: Markdown, read. A text in, its blocks out. No dependencies.
-core/c4_model     Rust: the language (lexer, parser), the model, and computing
-                  what a view shows. Depends only on c4_markdown.
-core/c4_layout    Rust: a computed view -> a Diagram. Sizes boxes from their
-                  text, lays them out, routes the lines. No font, no platform.
-core/c4_render    Rust: a Diagram -> SVG text.
-core/c4_ui        Rust: the viewer as a state machine. A Screen out, taps in.
-core/c4_query     Rust: questions about a model, answered in text.
-core/c4_review    Rust: what is said about a design while it is reviewed, and
-                  the file that is kept in.
-bindings/wasm     wasm-bindgen wrapper of c4_ui -> JS/TS (web)
-apps/web          renderer: TypeScript + esbuild. Draws the Screen, pans and zooms.
-cli               Rust: check, export, build (static site), serve, bundle,
-                  query, mcp, lsp
-examples          models to try (`bigbank.c4` is LikeC4's; see `examples/LICENSE.likec4`)
-tools/, bazel/    toolchains
-```
+| Path | What it is |
+| --- | --- |
+| `core/c4_markdown` | Parses Markdown into blocks. No dependencies |
+| `core/c4_model` | The language (lexer, parser), the model, and working out what a view shows. Depends only on `c4_markdown` |
+| `core/c4_layout` | Turns a computed view into a `Diagram`: sizes boxes from their text, positions them, routes the lines. Uses no font and nothing platform-specific |
+| `core/c4_render` | Turns a `Diagram` into SVG |
+| `core/c4_ui` | The viewer as a state machine: taps go in, a `Screen` comes out |
+| `core/c4_query` | Answers questions about a model in text, for `rustc4 query` and the MCP server |
+| `core/c4_ide` | Answers what an editor asks. `rustc4 lsp` only converts to and from the protocol |
+| `core/c4_review` | The threads of a design review and the file they are stored in |
+| `bindings/wasm` | A wasm-bindgen wrapper around `c4_ui`, for the web |
+| `apps/web` | The web renderer, in TypeScript, bundled with esbuild. Draws the `Screen`, pans and zooms |
+| `cli` | The `rustc4` binary |
+| `editors/vscode` | A minimal VS Code extension that starts `rustc4 lsp` |
+| `examples` | Models to try. `bigbank.c4` is LikeC4's (see `examples/LICENSE.likec4`) |
+| `tools`, `bazel` | Toolchains, the release build, the container image, lint |
 
 ### One diagram, drawn the same everywhere
 
-A `Diagram` (`core/c4_layout/src/diagram.rs`) is finished: every box has a
-position and colors, every line of text has a baseline and has already been
-wrapped, every relationship is a list of Bézier points with the outline of its
-arrowhead. A renderer draws shapes, paths and text at the coordinates given.
+A `Diagram` (`core/c4_layout/src/diagram.rs`) is finished. Every box has a
+position and colors. Every line of text has been wrapped and has a
+baseline. Every relationship is a list of Bézier points plus the outline of
+its arrowhead. A renderer draws shapes, paths and text at the coordinates
+it is given and decides nothing.
 
-That works without a font because text is measured from a table of
-Helvetica's widths (`text.rs`), and renderers draw with a font of that family.
-So the CLI and wasm in a browser break lines in the same place and produce
-the same picture: the web draws the SVG Rust renders, the same the CLI
-exports.
+This works without a font because text is measured from a table of
+Helvetica's glyph widths (`text.rs`), and renderers draw with a font of
+that family. The CLI and the wasm build in a browser therefore break lines
+in the same places and produce the same picture. The web app displays the
+SVG that Rust renders, which is the same SVG the CLI exports.
 
-The layout (`graph.rs`) is a layered one written for this, since Graphviz is
-not something that compiles to wasm and a phone: rank, order to reduce
-crossings, place by solving separation constraints, route through the rows.
-Groups are part of it throughout, so a box inside a system and a box outside
-it can share a row and still never overlap the system's border.
+The layout (`graph.rs`) is a layered algorithm written for this project,
+because Graphviz does not compile to wasm. It assigns ranks, orders each
+rank to reduce crossings, positions boxes by solving separation
+constraints, and routes lines through the rows. Groups are handled at every
+step, so a box inside a system and a box outside it can share a row without
+either overlapping the system's border.
 
 ### One screen, any renderer
 
-`C4Ui::screen()` returns what is on the screen: the list of views, the
-diagram, the panel about whatever is selected, the problems in the source.
-A renderer draws that and reports `tap(id)` when something is activated and
-`set_source(file, text)` when the source is edited. Which view shows, what a
-click does and every word on the screen are decided in Rust, so adding to the
-viewer changes Rust and nothing else. What stays with the platform is what
-only it can do: panning and zooming, the address bar, saving a file.
+`C4Ui::screen()` returns everything on the screen: the list of views, the
+diagram, the panel for the current selection, and the problems in the
+source. A renderer draws that, calls `tap(id)` when something is activated
+and calls `set_source(file, text)` when the source is edited.
 
-Still to come here: **flows**, behaviour tests written once in Rust and run
-through every renderer.
+Which view is showing, what a click does and every word on the screen are
+decided in Rust, so a new viewer feature is a change to Rust and nothing
+else. The platform keeps only what it alone can do: panning and zooming,
+the address bar, saving a file.
+
+Still to come: flows, which are behaviour tests written once in Rust and
+run through every renderer.
 
 ## Releasing
 
@@ -132,21 +132,28 @@ A release is a version tag on a commit that is on `main`:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-`.github/workflows/release.yml` checks the tag is on `main`, builds the
-CLI for each platform, attests the archives and publishes them. All of
-them are built by one Linux machine (`//tools/release`), which takes from
-CI's cache what CI has already built of them on `main`, and each is then
-run on a machine of its own kind. The two
-Linux builds also become an image (`//tools/docker`: the binary, with musl
-linked in, and a font, on no base), tried on each architecture
-and pushed to `ghcr.io/dmashuda/rustc4` under the version and `latest`. A
-tag with a suffix (`v0.2.0-rc.1`) is published as a pre-release, and leaves
-`latest` alone. Run from the Actions tab instead, it builds the same
-archives and images and publishes nothing, which is the way to try a change
-to it.
+`.github/workflows/release.yml` then:
 
-To build the image by hand and load it into Docker as `rustc4:arm64`
-(`load_amd64` for the other):
+1. Checks that the tag is on `main`.
+2. Builds the CLI for every platform on one Linux machine
+   (`//tools/release`), reusing from CI's cache whatever CI already built
+   on `main`. The two Linux binaries also become a container image
+   (`//tools/docker`: the binary with musl linked in, plus a font, on no
+   base image).
+3. Runs each binary on a machine of its own platform, and the image on
+   each architecture.
+4. Attests the archives and the image, publishes the archives as a GitHub
+   release, and pushes the image to `ghcr.io/dmashuda/rustc4` under the
+   version and `latest`.
+
+A tag with a suffix, such as `v0.2.0-rc.1`, is published as a pre-release
+and does not move `latest`.
+
+To try a change to the workflow, run it from the Actions tab. It builds the
+same archives and images and publishes nothing.
+
+To build the image by hand and load it into Docker as `rustc4:arm64` (use
+`load_amd64` for the other architecture):
 
 ```bash
 bazel run --config=release //tools/docker:load_arm64
