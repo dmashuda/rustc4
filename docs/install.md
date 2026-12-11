@@ -3,11 +3,6 @@
 rustc4 is a single binary. You can download it, run it from a container
 image, or build it from source.
 
-`main` is well ahead of the latest release, v0.6.0. The language server
-(`rustc4 lsp`), the deployment model, Markdown descriptions and design
-review (`--review`, `rustc4 accept`) are not in v0.6.0. Until the next
-release, [build from source](#from-source) to use them.
-
 ## Release binaries
 
 Each [release](https://github.com/dmashuda/rustc4/releases) has an archive
@@ -23,14 +18,14 @@ for:
 Unpack it and put the binary somewhere on your `PATH`:
 
 ```bash
-tar -xzf rustc4-v0.6.0-linux-x86_64.tar.gz
-cp rustc4-v0.6.0-linux-x86_64/rustc4 ~/.local/bin/
+tar -xzf rustc4-v0.7.0-linux-x86_64.tar.gz
+cp rustc4-v0.7.0-linux-x86_64/rustc4 ~/.local/bin/
 ```
 
 On Windows the archive holds `rustc4.exe`:
 
 ```powershell
-Expand-Archive rustc4-v0.6.0-windows-x86_64.zip
+Expand-Archive rustc4-v0.7.0-windows-x86_64.zip
 ```
 
 ### Verifying a download
@@ -47,7 +42,7 @@ Each archive also has a signed build attestation. With the
 built by this repository's release workflow, and from which commit:
 
 ```bash
-gh attestation verify rustc4-v0.6.0-linux-x86_64.tar.gz --repo dmashuda/rustc4
+gh attestation verify rustc4-v0.7.0-linux-x86_64.tar.gz --repo dmashuda/rustc4
 ```
 
 ## Container image
@@ -73,11 +68,11 @@ Inside the image `serve` listens on every interface (the image sets
 `RUSTC4_HOST=0.0.0.0`), which is what lets `-p 8080:8080` reach it.
 
 The `latest` tag follows the newest release. A version tag such as
-`ghcr.io/dmashuda/rustc4:v0.6.0` never changes. Images are attested in the
+`ghcr.io/dmashuda/rustc4:v0.7.0` never changes. Images are attested in the
 same way as the archives:
 
 ```bash
-gh attestation verify oci://ghcr.io/dmashuda/rustc4:v0.6.0 --repo dmashuda/rustc4
+gh attestation verify oci://ghcr.io/dmashuda/rustc4:v0.7.0 --repo dmashuda/rustc4
 ```
 
 ## From source

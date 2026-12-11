@@ -57,9 +57,9 @@ Download the archive for your platform from the
 `rustc4` binary on your `PATH`. On Linux x86_64:
 
 ```bash
-curl -LO https://github.com/dmashuda/rustc4/releases/download/v0.6.0/rustc4-v0.6.0-linux-x86_64.tar.gz
-tar -xzf rustc4-v0.6.0-linux-x86_64.tar.gz
-cp rustc4-v0.6.0-linux-x86_64/rustc4 ~/.local/bin/
+curl -LO https://github.com/dmashuda/rustc4/releases/download/v0.7.0/rustc4-v0.7.0-linux-x86_64.tar.gz
+tar -xzf rustc4-v0.7.0-linux-x86_64.tar.gz
+cp rustc4-v0.7.0-linux-x86_64/rustc4 ~/.local/bin/
 ```
 
 There are also builds for Linux aarch64, macOS arm64 and Windows x86_64,
@@ -71,10 +71,6 @@ docker run --rm -v "$PWD:/work" ghcr.io/dmashuda/rustc4 check .
 
 [docs/install.md](docs/install.md) covers verifying a download, running in
 a container and building from source.
-
-`main` is well ahead of v0.6.0. The language server, the deployment model,
-Markdown descriptions and design review are documented here but not in
-that release. Until the next one, build from source to use them.
 
 ## Try it
 
