@@ -38,6 +38,7 @@
 //! | `resolved` | shows the resolved threads of what is selected, or hides them |
 //! | `discard.<n>` | takes back what was written in a thread and not sent |
 //! | `send` | sends everything written and not sent to the agent |
+//! | `notice.close` | takes away the notice that something was not kept |
 //!
 //! and [`C4Ui::say`] takes what was typed, with the id of where:
 //!
@@ -246,6 +247,10 @@ pub struct Screen {
     /// many things, and it is not enabled when there are none. `None`
     /// unless it is being reviewed.
     pub send: Option<Item>,
+    /// Something to tell the reviewer over everything else: what they did
+    /// was not kept, and why. Tapping it takes it away. `None` for
+    /// nothing.
+    pub notice: Option<Item>,
     pub details: Option<Details>,
     pub exports: Vec<Export>,
     pub problems_title: String,
@@ -515,6 +520,7 @@ impl C4Ui {
             pins: self.pins(),
             review: self.review_item(),
             send: self.send_item(),
+            notice: self.notice_item(),
             details: self.details(),
             exports: self.exports(),
             problems_title: if self.workspace.diagnostics.is_empty() {

@@ -123,9 +123,19 @@ pub fn subject(model: &Model, view: &str, on: &str) -> Result<(Subject, String),
     let Some(computed) = model.compute_view(view.trim()) else {
         return Err(format!("There is no view '{view}'. The views are:\n{}", views(model)));
     };
-    // As it is written, or as the viewer's ids have it.
     let on: String = on.split_whitespace().collect();
-    let on = on.strip_prefix("node.").or(on.strip_prefix("edge.")).unwrap_or(&on);
+    // As it is written, if the view shows that: an element may itself be
+    // called `edge` or `node`. Else as the viewer's ids have it, with
+    // what kind of thing it is before a dot.
+    let named = |on: &str| {
+        let kind =
+            if on.contains("->") { Subject::Edge(on.to_string()) } else { Subject::Node(on.to_string()) };
+        called(&computed, &kind).is_some()
+    };
+    let on = match on.strip_prefix("node.").or(on.strip_prefix("edge.")) {
+        Some(rest) if !named(&on) => rest,
+        _ => on.as_str(),
+    };
     let subject = if on.is_empty() || on == "view" {
         Subject::View
     } else if on.contains("->") {
