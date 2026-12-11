@@ -117,7 +117,8 @@ One Rust core, thin bindings, renderers that only draw.
   draws no pins or threads: it asks Rust what a click is on (`spot`) and
   where a comment's pin goes (`place`), and tells the host. A comment is
   kept under a view and an id (`shop/node.shop.api`), as a thread is.
-  README, "In the Claude app", says how such a page is built and published.
+  `docs/review.md`, "In the Claude app", says how such a page is built and
+  published.
 - Something new the release binary needs at run time has to be put in a
   layer of the image (`//tools/docker`).
 

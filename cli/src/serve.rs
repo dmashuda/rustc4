@@ -405,7 +405,7 @@ fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
 /// This stops a browser, which is honest about where a page is from. It
 /// stops nothing else: whatever can reach the port and says what a
 /// browser would, a script or `curl`, posts as the reviewer. Who can
-/// reach the port is `--host`'s to say, and the README says so.
+/// reach the port is `--host`'s to say, and `docs/review.md` says so.
 fn from_this_page(asked: &Request) -> bool {
     let name = match asked.host.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),

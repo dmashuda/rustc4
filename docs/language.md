@@ -1,0 +1,555 @@
+# The language
+
+rustc4 reads the [LikeC4](https://likec4.dev) language. This page lists
+what is supported, with a short example of each part, and what is
+[not supported yet](#not-supported-yet). If you are new to the language,
+LikeC4's own documentation is the best introduction, and most of what it
+says applies here.
+
+The models in [`examples/`](../examples) use nearly everything on this
+page.
+
+- [Files](#files)
+- [specification](#specification): the kinds of element and relationship
+- [model](#model): elements and relationships
+- [views](#views): what to draw
+- [Dynamic views](#dynamic-views): steps in order, or a sequence diagram
+- [deployment](#deployment): where things run
+- [global](#global): named rules that views share
+- [Styles](#styles)
+- [Markdown](#markdown)
+- [Not supported yet](#not-supported-yet)
+
+## Files
+
+A model is any number of `.c4` or `.likec4` files, read together. A file
+holds top-level blocks (`specification`, `model`, `deployment`, `views`,
+`global`), in any order and as many of each as you like.
+
+```
+// A comment to the end of the line.
+/* A comment between markers. */
+
+model {
+  api = service 'API'            // strings take single quotes
+  db = database "Orders"         // or double quotes
+}
+```
+
+A string in three quotes (`'''` or `"""`) can span lines and contain quotes
+of its own. In some places it is read as [Markdown](#markdown).
+
+A mistake is reported with its file, line and column. Everything that could
+be understood is still drawn.
+
+`import { a } from 'project'` is accepted and checked, but does nothing:
+names are already global across every file.
+
+## specification
+
+The specification declares the vocabulary of the model.
+
+```
+specification {
+  element service {
+    notation 'A service we run'      // shown in the legend
+    technology 'Rust'                // default for every service
+    #ours                            // every service gets this tag
+    style { shape rectangle; color primary }
+  }
+
+  relationship async {
+    notation 'Sends without waiting for an answer'
+    line dotted
+    head open
+  }
+
+  tag ours
+  tag legacy
+
+  color brand #6d28d9
+  color paper rgb(120, 113, 108)
+}
+```
+
+| Statement | Meaning |
+| --- | --- |
+| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags and `notation` apply to every element of the kind |
+| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, `notation`, `title`, `description` and `technology` apply to every relationship of the kind |
+| `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
+| `tag <name>` | A tag, written `#name` where it is used |
+| `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
+
+A kind's `notation` is the text its entry gets in the
+[legend](cli.md#legends). A view can override it for the elements it names:
+`style a { notation '…' }` or `include a with { notation '…' }`.
+
+## model
+
+### Elements
+
+```
+model {
+  customer = actor 'Customer'
+
+  shop = system 'Shop' 'Sells things online' {
+    api = service 'API' 'One front door for every client' 'Rust' {
+      #ours
+      link https://example.com/runbooks/api 'Runbook'
+      metadata {
+        owner 'platform'
+        regions ['us', 'eu']
+      }
+      style { color indigo }
+    }
+
+    service worker 'Worker'      // LikeC4's other order: kind, then name
+  }
+}
+```
+
+An element is `name = kind`, optionally followed by up to three strings:
+its title, description and technology. Elements nest to any depth, and an
+element is referred to by its full name, `shop.api`.
+
+Inside the braces:
+
+| Property | Meaning |
+| --- | --- |
+| `title`, `description`, `technology` | The same as the three strings |
+| `summary` | The text shown in the box, when it should differ from the description. The viewer's panel still shows the description |
+| `descriptionFile ./docs/api.md` | Read the description from a `.md` or `.txt` file, relative to this source file |
+| `#tag` | A tag declared in the specification |
+| `link <url> 'label'` | A link shown in the viewer's panel |
+| `metadata { key 'value' }` | Free-form keys. A value can be a list: `regions ['us', 'eu']` |
+| `icon` | An image for the box. See [Styles](#styles) |
+| `style { }` | How this one element is drawn. See [Styles](#styles) |
+
+### Relationships
+
+```
+model {
+  customer -> shop.api 'orders through'
+
+  // Title, then description, then technology.
+  shop.api -> shop.worker 'queues work' 'One job per order' 'AMQP'
+
+  shop.api -[async]-> shop.worker 'notifies'    // a relationship of a kind
+  shop.api .async shop.worker 'notifies'        // the same, in dot form
+  shop.api <-> partner 'shares records with'    // an arrowhead at each end
+
+  shop.worker -> partner 'reports to' {
+    technology 'HTTPS'
+    line dashed
+    color red
+    head diamond
+    tail odot
+    link https://example.com/partner-api
+    navigateTo reporting
+  }
+}
+```
+
+Inside an element, `-> b` is a relationship from that element.
+
+| Property | Values |
+| --- | --- |
+| `title`, `description`, `technology` | The same as the three strings |
+| `line` | `solid`, `dashed`, `dotted` |
+| `color` | A theme color or one declared in the specification |
+| `head`, `tail` | `normal`, `open`, `vee`, `crow`, `diamond`, `dot`, the hollow `onormal`, `odiamond` and `odot`, or `none` |
+| `#tag`, `link`, `metadata` | As for an element |
+| `navigateTo <view>` | A view that shows more about this relationship. Double-clicking the line opens it, in every view where the line is drawn |
+
+### extend
+
+`extend` adds to something defined elsewhere, usually in another file or
+repository.
+
+```
+model {
+  extend shop.api {
+    #reviewed
+    metadata { tier 'gold' }
+    cache = service 'Cache'
+  }
+
+  extend shop.api -> shop.worker 'queues work' {
+    link https://example.com/queue
+  }
+}
+```
+
+An element can be given more children, tags, metadata and links. A
+relationship, identified by its ends and title, can be given more tags,
+metadata and links.
+
+## views
+
+A view selects part of the model to draw.
+
+```
+views {
+  view index {
+    title 'Landscape'
+    description 'The shop and everything around it'
+    include *
+  }
+
+  view api of shop.api {
+    include *
+    exclude shop.api.cache
+    autoLayout LeftRight
+  }
+
+  view detail extends api {
+    include shop.worker
+  }
+}
+```
+
+`view <id> of <element>` scopes the view to an element. `view b extends a`
+starts from everything view `a` contains.
+
+Any element with children that has no written view gets a generated one,
+so the viewer can open it. Its id is the element's name with `_` in place
+of `.`.
+
+### include and exclude
+
+Each takes one or more expressions separated by commas.
+
+| Expression | Selects |
+| --- | --- |
+| `*` | In a view `of` an element: the element, its children and their neighbours. Otherwise the top-level elements |
+| `a.b` | One element |
+| `a.*` | The children of `a` |
+| `a.**` | Everything inside `a`, at any depth |
+| `a._` | `a` and its children |
+| `element.kind = service`, `element.kind != service` | Every element of a kind, or not of it |
+| `element.tag = #legacy`, `element.tag != #legacy` | Every element with a tag, or without it |
+| `-> a` | `a` and whatever has a relationship to it |
+| `a ->` | `a` and whatever it has a relationship to |
+| `-> a ->` | Both |
+| `a -> b` | `a` and `b`, if there is a relationship from one to the other |
+| `a -[async]-> b` | The same, for relationships of one kind |
+
+### where
+
+`where` filters whatever the expression before it selects.
+
+```
+include * where kind is service and tag is not #legacy
+include * where metadata.team is 'operations'
+include -> parcels where source.tag is #pii
+include * -> events where kind is async and source.kind is app
+```
+
+Conditions test `kind`, `tag` and `metadata.<key>` with `is` and `is not`,
+combined with `and`, `or`, `not` and brackets. After a relationship
+expression, `kind` and `tag` are the relationship's own, and `source.` or
+`target.` tests one of its ends. A metadata list matches when any of its
+values does.
+
+### Overriding in one view
+
+`with` changes how something is drawn in this view only.
+
+```
+include shop.api with {
+  title 'The API, simplified'
+  color red
+}
+
+include shop.api -> shop.worker with {
+  color red
+  line solid
+  title 'everything goes through here'
+  navigateTo reporting
+}
+```
+
+A `style` rule does the same for every element that matches an expression:
+
+```
+style shop.*, element.tag = #legacy {
+  color muted
+  opacity 40%
+}
+```
+
+### Layout
+
+```
+autoLayout LeftRight          // or TopBottom, BottomTop, RightLeft
+autoLayout TopBottom 160 24   // then the gap between rows, and between boxes
+
+rank same { customers, parcels }   // on one row
+rank min { sender }                // on the first row; max: on the last
+rank source { sender, driver }     // on the first row, with nothing else; sink: the last
+```
+
+Without an `autoLayout`, a view is laid out top to bottom, and a dynamic
+view left to right.
+
+### group
+
+A group draws a titled frame around the elements it includes. It belongs to
+the view, not the model.
+
+```
+view index {
+  group 'Run by others' {
+    color muted
+    border dashed
+    opacity 30%
+    include payments, mail
+  }
+  include *
+}
+```
+
+Groups nest. An element stays in the first group that includes it, and an
+element drawn inside its parent stays there. In a deployment view, the
+frame is drawn inside the node that its members share.
+
+## Dynamic views
+
+A dynamic view shows steps in order rather than structure.
+
+```
+views {
+  dynamic view checkout {
+    title 'Placing an order'
+    customer -> shop.web 'presses Buy'
+    shop.web -> shop.api 'places the order' {
+      notes 'The basket is priced again here.'
+    }
+    shop.api -> payments -> bank          // a chain is one step after another
+    shop.web <- shop.api 'order number'   // a reply
+    parallel {
+      shop.api -> shop.db 'saves the order'
+      shop.api -> shop.events 'publishes the event'
+    }
+  }
+}
+```
+
+By default the steps are drawn as numbered lines on a diagram. Add
+`variant sequence` to draw a sequence diagram instead.
+
+A step can have `notes` and its own `navigateTo`.
+
+Steps can be grouped into blocks. In a sequence diagram each block is drawn
+as a frame around its steps. In the default variant the steps are shown in
+order without the frame, as LikeC4 does.
+
+| Block | |
+| --- | --- |
+| `parallel { }` or `par { }` | Steps that happen together |
+| `opt 'title' { }` | Optional steps |
+| `loop 'title' { }` | Repeated steps |
+| `break 'title' { }` | Steps that end the sequence |
+| `critical 'title' { }` | Steps that must not be interrupted |
+| `alt { when 'x' { } else 'y' { } }` | Alternatives. `if` can be written for `when` |
+| `try { } catch 'x' { } finally { }` | An attempt and what follows it |
+
+The title is optional, and blocks nest.
+
+## deployment
+
+The deployment model describes where the elements run. It is a second tree
+beside the elements.
+
+```
+specification {
+  deploymentNode environment
+  deploymentNode region
+  deploymentNode cluster {
+    notation 'Kubernetes cluster'
+    technology 'Kubernetes'
+  }
+}
+
+deployment {
+  environment prod 'Production' {
+    region eu 'Europe' {
+      cluster k8s 'Services' {
+        instanceOf shop.api
+      }
+      primary = instanceOf shop.db 'Primary database'
+    }
+    region us 'United States' {
+      replica = instanceOf shop.db 'Read replica'
+    }
+
+    eu.primary -[async]-> us.replica 'replicates to'
+  }
+}
+
+views {
+  deployment view production {
+    title 'Production'
+    include prod.**
+  }
+}
+```
+
+**Nodes** are written like elements (`environment prod 'Production'` or
+`prod = environment 'Production'`), nest to any depth, take the same
+properties, and can be extended with `extend`.
+
+**`instanceOf`** deploys an element into a node. The instance is named
+after the element unless you name it (`primary = instanceOf shop.db`). It
+looks like the element except where it says otherwise: `title`,
+`description`, `technology`, `style` and `icon` replace the element's, its
+tags and links are added to the element's, and its `metadata` replaces the
+element's.
+
+**Relationships** come from two places. A relationship in the model between
+two elements is drawn between their instances, each joined to the nearest
+instance of the other: one in the same node is preferred over one in
+another region. Relationships that exist only in the deployment, such as
+replication, are written between nodes and instances inside the
+`deployment` block.
+
+**A `deployment view`** takes the same `include`, `exclude`, `where`,
+`style`, `autoLayout` and `rank` as any view, naming nodes and instances.
+
+- A name may skip levels when that is unambiguous: `eu.primary` for
+  `prod.eu.primary`.
+- `include prod.*` names a node only for its contents. The node is drawn
+  around them when that is needed to tell them apart.
+- `includeAncestors true` draws every enclosing node around whatever is
+  shown.
+
+## global
+
+Rules with a name, for any view to use.
+
+```
+global {
+  style quiet_legacy element.tag = #legacy {
+    color muted
+  }
+  styleGroup marked {
+    style element.tag = #pii { color red }
+    style element.tag = #legacy { color muted }
+  }
+  predicateGroup current {
+    include *
+    exclude * where tag is #legacy
+  }
+}
+
+views {
+  view index {
+    global predicate current
+    global style marked
+  }
+}
+```
+
+`global style <name>` applies a named style or style group, and
+`global predicate <name>` applies a predicate group. `global predicate`
+also works inside a view's `group`.
+
+## Styles
+
+A `style { }` block can be written on an element kind, on an element, or in
+a view.
+
+| Property | Values |
+| --- | --- |
+| `shape` | `rectangle`, `person`, `browser`, `mobile`, `cylinder`, `storage`, `queue`, `component`, `document`, `bucket`, `agent` |
+| `color` | `primary`, `secondary`, `muted`, `slate`, `blue`, `indigo`, `sky`, `red`, `gray`, `green`, `amber`, or a color declared in the specification |
+| `border` | `solid`, `dashed`, `dotted`, `none` |
+| `opacity` | A percentage, such as `40%` |
+| `size`, `padding`, `textSize` | `xsmall`, `small`, `medium`, `large`, `xlarge`, or `xs`, `sm`, `md`, `lg`, `xl` |
+| `multiple true` | Draw the box as a stack, for something that runs as several copies |
+| `icon` | A URL, an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
+| `iconSize` | As `size` |
+| `iconPosition` | `left`, `right`, `top`, `bottom` |
+
+`icon` can also be written directly in an element, outside `style`. See
+[Icons and description files](cli.md#icons-and-description-files) for how
+image files are found and bundled.
+
+## Markdown
+
+A `description`, a `summary` or a step's `notes` written in three quotes is
+read as Markdown, as in LikeC4. So is a `descriptionFile` whose name does
+not end in `.txt`. A string in ordinary quotes is plain text: asterisks
+stay asterisks.
+
+```
+search = service 'Search' {
+  description '''
+    Finds a book by a phrase like "the one with the whale".
+
+    - by **title**, *author* or subject
+    - in the [[shelves]] and the [[union|regional catalogue]]
+
+    Who shares what is in [[view:sharing]].
+  '''
+}
+```
+
+The viewer's panel renders headings, lists, block quotes, code, tables,
+**strong**, *emphasis*, ~~strikethrough~~, `inline code` and links. Links
+to `http`, `https`, `mailto` and relative paths are followed. A link with
+any other scheme is shown as its text and goes nowhere.
+
+Two link forms refer to the model:
+
+- `[[shelves]]` links to the element with that full name. It is displayed
+  as the element's title, or as the label after a `|`. Clicking it selects
+  the element.
+- `[[view:sharing]]` links to a view. Clicking it opens the view.
+
+Boxes, tooltips, the line under a view's title and exported images show the
+same text with the formatting removed.
+
+Limitations:
+
+- A `[[name]]` that matches nothing is shown as written, without a warning.
+- The language server does not complete or follow `[[ ]]` links.
+- HTML inside Markdown is shown as text.
+- `rustc4 query` and the MCP server return a description as written, not
+  rendered.
+
+## Not supported yet
+
+Each of these is valid LikeC4. rustc4 reports a "not supported yet" warning
+where it is used, skips it, and draws the rest of the model. Nothing is
+dropped silently.
+
+Views:
+
+- manual layout, and `ortho` line routing (lines are drawn as curves)
+- `order` (views are listed in the order they are written)
+- links on a view
+- `multiple` on a `group`
+- `metadata` on a step of a dynamic view
+
+Styles:
+
+- colors with transparency (drawn solid)
+- `sizing fixed` (a box grows to fit its text)
+- `iconColor`
+- LikeC4's bundled icons (`tech:rust`, `aws:lambda`) and `@/` image aliases
+- a tag's own color
+
+Model:
+
+- `diff` blocks
+- `multiple` on a relationship (relationships between the same two boxes
+  are drawn as one line)
+- links on a kind
+
+Deployment:
+
+- naming something inside an instance: `vm.db.log` is read as the instance
+  `vm.db`
+- an element, rather than an instance, in a deployment view's `rank`
+- `global` rules in a deployment view

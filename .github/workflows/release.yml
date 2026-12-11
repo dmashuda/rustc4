@@ -151,7 +151,7 @@ jobs:
           for target in linux-x86_64 linux-aarch64 windows-x86_64 macos-arm64; do
             name="rustc4-$VERSION-$target"
             mkdir "dist/$name"
-            cp LICENSE README.md bazel-bin/tools/release/$target/rustc4* "dist/$name/"
+            cp -r LICENSE README.md docs bazel-bin/tools/release/$target/rustc4* "dist/$name/"
             case "$target" in
               windows-*) (cd dist && zip -qr "$name.zip" "$name") ;;
               *) tar -C dist -czf "dist/$name.tar.gz" "$name" ;;
