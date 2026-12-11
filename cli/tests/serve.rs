@@ -286,3 +286,53 @@ fn keeps_the_design_last_accepted_and_serves_it_with_the_model() {
     assert!(later["baseline"][0]["text"].as_str().unwrap().contains("'After'"));
     assert!(later["sources"][0]["text"].as_str().unwrap().contains("'Later'"));
 }
+
+#[test]
+fn an_accepting_that_fails_is_not_told_and_one_from_elsewhere_is_followed() {
+    let dir = crate::tests::scratch("serve-accept-elsewhere");
+    let model = |name: &str| {
+        format!(
+            "specification {{ element box }} model {{ a = box '{name}' }} views {{ view index {{ include * }} }}"
+        )
+    };
+    std::fs::write(dir.join("m.c4"), model("Before")).unwrap();
+    let file = dir.join("rustc4-review.json");
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let addr = server.addr().unwrap();
+    std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
+    let served = || -> serde_json::Value { serde_json::from_str(body(&get(addr, "/model.json"))).unwrap() };
+    let baseline = || served()["baseline"][0]["text"].as_str().unwrap().to_string();
+    let mut events = TcpStream::connect(addr).unwrap();
+    write!(events, "GET /changes HTTP/1.1\r\n\r\n").unwrap();
+    let mut events = BufReader::new(events);
+    let mut next = || loop {
+        let mut line = String::new();
+        assert!(events.read_line(&mut line).unwrap() > 0, "the stream ended");
+        if let Some(data) = line.strip_prefix("data: ") {
+            return data.trim().parse::<u64>().unwrap();
+        }
+    };
+    let mut version = next();
+    std::fs::write(dir.join("m.c4"), model("After")).unwrap();
+    while served()["sources"][0]["text"].as_str().unwrap().contains("'Before'") {
+        version = next();
+    }
+
+    // Accepted, with something else that cannot be done: none of it is.
+    let design = c4_review::fingerprint(&[Source { name: "m.c4".into(), text: model("After") }]);
+    let json = format!("host: {addr}\r\ncontent-type: application/json\r\n");
+    let both = format!(r#"[{{"do":"accept","design":"{design}"}},{{"do":"resolve","thread":9}}]"#);
+    let answer = post(addr, "/review", &json, &both);
+    assert!(answer.starts_with("HTTP/1.1 409 "), "{answer}");
+    assert!(baseline().contains("'Before'"));
+    let kept = std::fs::read_to_string(dir.join("rustc4-baseline.json")).unwrap();
+    assert!(kept.contains("'Before'") && !kept.contains("'After'"));
+    // The agent is told of no accepting.
+    assert!(!file.exists() || !std::fs::read_to_string(&file).unwrap().contains("accepted"));
+
+    // Accepted from elsewhere (`rustc4 accept`): followed, and the pages told.
+    let sources = crate::read_sources(std::slice::from_ref(&dir)).unwrap();
+    review::accept(&file, &sources).unwrap();
+    assert!(next() > version);
+    assert!(baseline().contains("'After'"));
+}

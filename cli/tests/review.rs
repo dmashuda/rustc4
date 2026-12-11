@@ -67,6 +67,13 @@ fn the_design_last_accepted_is_kept_beside_the_review() {
     assert_eq!(names, ["shop.c4", "more/views.c4"]);
     let again = accepted(&file).unwrap().unwrap();
     assert_eq!(again.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["model {}", "views {}"]);
+    // Nothing half written is left beside it.
+    assert!(
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+    );
     // Anything rustc4 reads a bundle with reads it.
     assert_eq!(crate::read_sources(&[dir.join("shop.baseline.json")]).unwrap().len(), 2);
 }

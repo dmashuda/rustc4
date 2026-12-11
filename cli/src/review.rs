@@ -47,11 +47,15 @@ pub(crate) fn accepted(file: &Path) -> Result<Option<Vec<Source>>, String> {
 }
 
 /// Keeps these sources as the design last accepted. Returns them as they
-/// are kept.
+/// are kept. Written as the review is: whole or not at all, and by one
+/// writer at a time.
 pub(crate) fn accept(file: &Path, sources: &[Source]) -> Result<Vec<Source>, String> {
     let kept = baseline_for(file);
     let bundle = site::bundle(sources)?;
-    std::fs::write(&kept, &bundle).map_err(|e| format!("{}: {e}", kept.display()))?;
+    let _held = Lock::take(file)?;
+    let fresh = kept.with_extension(format!("json.{}.tmp", std::process::id()));
+    let written = std::fs::write(&fresh, &bundle).and_then(|()| std::fs::rename(&fresh, &kept));
+    written.map_err(|e| format!("{}: {e}", kept.display()))?;
     site::unbundle(&bundle)
 }
 
