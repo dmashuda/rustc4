@@ -282,6 +282,33 @@ With `--review`, `serve` writes those two files, from what the page it
 serves sends it and nothing else. It still answers this machine only unless told
 otherwise, and whoever can reach it can comment.
 
+### In the Claude app
+
+Where the assistant runs somewhere your browser cannot reach, such as a
+cloud session, there is no `serve` to open. The same viewer can be shown
+as a page inside the Claude app instead, which has comments of its own:
+
+```bash
+rustc4 build designs/checkout --review -o site
+```
+
+writes the viewer with the model and the design last accepted, and the
+assistant publishes `index.html`, `style.css`, `main.js`, `rustc4_bg.wasm`
+and `model.json` from it as an artifact that may place its own comment
+pins (the `comments` capability, with `customAnchors`). In the app's
+comment mode, click a box, a line or the empty canvas and write; a comment
+sent to Claude wakes the session that published the page. The app draws
+the pins and the threads. The viewer tells it what each click is on, by
+view and name (`shop/node.shop.api`), so a pin stays on its box when the
+diagram is drawn again, and says where each pin goes as you pan and zoom.
+
+The assistant then changes the model, builds again, publishes the new
+`model.json`, and answers in the thread. What changed is marked as under
+`serve`. There is no Accept button there, since the page has nowhere to
+keep it: say so, and the assistant runs `rustc4 accept designs/checkout`
+before it builds again. Send, drafts and `await_review` are `serve`'s; the
+app's own sending takes their place.
+
 ## In an editor
 
 `rustc4 lsp` is a language server on stdio: it colors the source by what

@@ -215,3 +215,43 @@ fn serve_wants_an_address_to_listen_on() {
     assert_eq!(host("0.0.0.0"), Ok(IpAddr::V4(Ipv4Addr::UNSPECIFIED)));
     assert!(host("::").is_ok_and(|a| a.is_unspecified()));
 }
+
+#[test]
+fn builds_a_site_that_shows_what_changed_since_it_was_accepted() {
+    let dir = scratch("build-review");
+    let model = |name: &str| {
+        format!(
+            "specification {{ element box }} model {{ a = box '{name}' }} views {{ view index {{ include * }} }}"
+        )
+    };
+    let (file, out) = (dir.join("m.c4"), dir.join("site"));
+    let (file, out) = (file.to_str().unwrap(), out.to_str().unwrap());
+    std::fs::write(file, model("Before")).unwrap();
+    let built = || -> serde_json::Value {
+        let model = std::fs::read(dir.join("site/model.json")).unwrap();
+        serde_json::from_slice(&model).unwrap()
+    };
+    let text = |value: &serde_json::Value| value[0]["text"].as_str().unwrap().to_string();
+
+    // Without being asked, a site is as it was: the model alone.
+    assert_eq!(rustc4(&["build", file, "-o", out]).0, 0);
+    assert!(built().get("baseline").is_none());
+    assert!(!dir.join("m.baseline.json").exists());
+
+    // For a review: the design as first built is what it is compared with.
+    assert_eq!(rustc4(&["build", file, "-o", out, "--review"]).0, 0);
+    assert!(text(&built()["baseline"]).contains("'Before'"));
+    std::fs::write(file, model("After")).unwrap();
+    rustc4(&["build", file, "-o", out, "--review"]);
+    let site = built();
+    assert!(text(&site["sources"]).contains("'After'") && text(&site["baseline"]).contains("'Before'"));
+
+    // Accepted: the design as it stands is, from here.
+    let (code, said, _) = rustc4(&["accept", file]);
+    assert_eq!(code, 0);
+    let kept = dir.join("m.baseline.json");
+    assert_eq!(said, format!("accepted: 1 element, 0 relationships, 1 view, kept in {}\n", kept.display()));
+    rustc4(&["build", file, "-o", out, "--review"]);
+    assert!(text(&built()["baseline"]).contains("'After'"));
+    assert_eq!(rustc4(&["query", file, "--", "changes"]).1, "No view differs from what it was.\n");
+}

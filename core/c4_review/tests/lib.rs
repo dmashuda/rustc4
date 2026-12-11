@@ -23,6 +23,18 @@ fn a_subject_is_written_as_the_viewer_names_things() {
 }
 
 #[test]
+fn a_place_is_a_view_and_what_in_it_as_one_name() {
+    for name in ["index/view", "shop/node.shop.api", "shop/edge.shop.web->shop.api", "flow/edge.a->b#2"] {
+        assert_eq!(Place::parse(name).unwrap().name(), name);
+    }
+    let place = Place::parse("shop/node.shop.api").unwrap();
+    assert_eq!((place.view.as_str(), place.on), ("shop", Subject::Node("shop.api".into())));
+    for not in ["", "shop", "/view", "shop/", "shop/api", "node.shop.api", "html > body > div"] {
+        assert_eq!(Place::parse(not), None, "{not}");
+    }
+}
+
+#[test]
 fn threads_are_started_answered_and_settled() {
     let mut review = Review::default();
     assert_eq!(review.apply(&comment("index", "node.a", Author::Reviewer, "  Split this?\n")), Ok(Some(1)));

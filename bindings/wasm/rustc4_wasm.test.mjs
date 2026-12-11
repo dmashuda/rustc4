@@ -112,6 +112,22 @@ assert.equal(screen.changes, null);
 assert.equal(reviewed.takeChanges(), '[{"do":"accept"}]');
 assert.ok(!reviewed.svg(undefined).includes("data-delta"));
 
+// For a host with comments of its own: what a place is called, where it is,
+// and showing it.
+const hosted = new C4Ui(sources, false);
+assert.deepEqual(JSON.parse(hosted.spot("node.shop")), {
+  anchor: "index/node.shop",
+  label: "Shop · Landscape",
+  detail: "The system shop, as view index shows it. Written at shop.c4:47.",
+});
+assert.equal(JSON.parse(hosted.spot("canvas")).anchor, "index/view");
+const pin = JSON.parse(hosted.place("index/node.shop"));
+assert.ok(pin.x > 0 && pin.y > 0);
+assert.equal(hosted.place("shop/node.shop.api"), "null");
+screen = JSON.parse(hosted.reveal("shop/node.shop.api"));
+assert.deepEqual([screen.view, screen.selected], ["shop", "node.shop.api"]);
+assert.notEqual(hosted.place("shop/node.shop.api"), "null");
+
 // Sources that are not JSON are no sources.
 const empty = new C4Ui("not json", false);
 screen = JSON.parse(empty.screen());

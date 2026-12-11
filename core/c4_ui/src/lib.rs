@@ -50,6 +50,7 @@
 
 mod compare;
 mod review;
+mod spot;
 mod text;
 
 use c4_layout::Diagram;
@@ -58,6 +59,7 @@ use serde::Serialize;
 
 pub use c4_review::Author;
 pub use review::{Compose, Conversation, Discussion, Pin, Said};
+pub use spot::Spot;
 pub use text::{Block, Span};
 
 /// What is selected: a box or a line of the diagram showing, by its id
@@ -291,6 +293,8 @@ pub struct C4Ui {
     has_legend: bool,
     /// The review of the design; `None` when nobody is reviewing it here.
     review: Option<review::Reviewing>,
+    /// The design last accepted, to show what differs from it.
+    against: compare::Baseline,
 }
 
 impl C4Ui {
@@ -309,6 +313,7 @@ impl C4Ui {
             legend: true,
             has_legend: false,
             review: None,
+            against: compare::Baseline::default(),
         };
         ui.reload();
         ui
@@ -466,7 +471,10 @@ impl C4Ui {
                     self.drop_stale_selection();
                 }
             }
-            _ => self.tap_review(id),
+            _ => {
+                self.tap_compare(id);
+                self.tap_review(id);
+            }
         }
         self.screen()
     }

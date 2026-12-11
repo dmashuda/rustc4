@@ -30,8 +30,6 @@ pub(crate) struct Reviewing {
     /// What was done here and has not been taken yet.
     outbox: Vec<Change>,
     show_resolved: bool,
-    /// The design last accepted, to show what differs from it.
-    pub(crate) against: crate::compare::Baseline,
 }
 
 /// Where on the diagram there is something said: one for each box and
@@ -140,7 +138,7 @@ fn opening(thread: &Thread) -> String {
 
 /// Where a box or a line of a diagram has a pin: the corner of a box, the
 /// middle of a line.
-fn pin_point(diagram: &Diagram, subject: &Subject) -> Option<(f64, f64)> {
+pub(crate) fn pin_point(diagram: &Diagram, subject: &Subject) -> Option<(f64, f64)> {
     match subject {
         Subject::View => None,
         Subject::Node(id) => diagram.nodes.iter().find(|n| n.id == *id).map(|n| (n.x + n.width, n.y)),
@@ -223,7 +221,7 @@ impl C4Ui {
             }
             // With nothing written, there is nothing to tell anyone.
             None if id == "send" && drafts > 0 => self.change(Change::Send),
-            _ => self.tap_compare(id),
+            _ => {}
         }
     }
 

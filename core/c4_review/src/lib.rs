@@ -84,6 +84,28 @@ impl Subject {
     }
 }
 
+/// Where a comment is: a view, and what in it. Written as one name,
+/// `shop/node.shop.api` or `index/view`, for whoever else keeps comments
+/// and needs to say where each is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    pub view: String,
+    pub on: Subject,
+}
+
+impl Place {
+    /// As [`Place::name`] writes one; `None` for anything else.
+    pub fn parse(name: &str) -> Option<Place> {
+        let (view, on) = name.split_once('/')?;
+        let on = Subject::parse(on)?;
+        (!view.is_empty()).then(|| Place { view: view.to_string(), on })
+    }
+
+    pub fn name(&self) -> String {
+        format!("{}/{}", self.view, self.on.id())
+    }
+}
+
 impl TryFrom<String> for Subject {
     type Error = String;
 
