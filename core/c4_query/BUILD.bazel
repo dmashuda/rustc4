@@ -13,7 +13,10 @@ rust_library(
         "//cli:__subpackages__",
         "//core:__subpackages__",
     ],
-    deps = ["//core/c4_model"],
+    deps = [
+        "//core/c4_model",
+        "//core/c4_review",
+    ],
 )
 
 rust_test(

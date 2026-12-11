@@ -2,7 +2,8 @@
 // Which view is showing, what a click on a box does, what the panels say
 // and how the diagram looks all come from //core. What is here besides
 // drawing: panning and zooming, where the source comes from and is kept,
-// the address bar, and turning a diagram into a downloaded file.
+// the address bar, turning a diagram into a downloaded file, and carrying a
+// review between Rust and the server that keeps it.
 import init, { C4Ui } from "../../../bindings/wasm/rustc4_wasm_bindgen/rustc4.js";
 
 // The .wasm is copied next to main.js by //apps/web:site.
@@ -29,6 +30,21 @@ type Block =
   | { kind: "code"; text: string }
   | { kind: "table"; head: Span[][]; rows: Span[][][] }
   | { kind: "rule" };
+// A review, as c4_ui shows it (core/c4_ui/src/review.rs).
+type Author = "reviewer" | "agent";
+type Pin = { id: string; x: number; y: number; text: string; hint: string; waitsFor: Author };
+type Compose = { id: string; placeholder: string; send: string };
+type Said = { who: string; author: Author; text: Block[] };
+type Conversation = {
+  id: string;
+  title: string;
+  status: string;
+  waitsFor: Author | null;
+  messages: Said[];
+  reply: Compose | null;
+  actions: Item[];
+};
+type Discussion = { title: string; threads: Conversation[]; compose: Compose; resolved: Item | null };
 type Details = {
   title: string;
   subtitle: string;
@@ -38,6 +54,7 @@ type Details = {
   links: { url: string; text: string }[];
   actions: Item[];
   sections: Section[];
+  discussion: Discussion | null;
   close: Item;
 };
 type Problem = { file: string; line: number; col: number; error: boolean; text: string };
@@ -54,6 +71,9 @@ type Screen = {
   empty: string;
   selected: string;
   related: string[];
+  pins: Pin[];
+  review: Item | null;
+  notice: Item | null;
   details: Details | null;
   exports: Export[];
   problemsTitle: string;
@@ -68,7 +88,8 @@ type Source = { name: string; text: string };
 // A published site has its model beside the page (model.json, written by
 // `rustc4 build`) and only shows it. `rustc4 serve` says with the model
 // where to listen for its files changing (`changes`), and the page then
-// reads it again. Without one this is the playground:
+// reads it again; and, if the model is being reviewed, where what is said
+// about it is kept (`review`). Without a model this is the playground:
 // the source is edited here and kept in the browser.
 
 const STORE_KEY = "rustc4.playground.v1";
@@ -93,14 +114,17 @@ function store(sources: Source[]) {
   }
 }
 
+type Published = { sources: Source[]; changes: string | null; review: string | null };
+
 /// The model beside the page, if there is one.
-async function published(): Promise<{ sources: Source[]; changes: string | null } | null> {
+async function published(): Promise<Published | null> {
   try {
     const response = await fetch("model.json", { cache: "no-store" });
     if (response.ok) {
       const model = await response.json();
       if (Array.isArray(model?.sources)) {
-        return { sources: model.sources, changes: response.headers.get("x-rustc4-changes") };
+        const said = (name: string) => response.headers.get(name);
+        return { sources: model.sources, changes: said("x-rustc4-changes"), review: said("x-rustc4-review") };
       }
     }
   } catch {
@@ -109,11 +133,11 @@ async function published(): Promise<{ sources: Source[]; changes: string | null 
   return null;
 }
 
-async function loadSources(): Promise<{ sources: Source[]; editable: boolean; changes: string | null }> {
+async function loadSources(): Promise<Published & { editable: boolean }> {
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
-  if (saved) return { sources: saved, editable: true, changes: null };
+  if (saved) return { sources: saved, editable: true, changes: null, review: null };
   let text = "";
   try {
     const response = await fetch("example.c4");
@@ -121,11 +145,119 @@ async function loadSources(): Promise<{ sources: Source[]; editable: boolean; ch
   } catch {
     // Start empty; the screen says what to type.
   }
-  return { sources: [{ name: "model.c4", text }], editable: true, changes: null };
+  return { sources: [{ name: "model.c4", text }], editable: true, changes: null, review: null };
 }
 
-const { sources, editable, changes } = await loadSources();
+const { sources, editable, changes, review } = await loadSources();
 const ui = new C4Ui(JSON.stringify(sources), editable);
+
+/// The review as it is kept, for Rust to show; nothing if it cannot be had.
+async function kept(): Promise<string | null> {
+  if (!review) return null;
+  try {
+    const response = await fetch(review, { cache: "no-store" });
+    if (response.ok) return await response.text();
+  } catch {
+    // The server went away: what was last shown stays.
+  }
+  return null;
+}
+
+// What was done to the review here and has not reached where it is kept:
+// sent in the order it was done, one lot at a time, and held until it has
+// been taken or refused. Something typed is not lost to a server that is
+// away for a moment, and what was done second does not arrive first.
+const unsent: string[] = [];
+let sending = false;
+let retry = 0;
+
+/// Whether the review showing has in it what is not yet kept: then the
+/// review as it is kept must not be shown over it.
+const ahead = () => sending || unsent.length > 0;
+
+// Readings of what is kept take time and finish in any order. Each has a
+// number, and so has each showing of the review, so that one that began
+// before something newer was shown is not shown over it.
+let reading = 0;
+let showing = 0;
+
+/// Shows the review as whoever keeps it has just said it is.
+function showReview(text: string): Screen {
+  showing += 1;
+  return JSON.parse(ui.setReview(text));
+}
+
+// A reading of the review was not shown, for what was in its way. That
+// may have been older than the reading: the answer to something sent
+// before another wrote to the review. So it is read again once nothing is
+// in the way.
+let missed = false;
+
+function catchUp() {
+  if (!missed || ahead()) return;
+  missed = false;
+  void refresh();
+}
+
+/// Shows everything as it is where it is kept: the model and the review.
+async function refresh() {
+  const [mine, before] = [++reading, showing];
+  const [model, now] = await Promise.all([published(), kept()]);
+  // A later reading has begun: it shows what there is.
+  if (mine !== reading) return;
+  if (model) ui.setSources(JSON.stringify(model.sources), false);
+  // Not over a review shown since this began to read, nor over what was
+  // done here and is still on its way there.
+  if (now !== null && before === showing && !ahead()) showReview(now);
+  else if (now !== null) missed = true;
+  if (model || now !== null) draw(JSON.parse(ui.screen()));
+  catchUp();
+}
+
+/// Sends what was done to the review here to where it is kept, and shows
+/// the review as it is there afterwards.
+async function sendChanges() {
+  const done = ui.takeChanges();
+  if (!review) return;
+  if (done !== "[]") unsent.push(done);
+  if (sending) return;
+  sending = true;
+  clearTimeout(retry);
+  try {
+    while (unsent.length > 0) {
+      const response = await fetch(review, { method: "POST", headers: { "content-type": "application/json" }, body: unsent[0] });
+      const answer = await response.text();
+      // It, or something in front of it, cannot just now: as good as
+      // nobody there, and tried again.
+      if (response.status >= 500) throw new Error(answer);
+      if (response.ok) {
+        unsent.shift();
+        // What the server made of it, once nothing done since is waiting.
+        if (unsent.length === 0) draw(showReview(answer));
+        continue;
+      }
+      // Refused: it will not be taken however often it is sent, and what
+      // was done after it was done to a review that is not so, while the
+      // review as it is kept was being read too. All of it goes, the
+      // review is shown as it is kept, and the screen says what was lost
+      // and why.
+      const lost = unsent.splice(0);
+      const now = await kept();
+      lost.push(...unsent.splice(0));
+      if (now !== null) showReview(now);
+      draw(JSON.parse(ui.notKept(JSON.stringify(lost.flatMap((lot) => JSON.parse(lot))), answer)));
+    }
+  } catch {
+    // Nobody there to take it: held, and tried again.
+    retry = window.setTimeout(sendChanges, 3000);
+  } finally {
+    sending = false;
+    catchUp();
+  }
+}
+
+const said = await kept();
+if (said !== null) ui.setReview(said);
 
 // -------------------------------------------------------------------- dom --
 
@@ -133,6 +265,8 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const app = $("app");
 const canvas = $("canvas");
 const world = $("world");
+const drawing = $("drawing");
+const pins = $("pins");
 const source = $<HTMLTextAreaElement>("source");
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -166,6 +300,8 @@ let diagramSize = { w: 0, h: 0 };
 
 function applyView() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+  // For what is over the drawing and stays the size it is: a pin.
+  world.style.setProperty("--zoom", String(view.k));
 }
 
 function fit() {
@@ -230,6 +366,9 @@ canvas.addEventListener("pointermove", (event) => {
 
 /// The id to tap for what was clicked in the drawing.
 function targetId(target: EventTarget | null, opening: boolean): string {
+  // A pin is what it is on.
+  const pin = target instanceof Element ? target.closest<HTMLElement>("[data-pin]") : null;
+  if (pin) return pin.dataset.pin ?? "canvas";
   const hit = target instanceof Element ? target.closest<SVGGElement>("g[data-id]") : null;
   if (!hit || !world.contains(hit)) return "canvas";
   const id = hit.dataset.id ?? "";
@@ -245,7 +384,10 @@ function endDrag(event: PointerEvent) {
   const moved = drag.moved;
   drag = null;
   delete canvas.dataset.dragging;
-  if (!moved && event.type === "pointerup") tap(targetId(event.target, false));
+  // What lies over the drawing and is tapped as itself (a notice) is not
+  // a click on the drawing: its own button says what was tapped.
+  const over = event.target instanceof Element && event.target.closest(".notice") !== null;
+  if (!moved && !over && event.type === "pointerup") tap(targetId(event.target, false));
 }
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
@@ -350,10 +492,70 @@ function drawBlock(block: Block): Node {
   }
 }
 
-function drawDetails(details: Details | null) {
+// What has been typed and not sent, by where: the panel is drawn again
+// whenever anything changes, and what is being typed is not lost to that.
+const drafts = new Map<string, string>();
+
+/// Somewhere to type, and the button that sends it. `where` tells this
+/// one from the same on another thing.
+function compose(item: Compose, where: string): HTMLElement {
+  const key = `${where}/${item.id}`;
+  const box = el("textarea", { placeholder: item.placeholder, rows: 2, value: drafts.get(key) ?? "" });
+  box.dataset.compose = key;
+  const send = el("button", { type: "button", className: "send", textContent: item.send, disabled: !box.value.trim() });
+  box.addEventListener("input", () => {
+    drafts.set(key, box.value);
+    send.disabled = !box.value.trim();
+  });
+  const submit = () => {
+    if (!box.value.trim()) return;
+    drafts.delete(key);
+    say(item.id, box.value);
+  };
+  send.addEventListener("click", submit);
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+    event.preventDefault();
+    submit();
+  });
+  return el("div", { className: "compose" }, box, send);
+}
+
+function drawDiscussion(discussion: Discussion, where: string): Node[] {
+  const heading = el("div", { className: "said-title" }, el("h3", { textContent: discussion.title }));
+  if (discussion.resolved) heading.append(button(discussion.resolved, "quiet"));
+  const threads = discussion.threads.map((thread) => {
+    const top = el(
+      "div",
+      { className: "thread-top" },
+      el("span", { className: "number", textContent: thread.title }),
+      el("span", { className: "turn", textContent: thread.status }),
+    );
+    const messages = thread.messages.map((message) =>
+      el(
+        "div",
+        { className: "message", data: { author: message.author } },
+        el("small", { textContent: message.who }),
+        el("div", { className: "description" }, ...message.text.map(drawBlock)),
+      ),
+    );
+    const foot = el("div", { className: "thread-foot" }, ...thread.actions.map((action) => button(action, "quiet")));
+    const node = el("div", { className: "thread", data: { waits: thread.waitsFor ?? "" } }, top, ...messages);
+    if (thread.reply) node.append(compose(thread.reply, where));
+    node.append(foot);
+    return node;
+  });
+  return [heading, ...threads, compose(discussion.compose, where)];
+}
+
+function drawDetails(details: Details | null, where: string) {
   const panel = $("details");
   panel.hidden = !details;
   if (!details) return panel.replaceChildren();
+  // Where the cursor is, if it is in something being typed.
+  const active = document.activeElement;
+  const typing = active instanceof HTMLTextAreaElement && panel.contains(active) ? active : null;
+  const cursor = typing && { key: typing.dataset.compose, from: typing.selectionStart, to: typing.selectionEnd };
   const close = button(details.close, "close");
   const parts: Node[] = [
     el("div", { className: "top" }, el("h2", { textContent: details.title }), close),
@@ -371,6 +573,8 @@ function drawDetails(details: Details | null) {
     parts.push(el("div", { className: "links" }, ...links));
   }
   for (const action of details.actions) parts.push(button(action, "action"));
+  // What is being said about it comes before what is merely known of it.
+  if (details.discussion) parts.push(...drawDiscussion(details.discussion, where));
   for (const section of details.sections) {
     parts.push(el("h3", { textContent: section.title }));
     for (const row of section.rows) {
@@ -382,6 +586,11 @@ function drawDetails(details: Details | null) {
     }
   }
   panel.replaceChildren(...parts);
+  if (cursor) {
+    const again = [...panel.querySelectorAll<HTMLTextAreaElement>("textarea")].find((box) => box.dataset.compose === cursor.key);
+    again?.focus();
+    again?.setSelectionRange(cursor.from, cursor.to);
+  }
 }
 
 function drawEditor(editor: Editor | null, screen: Screen) {
@@ -433,7 +642,7 @@ function drawDiagram(screen: Screen) {
   if (svg !== shownSvg) {
     shownSvg = svg;
     // The SVG is made by Rust, which escapes every piece of model text in it.
-    world.innerHTML = svg;
+    drawing.innerHTML = svg;
     const drawn = world.querySelector("svg");
     diagramSize = { w: drawn?.width.baseVal.value ?? 0, h: drawn?.height.baseVal.value ?? 0 };
   }
@@ -451,9 +660,30 @@ function drawDiagram(screen: Screen) {
     if (related.size > 0 && !related.has(id)) group.dataset.faded = "true";
     else delete group.dataset.faded;
   }
+  // Where something is said, over the drawing at the points Rust gives.
+  pins.replaceChildren(
+    ...screen.pins.map((pin) => {
+      const node = el("button", { type: "button", className: "pin", textContent: pin.text, title: pin.hint });
+      node.dataset.pin = pin.id;
+      node.dataset.waits = pin.waitsFor;
+      node.dataset.selected = String(pin.id === screen.selected);
+      node.style.left = `${pin.x}px`;
+      node.style.top = `${pin.y}px`;
+      // With a pointer, the canvas taps what was pressed; this is for a key.
+      node.addEventListener("click", (event) => event.detail === 0 && tap(pin.id));
+      return node;
+    }),
+  );
   const empty = $("empty");
   empty.hidden = screen.empty === "";
   empty.textContent = screen.empty;
+}
+
+/// A button for an Item that counts something: its `detail`, beside it.
+function counted(item: Item): HTMLButtonElement {
+  const node = button(item);
+  if (item.detail) node.append(el("span", { className: "count", textContent: item.detail }));
+  return node;
 }
 
 function draw(screen: Screen) {
@@ -464,6 +694,8 @@ function draw(screen: Screen) {
   $("views").replaceChildren(...screen.views.map((item) => button(item)));
   $("status").textContent = screen.status;
   $("back").replaceChildren(...(screen.back ? [button(screen.back)] : []));
+  $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));
+  $("notice").replaceChildren(...(screen.notice ? [button(screen.notice)] : []));
   $("legend").replaceChildren(...(screen.legend ? [button(screen.legend)] : []));
   $("exports").replaceChildren(
     ...screen.exports.map((item) => {
@@ -495,7 +727,7 @@ function draw(screen: Screen) {
   );
   drawEditor(screen.editor, screen);
   drawDiagram(screen);
-  drawDetails(screen.details);
+  drawDetails(screen.details, `${screen.view}/${screen.selected}`);
   // The address says which view is showing, so a link opens on it.
   const hash = screen.view ? `#${encodeURIComponent(screen.view)}` : "";
   if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
@@ -518,6 +750,14 @@ function tap(id: string) {
   draw(JSON.parse(ui.tap(id)));
   // A tap may have added or removed a file.
   if (editable && id.startsWith("file.")) store(JSON.parse(ui.sources()));
+  // Or settled a thread.
+  sendChanges();
+}
+
+/// Tells Rust what was typed into something it offered to type in.
+function say(id: string, text: string) {
+  draw(JSON.parse(ui.say(id, text)));
+  sendChanges();
 }
 
 // ----------------------------------------------------------------- wiring --
@@ -537,7 +777,8 @@ source.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && document.activeElement !== source) tap("canvas");
+  // Not while typing: what is being written would be put away with the panel.
+  if (event.key === "Escape" && !(document.activeElement instanceof HTMLTextAreaElement)) tap("canvas");
 });
 
 const fromAddress = () => decodeURIComponent(location.hash.slice(1));
@@ -551,8 +792,5 @@ else draw(JSON.parse(ui.screen()));
 // The files changed where the model is served from: show them as they are
 // now. The browser listens again by itself if the server goes and returns.
 if (changes) {
-  new EventSource(changes).onmessage = async () => {
-    const model = await published();
-    if (model) draw(JSON.parse(ui.setSources(JSON.stringify(model.sources), false)));
-  };
+  new EventSource(changes).onmessage = () => refresh();
 }

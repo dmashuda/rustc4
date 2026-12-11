@@ -3,38 +3,64 @@
 //! and `changes`, an event stream that says when they have changed so the
 //! page in the browser reads the model again.
 //!
+//! Asked to (`--review`), it also keeps a review of the model: `review` is
+//! what has been said, read from its file, and what the page posts there
+//! is what the reviewer did, written into it. Whatever else writes that
+//! file (`rustc4 mcp`, for an agent) is followed as the sources are.
+//!
 //! Only what the standard library has: a thread per connection, every
 //! response closes it, and the files are watched by looking at them.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use c4_model::{Source, Workspace};
+use c4_review::{Author, Change, Review};
 
-use crate::{collect, read_sources, report, site};
+use crate::review::Failed;
+use crate::{collect, read_sources, report, review, site};
 
 /// How often the files are looked at.
 const POLL: Duration = Duration::from_millis(250);
 /// How long an event stream stays silent before a comment goes down it, which
 /// is also how a page that has gone away is noticed.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// More than anyone types into a comment.
+const MAX_BODY: usize = 1 << 20;
 
-/// The sources as last read.
+/// The sources as last read, and the review.
 struct Live {
     /// Counts the changes; what an event carries.
     version: u64,
     sources: Vec<Source>,
     /// `model.json`.
     bundle: Vec<u8>,
+    /// The text of the review's file; empty until something is said, and
+    /// where there is no review.
+    review: String,
+}
+
+impl Live {
+    /// The review's file says this now: tell the pages, if it is news.
+    fn reviewed(&mut self, text: String, changed: &Condvar) {
+        if self.review != text {
+            self.review = text;
+            self.version += 1;
+            changed.notify_all();
+        }
+    }
 }
 
 struct Shared {
     live: Mutex<Live>,
     changed: Condvar,
     legend: bool,
+    /// The file what the reviewer says is kept in; `None`: this only
+    /// shows the model.
+    review: Option<PathBuf>,
 }
 
 fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
@@ -57,10 +83,32 @@ fn stamp(paths: &[PathBuf], named: &[String]) -> Stamp {
     files
         .into_iter()
         .map(|file| {
-            let seen = std::fs::metadata(&file).ok().map(|m| (m.modified().ok(), m.len()));
+            let seen = seen(&file);
             (file, seen)
         })
         .collect()
+}
+
+/// When a file was written and how long it is; `None` if it is not there.
+fn seen(file: &Path) -> Option<(Option<SystemTime>, u64)> {
+    std::fs::metadata(file).ok().map(|m| (m.modified().ok(), m.len()))
+}
+
+/// Reads the review again if its file is not as it was `before`: someone
+/// else wrote in it. One that cannot be read just now stays as it was.
+fn follow_review(shared: &Shared, before: &mut Option<(Option<SystemTime>, u64)>, err: &mut dyn Write) {
+    let Some(file) = &shared.review else { return };
+    let now = seen(file);
+    if now == *before {
+        return;
+    }
+    *before = now;
+    match review::text(file).and_then(|text| Ok((review::read(file)?, text))) {
+        Ok((_, text)) => lock(&shared.live).reviewed(text, &shared.changed),
+        Err(message) => {
+            let _ = writeln!(err, "rustc4: {message}");
+        }
+    }
 }
 
 /// Every file a change to which changes the model, besides those under the
@@ -82,17 +130,28 @@ pub struct Server {
 impl Server {
     /// Reads the model and takes the port (0: any free one) at the address
     /// to listen on. Fails in words if there is nothing to serve or nowhere
-    /// to serve it.
-    pub fn bind(paths: Vec<PathBuf>, host: IpAddr, port: u16, legend: bool) -> Result<Server, String> {
+    /// to serve it. `review`: the file to keep a review of the model in,
+    /// if one is wanted.
+    pub fn bind(
+        paths: Vec<PathBuf>,
+        host: IpAddr,
+        port: u16,
+        legend: bool,
+        review: Option<PathBuf>,
+    ) -> Result<Server, String> {
         let sources = read_sources(&paths)?;
         let bundle = site::bundle(&sources)?;
+        // One that is not a review is not written over: say so now.
+        let said =
+            review.as_deref().map(|file| Ok::<_, String>((review::read(file)?, review::text(file)?).1));
+        let said = said.transpose()?.unwrap_or_default();
         let listener = TcpListener::bind((host, port))
             .map_err(|e| format!("port {port}: {e} (choose another with --port)"))?;
-        let live = Live { version: 0, sources, bundle };
+        let live = Live { version: 0, sources, bundle, review: said };
         Ok(Server {
             listener,
             paths,
-            shared: Arc::new(Shared { live: Mutex::new(live), changed: Condvar::new(), legend }),
+            shared: Arc::new(Shared { live: Mutex::new(live), changed: Condvar::new(), legend, review }),
         })
     }
 
@@ -112,6 +171,9 @@ impl Server {
             let _ = writeln!(out, "http://{addr}: {}; following the files (ctrl-c stops)", counts(&ws));
             (named(&live.sources, &ws), live.bundle.clone())
         };
+        if let Some(file) = &shared.review {
+            let _ = writeln!(out, "reviewing: what is said is kept in {}", file.display());
+        }
         let _ = out.flush();
 
         let serving = Arc::clone(&shared);
@@ -124,8 +186,10 @@ impl Server {
         });
 
         let mut before = stamp(&paths, &watched);
+        let mut reviewed = shared.review.as_deref().and_then(seen);
         loop {
             std::thread::sleep(POLL);
+            follow_review(&shared, &mut reviewed, err);
             let now = stamp(&paths, &watched);
             if now == before {
                 continue;
@@ -178,43 +242,158 @@ struct Response<'a> {
     body: &'a [u8],
 }
 
-fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+/// What was asked, as far as anything here reads it.
+#[derive(Default)]
+struct Request {
+    method: String,
+    /// Without what follows a `?` or a `#`.
+    path: String,
+    content_type: String,
+    origin: String,
+    host: String,
+    /// `None`: more was sent than is ever read.
+    body: Option<Vec<u8>>,
+}
+
+fn request(stream: &TcpStream) -> std::io::Result<Request> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let mut words = line.split_whitespace();
     let (method, target) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let path = target.split(['?', '#']).next().unwrap_or("");
+    let mut asked = Request { method: method.into(), path: path.into(), ..Request::default() };
+    let mut length = 0;
     let mut header = String::new();
     while reader.read_line(&mut header)? > 0 && !header.trim().is_empty() {
+        if let Some((name, value)) = header.split_once(':') {
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-type" => asked.content_type = value.to_ascii_lowercase(),
+                "content-length" => length = value.parse().unwrap_or(0),
+                "origin" => asked.origin = value.to_ascii_lowercase(),
+                "host" => asked.host = value.to_ascii_lowercase(),
+                _ => {}
+            }
+        }
         header.clear();
     }
-    let mut stream = stream;
-    let path = target.split(['?', '#']).next().unwrap_or("");
-    let text = |status, body: &'static str| Response {
-        status,
-        content_type: "text/plain; charset=utf-8",
-        headers: "",
-        body: body.as_bytes(),
+    asked.body = if length > MAX_BODY {
+        None
+    } else {
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        Some(body)
     };
-    let head = method == "HEAD";
-    if !head && method != "GET" {
-        return respond(&mut stream, false, &text("405 Method Not Allowed", "only GET\n"));
+    Ok(asked)
+}
+
+fn text<'a>(status: &'a str, body: &'a str) -> Response<'a> {
+    Response { status, content_type: "text/plain; charset=utf-8", headers: "", body: body.as_bytes() }
+}
+
+fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let asked = request(&stream)?;
+    let mut stream = stream;
+    match (asked.method.as_str(), &shared.review) {
+        ("GET", _) => get(&mut stream, false, &asked.path, shared),
+        ("HEAD", _) => get(&mut stream, true, &asked.path, shared),
+        ("POST", Some(file)) if asked.path == "/review" => match post_review(&asked, file, shared) {
+            Ok(review) => respond(
+                &mut stream,
+                false,
+                &Response {
+                    status: "200 OK",
+                    content_type: content_type("review.json"),
+                    headers: "",
+                    body: review.as_bytes(),
+                },
+            ),
+            Err((status, why)) => respond(&mut stream, false, &text(status, &why)),
+        },
+        _ => respond(&mut stream, false, &text("405 Method Not Allowed", "only GET\n")),
     }
+}
+
+/// Whether a post is from the page this serves, opened by an address of
+/// this machine's: a browser says where the page that sends something is
+/// from, and no other site's page may put words in the reviewer's mouth,
+/// nor one that only calls itself by this server's port.
+///
+/// This stops a browser, which is honest about where a page is from. It
+/// stops nothing else: whatever can reach the port and says what a
+/// browser would, a script or `curl`, posts as the reviewer. Who can
+/// reach the port is `--host`'s to say, and the README says so.
+fn from_this_page(asked: &Request) -> bool {
+    let name = match asked.host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => asked.host.rsplit_once(':').map_or(asked.host.as_str(), |(name, _)| name),
+    };
+    let here = name == "localhost" || name.parse::<IpAddr>().is_ok();
+    here && (asked.origin.is_empty() || asked.origin == format!("http://{}", asked.host))
+}
+
+/// What the reviewer did, as the page posted it, written into the
+/// review's file. The review as it then is, or a status and why not.
+fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, (&'static str, String)> {
+    if !asked.content_type.starts_with("application/json") {
+        return Err(("415 Unsupported Media Type", "send JSON, as application/json\n".into()));
+    }
+    if !from_this_page(asked) {
+        let why = "what is said in a review is taken only from the page this serves, opened as localhost or by a number (http://127.0.0.1:8080)\n";
+        return Err(("403 Forbidden", why.into()));
+    }
+    let Some(body) = &asked.body else {
+        return Err(("413 Content Too Large", "that is more than anyone says at once\n".into()));
+    };
+    let changes: Vec<Change> = serde_json::from_slice(body)
+        .map_err(|e| ("400 Bad Request", format!("not a list of what was done: {e}\n")))?;
+    // Whoever it says it is from: what comes from the page is the reviewer's.
+    let changes: Vec<Change> = changes.into_iter().map(|c| c.by(Author::Reviewer)).collect();
+    // One at a time: each is done to what the one before left.
+    let mut live = lock(&shared.live);
+    let (review, _) = review::change(file, &changes).map_err(|failed| match failed {
+        // What was asked will not be done; or cannot be just now, and
+        // may be if it is asked again, which the page does.
+        Failed::Refused(why) => ("409 Conflict", format!("{why}\n")),
+        Failed::Busy(why) => ("503 Service Unavailable", format!("{why}\n")),
+    })?;
+    let text = review.write();
+    live.reviewed(text.clone(), &shared.changed);
+    Ok(text)
+}
+
+fn get(stream: &mut TcpStream, head: bool, path: &str, shared: &Shared) -> std::io::Result<()> {
     if path == "/changes" && !head {
-        return changes(&mut stream, shared);
+        return changes(stream, shared);
     }
     if path == "/model.json" {
         let bundle = lock(&shared.live).bundle.clone();
+        // Where the page hears that there is a newer one, and where what
+        // is said about it is, if it is being reviewed.
+        let headers = match shared.review {
+            Some(_) => "x-rustc4-changes: changes\r\nx-rustc4-review: review\r\n",
+            None => "x-rustc4-changes: changes\r\n",
+        };
         return respond(
-            &mut stream,
+            stream,
+            head,
+            &Response { status: "200 OK", content_type: content_type(path), headers, body: &bundle },
+        );
+    }
+    if path == "/review" && shared.review.is_some() {
+        let said = lock(&shared.live).review.clone();
+        // Nothing said yet is a review with nothing in it.
+        let said = if said.is_empty() { Review::default().write() } else { said };
+        return respond(
+            stream,
             head,
             &Response {
                 status: "200 OK",
-                content_type: content_type(path),
-                // Where the page hears that there is a newer one.
-                headers: "x-rustc4-changes: changes\r\n",
-                body: &bundle,
+                content_type: content_type("review.json"),
+                headers: "",
+                body: said.as_bytes(),
             },
         );
     }
@@ -222,7 +401,7 @@ fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
         let sources = lock(&shared.live).sources.clone();
         return match site::svg(&c4_model::load(&sources), id, shared.legend) {
             Some(svg) => respond(
-                &mut stream,
+                stream,
                 head,
                 &Response {
                     status: "200 OK",
@@ -231,17 +410,17 @@ fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
                     body: svg.as_bytes(),
                 },
             ),
-            None => respond(&mut stream, head, &text("404 Not Found", "there is no such view\n")),
+            None => respond(stream, head, &text("404 Not Found", "there is no such view\n")),
         };
     }
     let name = if path == "/" { "index.html" } else { path.trim_start_matches('/') };
     match site::VIEWER.iter().find(|(file, _)| *file == name) {
         Some((file, bytes)) => respond(
-            &mut stream,
+            stream,
             head,
             &Response { status: "200 OK", content_type: content_type(file), headers: "", body: bytes },
         ),
-        None => respond(&mut stream, head, &text("404 Not Found", "not found\n")),
+        None => respond(stream, head, &text("404 Not Found", "not found\n")),
     }
 }
 

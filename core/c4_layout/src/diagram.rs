@@ -265,3 +265,27 @@ impl Diagram {
         self.height += by;
     }
 }
+
+impl Edge {
+    /// The point half way along the line, for something to be put on it.
+    pub fn middle(&self) -> Point {
+        let segments = self.path.len().saturating_sub(1) / 3;
+        let Some(first) = self.path.first() else { return Point { x: 0.0, y: 0.0 } };
+        if segments == 0 {
+            return *first;
+        }
+        let at = 3 * (segments / 2);
+        if segments.is_multiple_of(2) {
+            // Where the two middle curves meet.
+            return self.path[at];
+        }
+        // Half way along the middle curve.
+        let [a, b, c, d] = [self.path[at], self.path[at + 1], self.path[at + 2], self.path[at + 3]];
+        let half = |a: f64, b: f64, c: f64, d: f64| round((a + 3.0 * b + 3.0 * c + d) / 8.0);
+        Point { x: half(a.x, b.x, c.x, d.x), y: half(a.y, b.y, c.y, d.y) }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/diagram.rs"]
+mod tests;

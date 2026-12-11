@@ -15,6 +15,7 @@ rust_library(
         "//core/c4_layout",
         "//core/c4_markdown",
         "//core/c4_model",
+        "//core/c4_review",
         "@crates//:serde",
     ],
 )

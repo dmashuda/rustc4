@@ -61,6 +61,46 @@ assert.deepEqual(JSON.parse(ui.sources()).map((s) => s.name), ["shop.c4", "file-
 assert.equal(JSON.parse(ui.sources())[1].text, "// more");
 assert.equal(JSON.parse(ui.tap("file.remove")).editor.files.length, 1);
 
+// A review comes in as its file's text; what is said goes out as a list to
+// send to whoever keeps it.
+const reviewed = new C4Ui(sources, false);
+assert.equal(JSON.parse(reviewed.screen()).review, null);
+assert.equal(reviewed.takeChanges(), "[]");
+screen = JSON.parse(reviewed.setReview(""));
+assert.equal(screen.review.id, "review");
+reviewed.tap("node.shop");
+screen = JSON.parse(reviewed.say("comment", "Too big?"));
+assert.equal(screen.pins[0].id, "node.shop");
+assert.equal(screen.details.discussion.threads[0].messages[0].who, "You");
+assert.deepEqual(JSON.parse(reviewed.takeChanges()), [
+  { do: "comment", view: "index", on: "node.shop", about: "Shop", author: "reviewer", text: "Too big?" },
+]);
+assert.equal(reviewed.takeChanges(), "[]");
+const kept = {
+  threads: [
+    {
+      id: 1,
+      view: "index",
+      on: "node.shop",
+      about: "Shop",
+      state: "open",
+      messages: [
+        { author: "reviewer", text: "Too big?" },
+        { author: "agent", text: "Split in two." },
+      ],
+    },
+  ],
+};
+screen = JSON.parse(reviewed.setReview(JSON.stringify(kept)));
+assert.equal(screen.pins[0].waitsFor, "reviewer");
+assert.equal(screen.details.discussion.threads[0].messages.length, 2);
+
+// What whoever keeps the review would not have is said on the screen.
+screen = JSON.parse(reviewed.notKept('[{"do":"reply","thread":9,"author":"reviewer","text":"Lost?"}]', "There is no thread 9.\n"));
+assert.equal(screen.notice.text, "What you wrote was not kept: “Lost?”. There is no thread 9.");
+assert.equal(JSON.parse(reviewed.tap(screen.notice.id)).notice, null);
+assert.equal(JSON.parse(reviewed.notKept("not json", "Why")).notice, null);
+
 // Sources that are not JSON are no sources.
 const empty = new C4Ui("not json", false);
 screen = JSON.parse(empty.screen());

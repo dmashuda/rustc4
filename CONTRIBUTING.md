@@ -82,9 +82,12 @@ core/c4_layout    Rust: a computed view -> a Diagram. Sizes boxes from their
 core/c4_render    Rust: a Diagram -> SVG text.
 core/c4_ui        Rust: the viewer as a state machine. A Screen out, taps in.
 core/c4_query     Rust: questions about a model, answered in text.
+core/c4_review    Rust: what is said about a design while it is reviewed, and
+                  the file that is kept in.
 bindings/wasm     wasm-bindgen wrapper of c4_ui -> JS/TS (web)
 apps/web          renderer: TypeScript + esbuild. Draws the Screen, pans and zooms.
-cli               Rust: check, export, build (static site), bundle, query, mcp
+cli               Rust: check, export, build (static site), serve, bundle,
+                  query, mcp, lsp
 examples          models to try (`bigbank.c4` is LikeC4's; see `examples/LICENSE.likec4`)
 tools/, bazel/    toolchains
 ```
