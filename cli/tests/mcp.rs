@@ -228,6 +228,9 @@ fn what_cannot_be_said_says_why() {
         failed(&mut server, "reply", json!({ "text": "Hi" })),
         "'reply' needs 'thread', a thread's number"
     );
+    // A number too big to be a thread's is not another thread's.
+    let huge = json!({ "thread": 4294967297u64, "text": "Hi" });
+    assert_eq!(failed(&mut server, "reply", huge), "'reply' needs 'thread', a thread's number");
     assert_eq!(
         failed(&mut server, "reply", json!({ "thread": 4, "text": "Hi" })),
         "There is no thread 4: nobody has commented yet."

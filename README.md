@@ -264,9 +264,14 @@ one view, by its name there. Rename or remove that and the thread is kept:
 **Comments** lists it as having nowhere to be, until it is resolved.
 `rustc4 query designs/checkout -- comments` says the same as the tool.
 
-With `--review`, `serve` writes that file, from what the page it serves
-sends it and nothing else. It still answers this machine only unless told
-otherwise, and whoever can reach it can comment.
+With `--review`, `serve` writes that file from what is posted to it. A
+browser can post only from the page `serve` itself shows: another site's
+page is refused. That keeps a web page from speaking for you, and is not a
+lock. Anything else that can reach the port, a script or `curl`, can post
+as the reviewer, and the assistant acts on what it reads there. `serve`
+answers this machine only unless told otherwise (`--host`, or the image,
+which listens to everyone), so open it wider only where you trust whoever
+can reach it.
 
 ## In an editor
 
