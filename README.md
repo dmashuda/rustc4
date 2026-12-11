@@ -121,19 +121,15 @@ rustc4 is a separate implementation of the same language, not a fork.
   the CLI and in the browser, on every platform.
 - **One model from many repositories.** Every command accepts several paths
   and reads them as a single model.
+- **Design review for agentic development.** When an AI agent writes or
+  changes the model, you comment directly on the diagrams. The agent reads
+  your comments over MCP, edits the model and replies in each thread. The
+  viewer marks what was added, changed or removed since the design you
+  last accepted, so you review the change and not the whole model again.
+  See [docs/review.md](docs/review.md).
 - **A smaller language.** Some LikeC4 features are missing. Each one
   produces a "not supported yet" warning and the rest of the model is still
   drawn. The list is in
-  [docs/language.md](docs/language.md#not-supported-yet).
-
-## Roadmap
-
-- Bundle a font for PNG export. A PNG is currently drawn with Helvetica,
-  Arial or the nearest sans-serif installed on the machine, so the result
-  depends on what is installed. The container image already includes a
-  font.
-- Language server: renaming a kind.
-- The unsupported language features listed in
   [docs/language.md](docs/language.md#not-supported-yet).
 
 ## Contributing
