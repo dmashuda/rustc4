@@ -330,9 +330,34 @@ fn an_accepting_that_fails_is_not_told_and_one_from_elsewhere_is_followed() {
     // The agent is told of no accepting.
     assert!(!file.exists() || !std::fs::read_to_string(&file).unwrap().contains("accepted"));
 
-    // Accepted from elsewhere (`rustc4 accept`): followed, and the pages told.
+    // Accepted from elsewhere (another `serve`): followed, and the pages told.
     let sources = crate::read_sources(std::slice::from_ref(&dir)).unwrap();
     review::accept(&file, &sources).unwrap();
     assert!(next() > version);
     assert!(baseline().contains("'After'"));
+}
+
+#[test]
+fn a_file_that_cannot_be_read_is_tried_again_and_said_once() {
+    let file = crate::tests::scratch("serve-followed").join("rustc4-review.json");
+    let mut followed = Followed::of(&file);
+    let (mut err, mut tries) = (Vec::new(), 0);
+    let mut look = |followed: &mut Followed, err: &mut Vec<u8>, read: Result<(), String>| {
+        followed.follow(&file, err, || {
+            tries += 1;
+            read
+        });
+        tries
+    };
+    // As it was when last looked at: not read.
+    assert_eq!(look(&mut followed, &mut err, Ok(())), 0);
+    // Written, and not to be read just now: tried each time, said once.
+    std::fs::write(&file, "{}").unwrap();
+    assert_eq!(look(&mut followed, &mut err, Err("not now".into())), 1);
+    assert_eq!(look(&mut followed, &mut err, Err("not now".into())), 2);
+    assert_eq!(String::from_utf8_lossy(&err), "rustc4: not now\n");
+    // Read, with nothing more written to it; and then not again.
+    assert_eq!(look(&mut followed, &mut err, Ok(())), 3);
+    assert_eq!(look(&mut followed, &mut err, Ok(())), 3);
+    assert_eq!(String::from_utf8_lossy(&err), "rustc4: not now\n");
 }

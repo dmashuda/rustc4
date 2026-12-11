@@ -39,12 +39,12 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     // One that cannot be done: none is.
     let before = text(&file).unwrap();
     let failed = change(&file, &[comment(Author::Agent, "Three"), Change::Resolve { thread: 9 }]);
-    assert_eq!(failed.unwrap_err(), "There is no thread 9. There are: 1, 2, 3.");
+    assert_eq!(failed.unwrap_err(), Failed::Refused("There is no thread 9. There are: 1, 2, 3.".into()));
     assert_eq!(text(&file).unwrap(), before);
 
     // A file that is not a review is left as it is.
     std::fs::write(&file, "{ oops").unwrap();
-    let failed = change(&file, &[comment(Author::Agent, "Four")]).unwrap_err();
+    let failed = String::from(change(&file, &[comment(Author::Agent, "Four")]).unwrap_err());
     assert!(failed.starts_with(&format!("{}: not a review: ", file.display())), "{failed}");
     assert_eq!(text(&file).unwrap(), "{ oops");
 }
@@ -128,10 +128,52 @@ fn a_lock_is_waited_for_and_gone_with_whoever_held_it() {
         assert_eq!(change(&file, &[said()]).unwrap().1, [Some(1)]);
         assert!(started.elapsed() >= Duration::from_millis(90));
     });
+    // Held for too long: not refused, only not now.
+    let held = Lock::take(&file).unwrap();
+    let started = Instant::now();
+    let busy = change(&file, &[said()]).unwrap_err();
+    assert!(
+        matches!(&busy, Failed::Busy(why) if why.ends_with("something else has been writing it for too long"))
+    );
+    assert!(started.elapsed() >= WAIT);
+    drop(held);
     // A file left by a holder that is gone holds nobody up: the lock
     // went with it, whatever is left on disk and however old.
     assert!(file.with_extension("json.lock").exists());
     let started = Instant::now();
     assert_eq!(change(&file, &[said()]).unwrap().1, [Some(2)]);
     assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_design_is_accepted_in_both_files_or_in_neither() {
+    let dir = crate::tests::scratch("review-accepting");
+    let file = dir.join("rustc4-review.json");
+    let design =
+        |title: &str| vec![Source { name: "m.c4".into(), text: format!("model {{ a = system '{title}' }}") }];
+    let texts = |kept: &[Source]| kept.iter().map(|s| s.text.clone()).collect::<Vec<_>>();
+    let half_written = || {
+        let beside = std::fs::read_dir(&dir).unwrap().flatten();
+        beside.filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).count()
+    };
+    accept(&file, &design("Before")).unwrap();
+    let accepting = Change::Accept { design: "any".into() };
+
+    // With something that cannot be done: the design is as it was, the
+    // agent is told of nothing, and nothing is left half written.
+    let failed =
+        change_accepting(&file, &[accepting.clone(), Change::Resolve { thread: 9 }], &design("After"));
+    assert_eq!(
+        failed.unwrap_err(),
+        Failed::Refused("There is no thread 9: nobody has commented yet.".into())
+    );
+    assert_eq!(texts(&accepted(&file).unwrap().unwrap()), texts(&design("Before")));
+    assert_eq!((read(&file).unwrap(), half_written()), (Review::default(), 0));
+
+    // Alone: both.
+    let (review, kept) = change_accepting(&file, &[accepting], &design("After")).unwrap();
+    assert_eq!(texts(&kept), texts(&design("After")));
+    assert_eq!(texts(&accepted(&file).unwrap().unwrap()), texts(&design("After")));
+    assert_eq!((read(&file).unwrap(), half_written()), (review.clone(), 0));
+    assert_eq!(review.news, [c4_review::News::Accepted]);
 }

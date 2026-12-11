@@ -184,14 +184,37 @@ let retry = 0;
 /// review as it is kept must not be shown over it.
 const ahead = () => sending || unsent.length > 0;
 
+// Readings of what is kept take time and finish in any order. Each has a
+// number, and so has each showing of the review, so that one that began
+// before something newer was shown is not shown over it.
+let reading = 0;
+let showing = 0;
+
+/// Shows the review as whoever keeps it has just said it is.
+function showReview(text: string): Screen {
+  showing += 1;
+  return JSON.parse(ui.setReview(text));
+}
+
+/// Shows the model and the design last accepted as they have just been
+/// read from where they are kept, if they could be.
+function showModel(model: Published | null) {
+  if (!model) return;
+  ui.setSources(JSON.stringify(model.sources), false);
+  if (model.baseline) ui.setBaseline(JSON.stringify(model.baseline));
+}
+
 /// Shows everything as it is where it is kept: the model, the design last
-/// accepted and the review. `over`: the review too while something done
-/// here is still on its way there, because it has just been refused.
-async function refresh(over = false) {
+/// accepted and the review.
+async function refresh() {
+  const [mine, before] = [++reading, showing];
   const [model, now] = await Promise.all([published(), kept()]);
-  if (model) ui.setSources(JSON.stringify(model.sources), false);
-  if (model?.baseline) ui.setBaseline(JSON.stringify(model.baseline));
-  if (now !== null && (over || !ahead())) ui.setReview(now);
+  // A later reading has begun: it shows what there is.
+  if (mine !== reading) return;
+  showModel(model);
+  // Not over a review shown since this began to read, nor over what was
+  // done here and is still on its way there.
+  if (now !== null && before === showing && !ahead()) showReview(now);
   if (model || now !== null) draw(JSON.parse(ui.screen()));
 }
 
@@ -208,19 +231,26 @@ async function sendChanges() {
     while (unsent.length > 0) {
       const response = await fetch(review, { method: "POST", headers: { "content-type": "application/json" }, body: unsent[0] });
       const answer = await response.text();
+      // It, or something in front of it, cannot just now: as good as
+      // nobody there, and tried again.
+      if (response.status >= 500) throw new Error(answer);
       if (response.ok) {
         unsent.shift();
         // What the server made of it, once nothing done since is waiting.
-        if (unsent.length === 0) draw(JSON.parse(ui.setReview(answer)));
+        if (unsent.length === 0) draw(showReview(answer));
         continue;
       }
       // Refused: it will not be taken however often it is sent (the
       // design changed under an Accept, say), and what was done after it
-      // was done to a review that is not so. All of it goes, everything
-      // is shown as it is kept, and the screen says what was lost and why.
-      const lost = JSON.stringify(unsent.splice(0).flatMap((lot) => JSON.parse(lot)));
-      await refresh(true);
-      draw(JSON.parse(ui.notKept(lost, answer)));
+      // was done to a review that is not so, while everything as it is
+      // kept was being read too. All of it goes, everything is shown as
+      // it is kept, and the screen says what was lost and why.
+      const lost = unsent.splice(0);
+      const [model, now] = await Promise.all([published(), kept()]);
+      lost.push(...unsent.splice(0));
+      showModel(model);
+      if (now !== null) showReview(now);
+      draw(JSON.parse(ui.notKept(JSON.stringify(lost.flatMap((lot) => JSON.parse(lot))), answer)));
     }
   } catch {
     // Nobody there to take it: held, and tried again.
