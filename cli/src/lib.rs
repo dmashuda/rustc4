@@ -426,7 +426,7 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
 /// `accept`: the design as it stands is the one changes are shown against
 /// from here. For a review that is not through `serve`, whose page has a
 /// button for it: the reviewer says so, and whoever works with them runs
-/// this. A `serve` that is running reads it when it next starts.
+/// this. A `serve` that is running follows the file, and shows it.
 fn accept(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
     let (sources, ws, failed) = read(&o.paths, err)?;

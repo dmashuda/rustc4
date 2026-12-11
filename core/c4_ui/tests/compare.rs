@@ -195,6 +195,13 @@ fn what_differs_is_listed_from_its_button_and_can_be_hidden() {
     // Again closes it.
     let screen = ui.tap("changes");
     assert!(screen.details.is_none() && !screen.changes.unwrap().selected);
+
+    // Hidden, then accepted: what differs next is marked again.
+    ui.tap("marks");
+    ui.tap("accept");
+    let screen = ui.set_sources(sources(&NOW.replace("'Store'", "'Warehouse'")), false);
+    assert_eq!(marks(&screen).iter().filter(|(_, mark)| mark.is_some()).count(), 1);
+    assert_eq!(ui.tap("changes").details.unwrap().actions[0].text, "Hide the marks");
 }
 
 #[test]

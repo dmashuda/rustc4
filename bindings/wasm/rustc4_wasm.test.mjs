@@ -131,6 +131,12 @@ screen = JSON.parse(hosted.reveal("shop/node.shop.api"));
 assert.deepEqual([screen.view, screen.selected], ["shop", "node.shop.api"]);
 assert.notEqual(hosted.place("shop/node.shop.api"), "null");
 
+// What whoever keeps the review would not have is said on the screen.
+screen = JSON.parse(reviewed.notKept('[{"do":"reply","thread":9,"author":"reviewer","text":"Lost?"}]', "There is no thread 9.\n"));
+assert.equal(screen.notice.text, "What you wrote was not kept: “Lost?”. There is no thread 9.");
+assert.equal(JSON.parse(reviewed.tap(screen.notice.id)).notice, null);
+assert.equal(JSON.parse(reviewed.notKept("not json", "Why")).notice, null);
+
 // Sources that are not JSON are no sources.
 const empty = new C4Ui("not json", false);
 screen = JSON.parse(empty.screen());

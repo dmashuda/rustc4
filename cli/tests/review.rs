@@ -29,10 +29,12 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     assert_eq!(threads, [Some(2), Some(1)]);
     assert_eq!(read(&file).unwrap(), review);
     assert_eq!(text(&file).unwrap(), review.write());
-    // Nothing is left beside it.
-    let beside: Vec<_> =
+    // Nothing half written is left beside it: the file itself, and the
+    // one the lock is on.
+    let mut beside: Vec<_> =
         std::fs::read_dir(file.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert_eq!(beside, ["rustc4-review.json"]);
+    beside.sort();
+    assert_eq!(beside, ["rustc4-review.json", "rustc4-review.json.lock"]);
 
     // One that cannot be done: none is.
     let before = text(&file).unwrap();
@@ -65,6 +67,13 @@ fn the_design_last_accepted_is_kept_beside_the_review() {
     assert_eq!(names, ["shop.c4", "more/views.c4"]);
     let again = accepted(&file).unwrap().unwrap();
     assert_eq!(again.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["model {}", "views {}"]);
+    // Nothing half written is left beside it.
+    assert!(
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
+    );
     // Anything rustc4 reads a bundle with reads it.
     assert_eq!(crate::read_sources(&[dir.join("shop.baseline.json")]).unwrap().len(), 2);
 }
@@ -96,36 +105,33 @@ fn writers_at_once_do_not_undo_each_other() {
     let mut ids: Vec<u32> = review.threads.iter().map(|t| t.id).collect();
     ids.dedup();
     assert_eq!(ids, (1..=120).collect::<Vec<u32>>());
-    assert!(!file.with_extension("json.lock").exists());
 }
 
 #[test]
-fn a_lock_left_behind_is_waited_out_or_broken() {
+fn a_lock_is_waited_for_and_gone_with_whoever_held_it() {
     let file = crate::tests::scratch("review-lock").join("rustc4-review.json");
-    let lock = file.with_extension("json.lock");
-    // Held by someone who lets go: waited for.
-    std::fs::write(&lock, "").unwrap();
-    std::thread::scope(|scope| {
-        scope.spawn(|| {
-            std::thread::sleep(Duration::from_millis(100));
-            std::fs::remove_file(&lock).unwrap();
-        });
-        let started = Instant::now();
-        change(&file, &[Change::Resolve { thread: 1 }]).unwrap_err();
-        assert!(started.elapsed() >= Duration::from_millis(90));
-    });
-    assert!(!lock.exists());
-    // Left by someone long gone: broken.
-    std::fs::write(&lock, "").unwrap();
-    let old = std::time::SystemTime::now() - STALE - Duration::from_secs(1);
-    std::fs::File::options().write(true).open(&lock).unwrap().set_modified(old).unwrap();
-    let said = Change::Comment {
+    let said = || Change::Comment {
         view: "index".into(),
         on: Subject::View,
         about: "Landscape".into(),
         author: Author::Agent,
         text: "Hello".into(),
     };
-    assert_eq!(change(&file, &[said]).unwrap().1, [Some(1)]);
-    assert!(!lock.exists());
+    // Held by someone who lets go: waited for.
+    let held = Lock::take(&file).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let started = Instant::now();
+        assert_eq!(change(&file, &[said()]).unwrap().1, [Some(1)]);
+        assert!(started.elapsed() >= Duration::from_millis(90));
+    });
+    // A file left by a holder that is gone holds nobody up: the lock
+    // went with it, whatever is left on disk and however old.
+    assert!(file.with_extension("json.lock").exists());
+    let started = Instant::now();
+    assert_eq!(change(&file, &[said()]).unwrap().1, [Some(2)]);
+    assert!(started.elapsed() < Duration::from_secs(1));
 }

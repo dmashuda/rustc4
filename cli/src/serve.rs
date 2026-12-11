@@ -109,21 +109,45 @@ fn seen(file: &Path) -> Option<(Option<SystemTime>, u64)> {
     std::fs::metadata(file).ok().map(|m| (m.modified().ok(), m.len()))
 }
 
-/// Reads the review again if its file is not as it was `before`: someone
-/// else wrote in it. One that cannot be read just now stays as it was.
-fn follow_review(shared: &Shared, before: &mut Option<(Option<SystemTime>, u64)>, err: &mut dyn Write) {
+/// A file as last looked at: when it was written and how long it is.
+type Seen = Option<(Option<SystemTime>, u64)>;
+
+/// Reads the review again if its file is not as it was `before`, and the
+/// design last accepted if its file is not: someone else wrote in one
+/// (`rustc4 mcp` for an agent, `rustc4 accept`). One that cannot be read
+/// just now stays as it was.
+fn follow_review(shared: &Shared, before: &mut (Seen, Seen), err: &mut dyn Write) {
     let Some(file) = &shared.review else { return };
-    let now = seen(file);
-    if now == *before {
-        return;
-    }
-    *before = now;
-    match review::text(file).and_then(|text| Ok((review::read(file)?, text))) {
-        Ok((_, text)) => lock(&shared.live).reviewed(text, &shared.changed),
-        Err(message) => {
-            let _ = writeln!(err, "rustc4: {message}");
+    let now = (seen(file), seen(&review::baseline_for(file)));
+    if now.0 != before.0 {
+        match review::text(file).and_then(|text| Ok((review::read(file)?, text))) {
+            Ok((_, text)) => lock(&shared.live).reviewed(text, &shared.changed),
+            Err(message) => {
+                let _ = writeln!(err, "rustc4: {message}");
+            }
         }
     }
+    if now.1 != before.1 {
+        let mut live = lock(&shared.live);
+        let read = review::accepted(file).and_then(|accepted| {
+            let accepted = accepted.unwrap_or_default();
+            Ok((shared.bundle(&live.sources, &accepted)?, accepted))
+        });
+        match read {
+            // Written by this, for an Accept from the page: already so.
+            Ok((same, _)) if same == live.bundle => {}
+            Ok((bundle, accepted)) => {
+                live.baseline = accepted;
+                live.bundle = bundle;
+                live.version += 1;
+                shared.changed.notify_all();
+            }
+            Err(message) => {
+                let _ = writeln!(err, "rustc4: {message}");
+            }
+        }
+    }
+    *before = now;
 }
 
 /// Every file a change to which changes the model, besides those under the
@@ -215,7 +239,8 @@ impl Server {
         });
 
         let mut before = stamp(&paths, &watched);
-        let mut reviewed = shared.review.as_deref().and_then(seen);
+        let kept = |file: &Path| (seen(file), seen(&review::baseline_for(file)));
+        let mut reviewed = shared.review.as_deref().map(kept).unwrap_or_default();
         loop {
             std::thread::sleep(POLL);
             follow_review(&shared, &mut reviewed, err);
@@ -398,10 +423,24 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
         let why = "The design has changed since the page showed it. Look at it as it is now, then accept.";
         return Err(conflict(why.to_string()));
     }
-    let (review, _) = review::change(file, &changes).map_err(conflict)?;
-    if accepting {
-        // The design as it stands is the one to compare with from here.
-        live.baseline = review::accept(file, &live.sources).map_err(conflict)?;
+    // The design as it stands is the one to compare with from here: kept
+    // before the agent is told so, and put back if the telling fails, so
+    // that the agent is never told of an accepting that did not happen.
+    let accepted = match accepting {
+        true => Some(review::accept(file, &live.sources).map_err(conflict)?),
+        false => None,
+    };
+    let review = match review::change(file, &changes) {
+        Ok((review, _)) => review,
+        Err(why) => {
+            if accepted.is_some() {
+                let _ = review::accept(file, &live.baseline);
+            }
+            return Err(conflict(why));
+        }
+    };
+    if let Some(accepted) = accepted {
+        live.baseline = accepted;
         live.bundle = shared.bundle(&live.sources, &live.baseline).map_err(conflict)?;
         live.version += 1;
         shared.changed.notify_all();

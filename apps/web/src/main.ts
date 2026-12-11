@@ -80,6 +80,7 @@ type Screen = {
   send: Item | null;
   changes: Item | null;
   accept: Item | null;
+  notice: Item | null;
   details: Details | null;
   exports: Export[];
   problemsTitle: string;
@@ -171,30 +172,62 @@ async function kept(): Promise<string | null> {
   return null;
 }
 
+// What was done to the review here and has not reached where it is kept:
+// sent in the order it was done, one lot at a time, and held until it has
+// been taken or refused. Something typed is not lost to a server that is
+// away for a moment, and what was done second does not arrive first.
+const unsent: string[] = [];
+let sending = false;
+let retry = 0;
+
+/// Whether the review showing has in it what is not yet kept: then the
+/// review as it is kept must not be shown over it.
+const ahead = () => sending || unsent.length > 0;
+
 /// Shows everything as it is where it is kept: the model, the design last
-/// accepted and the review.
-async function refresh() {
+/// accepted and the review. `over`: the review too while something done
+/// here is still on its way there, because it has just been refused.
+async function refresh(over = false) {
   const [model, now] = await Promise.all([published(), kept()]);
   if (model) ui.setSources(JSON.stringify(model.sources), false);
   if (model?.baseline) ui.setBaseline(JSON.stringify(model.baseline));
-  if (now !== null) ui.setReview(now);
+  if (now !== null && (over || !ahead())) ui.setReview(now);
   if (model || now !== null) draw(JSON.parse(ui.screen()));
 }
 
 /// Sends what was done to the review here to where it is kept, and shows
-/// the review as it is there afterwards: what the server made of it. If
-/// it would not have it (the design changed under an Accept, say), what
-/// shows here is no longer so: everything is read again.
+/// the review as it is there afterwards.
 async function sendChanges() {
   const done = ui.takeChanges();
-  if (!review || done === "[]") return;
+  if (!review) return;
+  if (done !== "[]") unsent.push(done);
+  if (sending) return;
+  sending = true;
+  clearTimeout(retry);
   try {
-    const response = await fetch(review, { method: "POST", headers: { "content-type": "application/json" }, body: done });
-    if (response.ok) return draw(JSON.parse(ui.setReview(await response.text())));
+    while (unsent.length > 0) {
+      const response = await fetch(review, { method: "POST", headers: { "content-type": "application/json" }, body: unsent[0] });
+      const answer = await response.text();
+      if (response.ok) {
+        unsent.shift();
+        // What the server made of it, once nothing done since is waiting.
+        if (unsent.length === 0) draw(JSON.parse(ui.setReview(answer)));
+        continue;
+      }
+      // Refused: it will not be taken however often it is sent (the
+      // design changed under an Accept, say), and what was done after it
+      // was done to a review that is not so. All of it goes, everything
+      // is shown as it is kept, and the screen says what was lost and why.
+      const lost = JSON.stringify(unsent.splice(0).flatMap((lot) => JSON.parse(lot)));
+      await refresh(true);
+      draw(JSON.parse(ui.notKept(lost, answer)));
+    }
   } catch {
-    // Not sent: what is kept says so.
+    // Nobody there to take it: held, and tried again.
+    retry = window.setTimeout(sendChanges, 3000);
+  } finally {
+    sending = false;
   }
-  await refresh();
 }
 
 const said = await kept();
@@ -327,7 +360,10 @@ function endDrag(event: PointerEvent) {
   const moved = drag.moved;
   drag = null;
   delete canvas.dataset.dragging;
-  if (moved || event.type !== "pointerup") return;
+  // What lies over the drawing and is tapped as itself (a notice) is not
+  // a click on the drawing: its own button says what was tapped.
+  const over = event.target instanceof Element && event.target.closest(".notice") !== null;
+  if (moved || over || event.type !== "pointerup") return;
   const id = targetId(event.target, false);
   // While the host is taking comments, a click is one on what was clicked.
   if (commenting) comment(id, event);
@@ -729,6 +765,7 @@ function draw(screen: Screen) {
   $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));
   $("send").replaceChildren(...(screen.send ? [counted(screen.send)] : []));
   $("compare").replaceChildren(...[screen.changes, screen.accept].flatMap((item) => (item ? [counted(item)] : [])));
+  $("notice").replaceChildren(...(screen.notice ? [button(screen.notice)] : []));
   $("legend").replaceChildren(...(screen.legend ? [button(screen.legend)] : []));
   $("exports").replaceChildren(
     ...screen.exports.map((item) => {
@@ -829,5 +866,5 @@ hostComments().catch(() => {});
 // The files changed where the model is served from: show them as they are
 // now. The browser listens again by itself if the server goes and returns.
 if (changes) {
-  new EventSource(changes).onmessage = refresh;
+  new EventSource(changes).onmessage = () => refresh();
 }

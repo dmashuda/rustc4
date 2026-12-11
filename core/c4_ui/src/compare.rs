@@ -81,6 +81,12 @@ impl C4Ui {
         let gone = before.views.iter().filter(|v| now.view_def(&v.id).is_none());
         self.against.gone = gone.map(|v| v.title.clone()).collect();
         self.against.views = views;
+        // The marks were taken off what differed then. With nothing
+        // differing there is nothing to bring them back from, so whatever
+        // differs next is marked.
+        if !self.against.differs() {
+            self.against.hidden = false;
+        }
     }
 
     /// The view showing beside what it was, if it differs.
