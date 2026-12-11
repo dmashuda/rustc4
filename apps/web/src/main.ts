@@ -170,21 +170,30 @@ async function kept(): Promise<string | null> {
   return null;
 }
 
+/// Shows everything as it is where it is kept: the model, the design last
+/// accepted and the review.
+async function refresh() {
+  const [model, now] = await Promise.all([published(), kept()]);
+  if (model) ui.setSources(JSON.stringify(model.sources), false);
+  if (model?.baseline) ui.setBaseline(JSON.stringify(model.baseline));
+  if (now !== null) ui.setReview(now);
+  if (model || now !== null) draw(JSON.parse(ui.screen()));
+}
+
 /// Sends what was done to the review here to where it is kept, and shows
-/// the review as it is there afterwards: what the server made of it, or,
-/// if it would not have it, what it had before.
+/// the review as it is there afterwards: what the server made of it. If
+/// it would not have it (the design changed under an Accept, say), what
+/// shows here is no longer so: everything is read again.
 async function sendChanges() {
   const done = ui.takeChanges();
   if (!review || done === "[]") return;
-  let now: string | null = null;
   try {
     const response = await fetch(review, { method: "POST", headers: { "content-type": "application/json" }, body: done });
-    if (response.ok) now = await response.text();
+    if (response.ok) return draw(JSON.parse(ui.setReview(await response.text())));
   } catch {
-    // Not sent: the review as it is kept says so.
+    // Not sent: what is kept says so.
   }
-  now ??= await kept();
-  if (now !== null) draw(JSON.parse(ui.setReview(now)));
+  await refresh();
 }
 
 const said = await kept();
@@ -724,11 +733,5 @@ else draw(JSON.parse(ui.screen()));
 // The files changed where the model is served from: show them as they are
 // now. The browser listens again by itself if the server goes and returns.
 if (changes) {
-  new EventSource(changes).onmessage = async () => {
-    const [model, now] = await Promise.all([published(), kept()]);
-    if (model) ui.setSources(JSON.stringify(model.sources), false);
-    if (model?.baseline) ui.setBaseline(JSON.stringify(model.baseline));
-    if (now !== null) ui.setReview(now);
-    if (model || now !== null) draw(JSON.parse(ui.screen()));
-  };
+  new EventSource(changes).onmessage = refresh;
 }

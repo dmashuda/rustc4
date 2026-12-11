@@ -109,7 +109,10 @@ assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.
 assert.match(reviewed.svg(undefined), /data-id="shop" data-kind="system" data-view="shop" data-delta="changed"/);
 screen = JSON.parse(reviewed.tap("accept"));
 assert.equal(screen.changes, null);
-assert.equal(reviewed.takeChanges(), '[{"do":"accept"}]');
+// It says which design was accepted: the one that was showing.
+const [accepted] = JSON.parse(reviewed.takeChanges());
+assert.equal(accepted.do, "accept");
+assert.match(accepted.design, /^[0-9a-f]{16}$/);
 assert.ok(!reviewed.svg(undefined).includes("data-delta"));
 
 // Sources that are not JSON are no sources.

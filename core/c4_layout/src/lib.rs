@@ -17,7 +17,7 @@ use c4_model::{Comparison, ComputedView, ViewEdge};
 
 pub use diagram::{
     Anchor, Delta, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Mark, Marker,
-    Node, Point, Shape, TextRole,
+    Node, Outline, Point, Shape, TextRole,
 };
 pub use text::FONT_FAMILY;
 
@@ -147,7 +147,9 @@ pub fn layout_compared(
 ) -> Diagram {
     let mut diagram = layout_with(&compared.view, colors, options);
     for node in &mut diagram.nodes {
-        node.mark = compared.nodes.get(&node.id).map(|difference| draw::mark(difference.delta));
+        if let Some(difference) = compared.nodes.get(&node.id) {
+            draw::mark_node(node, difference.delta);
+        }
     }
     for edge in &mut diagram.edges {
         if let Some(difference) = compared.edges.get(&edge.id) {

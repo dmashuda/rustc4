@@ -255,7 +255,21 @@ fn keeps_the_design_last_accepted_and_serves_it_with_the_model() {
 
     // Accepted: the design as it stands is kept, and the agent has news.
     let json = format!("host: {addr}\r\ncontent-type: application/json\r\n");
-    let answer = post(addr, "/review", &json, r#"[{"do":"accept"}]"#);
+    // Of the design the page showed before the change, or of none it
+    // says: refused, and nothing is kept.
+    let design = |name: &str| c4_review::fingerprint(&[Source { name: "m.c4".into(), text: model(name) }]);
+    let accept = |design: &str| format!(r#"[{{"do":"accept","design":"{design}"}}]"#);
+    for stale in [accept(&design("Before")), r#"[{"do":"accept"}]"#.to_string()] {
+        let answer = post(addr, "/review", &json, &stale);
+        assert!(answer.starts_with("HTTP/1.1 409 "), "{answer}");
+        assert_eq!(
+            body(&answer),
+            "The design has changed since the page showed it. Look at it as it is now, then accept.\n"
+        );
+    }
+    assert!(named(&served()["baseline"]) && !file.exists());
+    // Of the design as it is: kept.
+    let answer = post(addr, "/review", &json, &accept(&design("After")));
     assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
     assert!(body(&answer).contains(r#""accepted""#), "{answer}");
     assert!(next() > version);

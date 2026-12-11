@@ -390,8 +390,16 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
     // One at a time: each is done to what the one before left.
     let mut live = lock(&shared.live);
     let conflict = |e: String| ("409 Conflict", format!("{e}\n"));
+    // A design is accepted by someone who has looked at it: not one that
+    // changed here after the page last drew.
+    let here = c4_review::fingerprint(&site::as_bundled(&live.sources));
+    let accepting = changes.iter().any(|c| matches!(c, Change::Accept { .. }));
+    if changes.iter().any(|c| matches!(c, Change::Accept { design } if *design != here)) {
+        let why = "The design has changed since the page showed it. Look at it as it is now, then accept.";
+        return Err(conflict(why.to_string()));
+    }
     let (review, _) = review::change(file, &changes).map_err(conflict)?;
-    if changes.contains(&Change::Accept) {
+    if accepting {
         // The design as it stands is the one to compare with from here.
         live.baseline = review::accept(file, &live.sources).map_err(conflict)?;
         live.bundle = shared.bundle(&live.sources, &live.baseline).map_err(conflict)?;

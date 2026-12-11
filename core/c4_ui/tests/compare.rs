@@ -192,7 +192,8 @@ fn accepting_makes_the_design_as_it_stands_the_one_to_compare_with() {
     assert!(screen.changes.is_none());
     assert!(!screen.accept.unwrap().enabled);
     assert!(screen.views.iter().all(|v| v.detail.is_empty()));
-    assert_eq!(ui.take_changes(), [Change::Accept]);
+    // Told as the design that was showing: the one accepted.
+    assert_eq!(ui.take_changes(), [Change::Accept { design: c4_review::fingerprint(&sources(NOW)) }]);
 
     // What changes after is shown against it.
     let screen = ui.set_sources(sources(&NOW.replace("'Store'", "'Warehouse'")), false);

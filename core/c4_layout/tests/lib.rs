@@ -638,7 +638,11 @@ fn a_view_beside_what_it_was_marks_what_differs() {
     let marks: Vec<_> = diagram
         .nodes
         .iter()
-        .map(|n| (n.id.as_str(), n.mark.as_ref().map(|m| (m.delta, m.color.as_str(), m.line, m.opacity))))
+        .map(|n| {
+            let mark = n.mark.as_ref();
+            let line = mark.and_then(|m| m.outline.as_ref()).map(|o| o.line);
+            (n.id.as_str(), mark.map(|m| (m.delta, m.color.as_str(), line.unwrap(), m.opacity)))
+        })
         .collect();
     assert_eq!(
         marks,
@@ -648,6 +652,13 @@ fn a_view_beside_what_it_was_marks_what_differs() {
             ("old", Some((Delta::Removed, theme::delta(Delta::Removed), LineStyle::Dashed, 0.45))),
         ]
     );
+    // The outline is a little outside its box, all round; a line has none.
+    for node in &diagram.nodes {
+        let around = node.mark.as_ref().unwrap().outline.as_ref().unwrap();
+        assert_eq!((around.x, around.y), (node.x - 5.0, node.y - 5.0), "{}", node.id);
+        assert_eq!((around.width, around.height), (node.width + 10.0, node.height + 10.0), "{}", node.id);
+    }
+    assert!(diagram.edges.iter().filter_map(|e| e.mark.as_ref()).all(|m| m.outline.is_none()));
     // What is gone has its place: no box is on another.
     for (i, a) in diagram.nodes.iter().enumerate() {
         for b in &diagram.nodes[i + 1..] {

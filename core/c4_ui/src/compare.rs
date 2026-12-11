@@ -121,7 +121,9 @@ impl C4Ui {
             // With nothing changed, there is nothing to accept.
             "accept" if reviewing.against.differs() => {
                 reviewing.against.accepted = Some(c4_model::load(&self.sources));
-                self.change(Change::Accept);
+                // Naming the design that was looked at: whoever keeps the
+                // review may by now have another.
+                self.change(Change::Accept { design: c4_review::fingerprint(&self.sources) });
                 self.compare_all();
                 self.layout();
                 self.drop_stale_selection();

@@ -425,7 +425,7 @@ fn says_what_differs_from_the_design_last_accepted() {
         "1 thing differs from what it was, in 1 view:\n- changed: b (Gateway): title. In view index."
     );
     // The reviewer accepts: news for a call that waits, once.
-    reviewer(&dir, &[Change::Accept]);
+    reviewer(&dir, &[Change::Accept { design: String::new() }]);
     let (text, _) = tool(&mut server, "await_review", json!({}));
     assert_eq!(
         text,

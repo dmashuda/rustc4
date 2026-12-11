@@ -247,17 +247,14 @@ fn what_differs_from_what_it_was_is_marked() {
         svg.contains(r#"<g class="edge-label" data-id="a-&gt;old" data-delta="removed" opacity="0.45">"#),
         "{svg}"
     );
-    // An outline round each box, outside it, in the color for how; dashed
-    // round what is gone.
+    // The outline round each box is drawn where the diagram says, in the
+    // color for how; dashed round what is gone.
     let node = diagram.nodes.iter().find(|n| n.id == "old").unwrap();
     let mark = node.mark.as_ref().unwrap();
+    let around = mark.outline.as_ref().unwrap();
     let outline = format!(
-        r#"<rect class="mark" x="{}" y="{}" width="{}" height="{}" rx="13" fill="none" stroke="{}" stroke-width="3" stroke-dasharray="#,
-        node.x - 5.0,
-        node.y - 5.0,
-        node.width + 10.0,
-        node.height + 10.0,
-        mark.color
+        r#"<rect class="mark" x="{}" y="{}" width="{}" height="{}" rx="{}" fill="none" stroke="{}" stroke-width="{}" stroke-dasharray="#,
+        around.x, around.y, around.width, around.height, around.radius, mark.color, around.thickness
     );
     assert!(svg.contains(&outline), "{outline}\n{svg}");
     assert_eq!(svg.matches(r#"<rect class="mark""#).count(), 3);

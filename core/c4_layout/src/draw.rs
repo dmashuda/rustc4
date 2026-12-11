@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use c4_model::{Arrow, ComputedView, IconPosition, Line, ViewEdge, ViewNode};
 
 use crate::diagram::{
-    Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Marker, Node, Point,
-    TextRole,
+    Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Marker, Node, Outline,
+    Point, TextRole,
 };
 use crate::measure::*;
 use crate::{graph, sequence, text, theme};
@@ -244,17 +244,34 @@ pub(crate) fn edge(
 }
 
 /// How to show that something differs from what it was: in the color for
-/// how, with what is gone drawn faint and its outline dashed.
-pub(crate) fn mark(delta: Delta) -> Mark {
+/// how, with what is gone drawn faint.
+fn mark(delta: Delta) -> Mark {
     let gone = delta == Delta::Removed;
     Mark {
         delta,
         color: theme::delta(delta).to_string(),
-        line: if gone { LineStyle::Dashed } else { LineStyle::Solid },
-        width: 3.0,
-        gap: 5.0,
         opacity: if gone { 0.45 } else { 1.0 },
+        outline: None,
     }
+}
+
+/// How far outside a box the outline that marks it is.
+const MARK_GAP: f64 = 5.0;
+
+/// A box that differs has an outline round it in the color for how, a
+/// little outside its own edge whatever its shape; dashed if it is gone.
+pub(crate) fn mark_node(node: &mut Node, delta: Delta) {
+    let mut mark = mark(delta);
+    mark.outline = Some(Outline {
+        x: round(node.x - MARK_GAP),
+        y: round(node.y - MARK_GAP),
+        width: round(node.width + 2.0 * MARK_GAP),
+        height: round(node.height + 2.0 * MARK_GAP),
+        radius: 8.0 + MARK_GAP,
+        line: if delta == Delta::Removed { LineStyle::Dashed } else { LineStyle::Solid },
+        thickness: 3.0,
+    });
+    node.mark = Some(mark);
 }
 
 /// A line that differs is drawn in the color for how, words and all; one

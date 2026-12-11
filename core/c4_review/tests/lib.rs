@@ -190,8 +190,9 @@ fn a_review_is_a_file_and_a_change_is_a_message() {
 #[test]
 fn accepting_is_news_for_the_agent_until_it_is_told() {
     let mut review = Review::default();
-    assert_eq!(review.apply(&Change::Accept), Ok(None));
-    review.apply(&Change::Accept).unwrap();
+    let accept = || Change::Accept { design: "0123456789abcdef".into() };
+    assert_eq!(review.apply(&accept()), Ok(None));
+    review.apply(&accept()).unwrap();
     assert_eq!(review.news, [News::Accepted]);
     let text = review.write();
     assert!(text.contains(r#""news": ["#) && text.contains(r#""accepted""#), "{text}");
@@ -201,9 +202,38 @@ fn accepting_is_news_for_the_agent_until_it_is_told() {
     // With nothing to tell, a file says nothing of it.
     assert!(!review.write().contains("news"));
     // It is the reviewer's to accept.
-    assert_eq!(Change::Accept.by(Author::Reviewer), Some(Change::Accept));
-    assert_eq!(Change::Accept.by(Author::Agent), None);
-    assert_eq!(serde_json::from_str::<Change>(r#"{"do":"accept"}"#).unwrap(), Change::Accept);
+    assert_eq!(accept().by(Author::Reviewer), Some(accept()));
+    assert_eq!(accept().by(Author::Agent), None);
+    // It says which design: the one the reviewer was looking at.
+    let posted = r#"{"do":"accept","design":"0123456789abcdef"}"#;
+    assert_eq!(serde_json::from_str::<Change>(posted).unwrap(), accept());
+    assert_eq!(serde_json::to_string(&accept()).unwrap(), posted);
+    // One that does not say is of no design anyone has.
+    let unsaid = serde_json::from_str::<Change>(r#"{"do":"accept"}"#).unwrap();
+    assert_eq!(unsaid, Change::Accept { design: String::new() });
+}
+
+#[test]
+fn a_design_has_a_fingerprint_that_is_its_sources() {
+    let source = |name: &str, text: &str| Source { name: name.into(), text: text.into() };
+    let design = [source("a.c4", "model {}"), source("b.c4", "views {}")];
+    let print = fingerprint(&design);
+    assert_eq!(print.len(), 16);
+    assert!(print.chars().all(|c| c.is_ascii_hexdigit()));
+    // The same sources, the same letters, wherever it is worked out.
+    assert_eq!(print, fingerprint(&design.clone()));
+    assert_eq!(fingerprint(&[]), "cbf29ce484222325");
+    // Any other sources, others: a word, a name, their order, or where
+    // one ends and the next begins.
+    for other in [
+        vec![source("a.c4", "model { }"), source("b.c4", "views {}")],
+        vec![source("c.c4", "model {}"), source("b.c4", "views {}")],
+        vec![source("b.c4", "views {}"), source("a.c4", "model {}")],
+        vec![source("a.c4", "model {}b.c4"), source("", "views {}")],
+        vec![source("a.c4", "model {}")],
+    ] {
+        assert_ne!(fingerprint(&other), print, "{other:?}");
+    }
 }
 
 #[test]
