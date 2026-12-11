@@ -103,10 +103,9 @@ One Rust core, thin bindings, renderers that only draw.
 - A new field on `Screen` touches the Rust struct and the type in
   `apps/web/src/main.ts`; one on `Diagram`, the struct and `c4_render`.
 - A new MCP tool that asks something, of the model or of its review, is a
-  function in `c4_query`, a `Question` variant and an entry in
-  `questions()`. One that writes to a review or waits on one is not a
-  question: it is handled in `cli/src/mcp.rs` and listed in
-  `review_tools()`.
+  function in `c4_query`, a `Question` variant and an entry in `tools()`.
+  One that writes to a review or waits on one is not a question: it has
+  its entry in `tools()` too, and is handled in `cli/src/mcp.rs` itself.
 - **A review is changed by a `Change`** (`c4_review`), whoever makes it:
   the viewer, `serve` and the MCP server apply the same one. A thread is on
   a view's box or line by its id there, never a position.
