@@ -36,6 +36,13 @@ fn relative_names(sources: &[Source]) -> Vec<String> {
         .collect()
 }
 
+/// The sources as a page that loaded their bundle has them: each named by
+/// where it is among them.
+pub(crate) fn as_bundled(sources: &[Source]) -> Vec<Source> {
+    let names = relative_names(sources);
+    sources.iter().zip(names).map(|(s, name)| Source { name, text: s.text.clone() }).collect()
+}
+
 /// Sources as a bundle lists them, each by where it is among them.
 fn listed(sources: &[Source]) -> serde_json::Value {
     let names = relative_names(sources);

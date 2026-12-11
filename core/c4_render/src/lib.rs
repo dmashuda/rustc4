@@ -312,21 +312,22 @@ fn marked(out: &mut String, mark: Option<&Mark>) {
     }
 }
 
-/// The outline round a box that differs from what it was. A `<g>` of its
-/// own, over the box: it is not faint when the box is.
+/// The outline round a box that differs from what it was, as the diagram
+/// gives it. Not inside the box's `<g>`: it is not faint when the box is.
 fn outline(out: &mut String, node: &Node) {
     let Some(mark) = &node.mark else { return };
+    let Some(outline) = &mark.outline else { return };
     let _ = write!(
         out,
         r#"<rect class="mark" x="{}" y="{}" width="{}" height="{}" rx="{}" fill="none" stroke="{}" stroke-width="{}"{}/>"#,
-        n(node.x - mark.gap),
-        n(node.y - mark.gap),
-        n(node.width + 2.0 * mark.gap),
-        n(node.height + 2.0 * mark.gap),
-        n(8.0 + mark.gap),
+        n(outline.x),
+        n(outline.y),
+        n(outline.width),
+        n(outline.height),
+        n(outline.radius),
         esc(&mark.color),
-        n(mark.width),
-        dash(mark.line),
+        n(outline.thickness),
+        dash(outline.line),
     );
 }
 

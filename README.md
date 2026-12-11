@@ -262,8 +262,8 @@ When the assistant changes a design you have looked at, the diagram shows
 what changed: a box or a line that was added is green, one that changed is
 amber, and one that was removed is still drawn where it was, faint, in a
 dashed red outline. Every view that is not as it was says so beside its
-name, and **Comments** lists what differs in the one showing. **Changes**
-takes the marks off, to see the design as it is. **Accept** says the design
+name. **Changes** lists what differs in the one showing, each something to
+click, and can take the marks off, to see the design as it is. **Accept** says the design
 is right as it stands: the marks go, the assistant is told, and what it
 changes after that is shown against the design you accepted. Until you
 accept one, that is the design `serve --review` first showed.
@@ -278,9 +278,14 @@ The design last accepted is kept beside it as a bundle, `rustc4-baseline.json`
 (`shop.baseline.json`), which anything here reads as a model: `rustc4 serve
 designs/checkout/rustc4-baseline.json` shows it.
 
-With `--review`, `serve` writes those two files, from what the page it
-serves sends it and nothing else. It still answers this machine only unless told
-otherwise, and whoever can reach it can comment.
+With `--review`, `serve` writes those two files from what is posted to it. A
+browser can post only from the page `serve` itself shows: another site's
+page is refused. That keeps a web page from speaking for you, and is not a
+lock. Anything else that can reach the port, a script or `curl`, can post
+as the reviewer, and the assistant acts on what it reads there. `serve`
+answers this machine only unless told otherwise (`--host`, or the image,
+which listens to everyone), so open it wider only where you trust whoever
+can reach it.
 
 ### In the Claude app
 

@@ -38,7 +38,8 @@
 //! | `resolved` | shows the resolved threads of what is selected, or hides them |
 //! | `discard.<n>` | takes back what was written in a thread and not sent |
 //! | `send` | sends everything written and not sent to the agent |
-//! | `changes` | hides what differs from the design last accepted, or shows it again |
+//! | `changes` | shows what differs from the design last accepted in the view showing; again, hides it |
+//! | `marks` | takes the marks of what differs off the diagram, or puts them back |
 //! | `accept` | accepts the design as it stands: what changes after is shown against it |
 //!
 //! and [`C4Ui::say`] takes what was typed, with the id of where:
@@ -251,9 +252,10 @@ pub struct Screen {
     /// many things, and it is not enabled when there are none. `None`
     /// unless it is being reviewed.
     pub send: Option<Item>,
-    /// Shows or hides what differs from the design last accepted;
-    /// `selected` while it shows, and `detail` is how much differs in this
-    /// view. `None` when nothing differs anywhere.
+    /// Opens the panel about the view, which lists what differs from the
+    /// design last accepted; `selected` while it shows, and `detail` is
+    /// how much differs in this view. `None` when nothing differs
+    /// anywhere.
     pub changes: Option<Item>,
     /// Accepts the design as it stands; not enabled when it is as it was
     /// accepted. `None` unless there is a design to compare with.
@@ -356,7 +358,8 @@ impl C4Ui {
         let still_there = match &self.selected {
             Selection::Node(fqn) => model.element(fqn).is_some(),
             Selection::Edge(id) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == *id)),
-            Selection::View => self.review.is_some(),
+            // The panel about the view: of its review, or of what differs.
+            Selection::View => self.review.is_some() || self.differs(),
             Selection::Nothing => false,
         };
         if !still_there {

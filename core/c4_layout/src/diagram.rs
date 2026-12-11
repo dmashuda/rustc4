@@ -36,22 +36,33 @@ fn delta_name<S: serde::Serializer>(delta: &Delta, to: S) -> Result<S::Ok, S::Er
 
 /// That a box or a line is not as it was in the design this one is
 /// compared with, and how to show so. A line is already drawn in the
-/// mark's color; round a box, draw an outline in it, this far outside the
-/// box's own edge. Either is drawn as faint as `opacity` says: what is
-/// gone is still there to see, and no more.
+/// mark's color; round a box, draw `outline` in it. Either is drawn as
+/// faint as `opacity` says: what is gone is still there to see, and no
+/// more.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Mark {
     #[serde(serialize_with = "delta_name")]
     pub delta: Delta,
     pub color: String,
-    /// The outline round a box: dashed for what is gone.
-    pub line: LineStyle,
-    /// How thick that outline is.
-    pub width: f64,
-    /// How far outside the box.
-    pub gap: f64,
     /// How much of the thing itself shows, from 0 to 1.
     pub opacity: f64,
+    /// Round a box, a little outside its own edge. A line has none.
+    pub outline: Option<Outline>,
+}
+
+/// A rectangle with round corners, to draw as a line with nothing in it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Outline {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Of its corners.
+    pub radius: f64,
+    /// Dashed round what is gone.
+    pub line: LineStyle,
+    /// How thick the line is.
+    pub thickness: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -63,7 +63,9 @@ fn nothing_is_compared_until_there_is_something_to_compare_with() {
     assert!(screen.changes.is_none() && screen.accept.is_none());
     assert!(screen.views.iter().all(|v| v.detail.is_empty()));
     ui.tap("accept");
-    ui.tap("changes");
+    // Nor is there anything that differs to list.
+    assert!(ui.tap("changes").details.is_none());
+    ui.tap("marks");
     assert!(ui.take_changes().is_empty());
 
     // The design as it was accepted: nothing differs, nothing to accept.
@@ -97,9 +99,9 @@ fn what_differs_is_marked_and_listed() {
     let changes = screen.changes.clone().unwrap();
     assert_eq!(
         (changes.id.as_str(), changes.text.as_str(), changes.detail.as_str(), changes.selected),
-        ("changes", "Changes", "5", true)
+        ("changes", "Changes", "5", false)
     );
-    assert_eq!(changes.hint, "Hide what differs from the design you last accepted");
+    assert_eq!(changes.hint, "What differs from the design you last accepted, in this view");
     let accept = screen.accept.clone().unwrap();
     assert!(accept.enabled);
     assert_eq!(
@@ -168,19 +170,59 @@ fn what_is_gone_is_shown_and_not_touched() {
 }
 
 #[test]
-fn what_differs_can_be_hidden() {
+fn what_differs_is_listed_from_its_button_and_can_be_hidden() {
     let mut ui = changed();
+    // The button opens the panel about the view, which lists it.
     let screen = ui.tap("changes");
-    let changes = screen.changes.as_ref().unwrap();
-    assert!(!changes.selected);
-    assert_eq!(changes.hint, "Show what differs from the design you last accepted");
+    assert_eq!(screen.selected, "review");
+    assert!(screen.changes.as_ref().unwrap().selected);
+    let panel = screen.details.unwrap();
+    assert_eq!(rows(&panel, "Changed since accepted").len(), 5);
+    let hide = &panel.actions[0];
+    assert_eq!((hide.id.as_str(), hide.text.as_str()), ("marks", "Hide the marks"));
+    assert_eq!(hide.hint, "Show the diagram as it is, with nothing marked");
+
     // The view as it is: nothing marked, and what is gone not put back.
+    let screen = ui.tap("marks");
     assert_eq!(marks(&screen).len(), 5);
     assert!(marks(&screen).iter().all(|(_, mark)| mark.is_none()));
-    // Still said in words.
+    // Still said in words, and the marks can be had back.
     assert_eq!(screen.views[0].detail, "changed");
-    assert_eq!(rows(&ui.tap("review").details.unwrap(), "Changed since accepted").len(), 5);
-    assert_eq!(marks(&ui.tap("changes")).len(), 7);
+    let panel = screen.details.unwrap();
+    assert_eq!(rows(&panel, "Changed since accepted").len(), 5);
+    assert_eq!(panel.actions[0].text, "Show the marks");
+    assert_eq!(marks(&ui.tap("marks")).len(), 7);
+    // Again closes it.
+    let screen = ui.tap("changes");
+    assert!(screen.details.is_none() && !screen.changes.unwrap().selected);
+}
+
+#[test]
+fn what_differs_is_listed_where_no_review_is_kept() {
+    let mut ui = C4Ui::new(sources(BEFORE), false);
+    ui.set_baseline(sources(BEFORE));
+    // Nothing differs: nothing to open.
+    assert!(ui.tap("changes").details.is_none());
+    let flow = |steps: &str| sources(&format!("{BEFORE} views {{ dynamic view flow {{ {steps} }} }}"));
+    let mut ui = C4Ui::new(flow("app -> api 'asks'; api -> old 'reads'"), false);
+    ui.set_baseline(flow("app -> api 'asks'; api -> old 'reads'"));
+    ui.set_sources(flow("app -> api 'asks'"), false);
+    ui.tap("view.flow");
+    let screen = ui.tap("changes");
+    assert!(screen.review.is_none() && screen.accept.is_none());
+    let panel = screen.details.unwrap();
+    assert_eq!((panel.title.as_str(), panel.subtitle.as_str()), ("flow", "view · flow"));
+    // No comments are kept here; what differs is all there is to say,
+    // the step that is gone and drawn nowhere included.
+    assert!(panel.discussion.is_none());
+    assert_eq!(
+        rows(&panel, "Changed since accepted"),
+        [("", "Catalogue", "removed"), ("", "API → Catalogue: reads", "removed")]
+    );
+    assert_eq!(panel.actions[0].id, "marks");
+    // Accepted elsewhere, nothing differs and the panel has nothing to be about.
+    let screen = ui.set_baseline(flow("app -> api 'asks'"));
+    assert!(screen.details.is_none() && screen.changes.is_none());
 }
 
 #[test]
@@ -192,7 +234,8 @@ fn accepting_makes_the_design_as_it_stands_the_one_to_compare_with() {
     assert!(screen.changes.is_none());
     assert!(!screen.accept.unwrap().enabled);
     assert!(screen.views.iter().all(|v| v.detail.is_empty()));
-    assert_eq!(ui.take_changes(), [Change::Accept]);
+    // Told as the design that was showing: the one accepted.
+    assert_eq!(ui.take_changes(), [Change::Accept { design: c4_review::fingerprint(&sources(NOW)) }]);
 
     // What changes after is shown against it.
     let screen = ui.set_sources(sources(&NOW.replace("'Store'", "'Warehouse'")), false);

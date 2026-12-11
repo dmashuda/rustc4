@@ -105,11 +105,14 @@ assert.equal(screen.details.discussion.threads[0].messages.length, 2);
 // in the screen and drawn in the SVG.
 screen = JSON.parse(reviewed.setBaseline(JSON.stringify([{ name: "shop.c4", text: text.replace("'Shop'", "'Store'") }])));
 assert.equal(screen.views[0].detail, "changed");
-assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.enabled], ["1", true, true]);
+assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.enabled], ["1", false, true]);
 assert.match(reviewed.svg(undefined), /data-id="shop" data-kind="system" data-view="shop" data-delta="changed"/);
 screen = JSON.parse(reviewed.tap("accept"));
 assert.equal(screen.changes, null);
-assert.equal(reviewed.takeChanges(), '[{"do":"accept"}]');
+// It says which design was accepted: the one that was showing.
+const [accepted] = JSON.parse(reviewed.takeChanges());
+assert.equal(accepted.do, "accept");
+assert.match(accepted.design, /^[0-9a-f]{16}$/);
 assert.ok(!reviewed.svg(undefined).includes("data-delta"));
 
 // For a host with comments of its own: what a place is called, where it is,

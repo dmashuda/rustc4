@@ -27,8 +27,8 @@ fn view_lines(compared: &Comparison) -> Vec<String> {
         lines.push(line(format!("{id} ({title})"), difference));
     }
     for (id, difference) in &compared.edges {
-        // A step is a line with its number after it.
-        let what = if id.contains('#') { "the step" } else { "the line" };
+        // A dynamic view's lines are its steps.
+        let what = if compared.view.kind.is_dynamic() { "the step" } else { "the line" };
         lines.push(line(format!("{what} {id}"), difference));
     }
     lines.extend(compared.gone_steps.iter().map(|step| format!("- removed: the step “{step}”")));

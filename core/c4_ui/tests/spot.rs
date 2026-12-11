@@ -128,11 +128,11 @@ fn what_is_gone_can_still_be_commented_on_while_it_is_drawn() {
     // Shown by its view: there is nothing of it to select.
     assert_eq!(ui.reveal("index/node.old").selected, "");
     // With what differs hidden it is not drawn, and has no place.
-    ui.tap("changes");
+    ui.tap("marks");
     assert_eq!(ui.place("index/node.old"), None);
     assert_eq!(spot(&ui, "node.old").0, "index/view");
     // Nobody keeps a review here, so there is nothing to accept.
-    ui.tap("changes");
+    ui.tap("marks");
     ui.tap("accept");
     assert_eq!(ui.screen().changes.unwrap().detail, "2");
 }

@@ -1,7 +1,7 @@
 //! A design beside the one last accepted, on the screen: what differs is
 //! marked on the diagram ([`c4_layout::layout_compared`]), each view that
-//! differs says so in the list, and the panel about a view lists what
-//! differs in it. `accept` makes the design as it stands the one later
+//! differs says so in the list, and the panel about a view, which
+//! `changes` opens, lists what differs in it and can take the marks off. `accept` makes the design as it stands the one later
 //! changes are shown against.
 //!
 //! The design that was accepted comes from whoever keeps it
@@ -16,7 +16,7 @@ use c4_layout::{Delta, Mark};
 use c4_model::{Comparison, Source, Workspace, plural};
 use c4_review::{Change, Subject};
 
-use crate::{C4Ui, Item, Screen, Section};
+use crate::{C4Ui, Item, Screen, Section, Selection};
 
 /// How a view differs from what it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +110,13 @@ impl C4Ui {
     /// What of a tap is the comparison's.
     pub(crate) fn tap_compare(&mut self, id: &str) {
         match id {
-            "changes" => {
+            // The panel about the view, which lists what differs in it:
+            // there with or without a review.
+            "changes" if self.against.differs() => {
+                self.selected =
+                    if self.selected == Selection::View { Selection::Nothing } else { Selection::View };
+            }
+            "marks" => {
                 self.against.hidden = !self.against.hidden;
                 self.layout();
                 self.drop_stale_selection();
@@ -119,7 +125,9 @@ impl C4Ui {
             // nothing changed, there is nothing to accept.
             "accept" if self.review.is_some() && self.against.differs() => {
                 self.against.accepted = Some(c4_model::load(&self.sources));
-                self.change(Change::Accept);
+                // Naming the design that was looked at: whoever keeps the
+                // review may by now have another.
+                self.change(Change::Accept { design: c4_review::fingerprint(&self.sources) });
                 self.compare_all();
                 self.layout();
                 self.drop_stale_selection();
@@ -137,21 +145,38 @@ impl C4Ui {
         }
     }
 
-    /// The switch for what differs on the diagram: there while anything
-    /// does, anywhere. `detail` is how much in the view showing.
+    /// Whether the panel about the view has something to say of what
+    /// differs, review or none.
+    pub(crate) fn differs(&self) -> bool {
+        self.against.differs()
+    }
+
+    /// In the panel about the view: takes the marks off the diagram, to
+    /// see the design as it is, or puts them back.
+    pub(crate) fn marks_item(&self) -> Option<Item> {
+        self.against.differs().then(|| {
+            Item::new("marks", if self.against.hidden { "Show the marks" } else { "Hide the marks" }).hint(
+                if self.against.hidden {
+                    "Mark on the diagram what differs from the design you last accepted"
+                } else {
+                    "Show the diagram as it is, with nothing marked"
+                },
+            )
+        })
+    }
+
+    /// Opens the list of what differs in the view showing: there while
+    /// anything does, anywhere. `detail` is how much in this view.
     pub(crate) fn changes_item(&self) -> Option<Item> {
         let baseline = Some(&self.against).filter(|b| b.differs())?;
-        let mut item = Item::new("changes", "Changes").hint(if baseline.hidden {
-            "Show what differs from the design you last accepted"
-        } else {
-            "Hide what differs from the design you last accepted"
-        });
+        let mut item = Item::new("changes", "Changes")
+            .hint("What differs from the design you last accepted, in this view");
         item.detail = match baseline.views.get(&self.view) {
             Some(ViewChange::Changed(count)) => count.to_string(),
             Some(ViewChange::New) => "new".to_string(),
             None => String::new(),
         };
-        item.selected = !baseline.hidden;
+        item.selected = self.selected == Selection::View;
         Some(item)
     }
 

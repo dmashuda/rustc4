@@ -20,7 +20,7 @@
 
 use std::collections::BTreeSet;
 
-use c4_model::{ComputedView, Model};
+use c4_model::{ComputedView, Model, Source};
 use serde::{Deserialize, Serialize};
 
 /// Who wrote something.
@@ -249,7 +249,13 @@ pub enum Change {
     /// The reviewer's: the design is right as it stands. What changes
     /// after is shown against it. Whoever keeps the design as it was
     /// accepted does so; the review only has it to tell the agent.
-    Accept,
+    /// `design` is the [`fingerprint`] of the design the reviewer was
+    /// looking at, for whoever keeps it to see that it is the one they
+    /// have: one changed since has not been looked at.
+    Accept {
+        #[serde(default)]
+        design: String,
+    },
     /// The agent's: it has been given everything sent, and the news.
     Seen,
 }
@@ -265,12 +271,36 @@ impl Change {
             }
             Change::Reply { thread, text, .. } => Some(Change::Reply { thread, author, text }),
             other @ (Change::Resolve { .. } | Change::Reopen { .. }) => Some(other),
-            other @ (Change::Send | Change::Discard { .. } | Change::Accept) => {
+            other @ (Change::Send | Change::Discard { .. } | Change::Accept { .. }) => {
                 (author == Author::Reviewer).then_some(other)
             }
             Change::Seen => (author == Author::Agent).then_some(Change::Seen),
         }
     }
+}
+
+/// A design, as a few letters that are the same for the same sources and
+/// as good as never the same for others: each source's name and text, in
+/// order. Nothing is kept of it anywhere; two who each have a design work
+/// it out and see whether they have the same one.
+pub fn fingerprint(sources: &[Source]) -> String {
+    // FNV-1a, 64 bits: the same on every target, which a hasher of the
+    // standard library's does not promise to be.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut take = |bytes: &[u8]| {
+        for byte in bytes {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for source in sources {
+        // With what no name or text has in it between them, so that where
+        // one ends and the next begins is part of what is hashed.
+        take(source.name.as_bytes());
+        take(&[0]);
+        take(source.text.as_bytes());
+        take(&[0]);
+    }
+    format!("{hash:016x}")
 }
 
 /// Something the agent is to be told that is not said in any thread.
@@ -371,10 +401,20 @@ impl Review {
                 Ok(Some(*thread))
             }
             Change::Send => {
+                // What is sent is said now: after whatever the agent said
+                // in the thread while it was still unsent, so that the
+                // last to speak is the one not yet answered.
+                for thread in &mut self.threads {
+                    let all = std::mem::take(&mut thread.messages);
+                    let (unsent, said): (Vec<_>, Vec<_>) =
+                        all.into_iter().partition(|m| m.delivery == Delivery::Draft);
+                    thread.messages = said;
+                    thread.messages.extend(unsent);
+                }
                 self.deliver(Delivery::Draft, Delivery::Sent);
                 Ok(None)
             }
-            Change::Accept => {
+            Change::Accept { .. } => {
                 if !self.news.contains(&News::Accepted) {
                     self.news.push(News::Accepted);
                 }

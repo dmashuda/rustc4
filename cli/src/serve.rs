@@ -351,6 +351,11 @@ fn handle(stream: TcpStream, shared: &Shared) -> std::io::Result<()> {
 /// this machine's: a browser says where the page that sends something is
 /// from, and no other site's page may put words in the reviewer's mouth,
 /// nor one that only calls itself by this server's port.
+///
+/// This stops a browser, which is honest about where a page is from. It
+/// stops nothing else: whatever can reach the port and says what a
+/// browser would, a script or `curl`, posts as the reviewer. Who can
+/// reach the port is `--host`'s to say, and the README says so.
 fn from_this_page(asked: &Request) -> bool {
     let name = match asked.host.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(""),
@@ -385,8 +390,16 @@ fn post_review(asked: &Request, file: &Path, shared: &Shared) -> Result<String, 
     // One at a time: each is done to what the one before left.
     let mut live = lock(&shared.live);
     let conflict = |e: String| ("409 Conflict", format!("{e}\n"));
+    // A design is accepted by someone who has looked at it: not one that
+    // changed here after the page last drew.
+    let here = c4_review::fingerprint(&site::as_bundled(&live.sources));
+    let accepting = changes.iter().any(|c| matches!(c, Change::Accept { .. }));
+    if changes.iter().any(|c| matches!(c, Change::Accept { design } if *design != here)) {
+        let why = "The design has changed since the page showed it. Look at it as it is now, then accept.";
+        return Err(conflict(why.to_string()));
+    }
     let (review, _) = review::change(file, &changes).map_err(conflict)?;
-    if changes.contains(&Change::Accept) {
+    if accepting {
         // The design as it stands is the one to compare with from here.
         live.baseline = review::accept(file, &live.sources).map_err(conflict)?;
         live.bundle = shared.bundle(&live.sources, &live.baseline).map_err(conflict)?;

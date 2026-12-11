@@ -60,7 +60,7 @@ impl C4Ui {
                     diagram.nodes.iter().find(|n| n.id == end).map_or(end, |n| &n.title).to_string()
                 };
                 let between = format!("{} → {}", title(&edge.source), title(&edge.target));
-                let what = if id.contains('#') { "step" } else { "line" };
+                let what = if view.kind.is_dynamic() { "step" } else { "line" };
                 let detail = format!("The {what} {id} in view {}.", view.id);
                 (Subject::Edge(id.clone()), between, gone(edge.mark.as_ref().map(|m| m.delta)), detail)
             }),
