@@ -115,6 +115,25 @@ impl C4Ui {
         json(&self.inner.take_changes())
     }
 
+    /// For a host that keeps comments itself: the place to comment that a
+    /// tap on `id` means, as JSON (`anchor`, `label`, `detail`), or `null`
+    /// with no view showing.
+    pub fn spot(&self, id: &str) -> String {
+        json(&self.inner.spot(id))
+    }
+
+    /// Where a comment kept under `anchor` belongs on the diagram showing,
+    /// as JSON (`x`, `y`, in the diagram's coordinates), or `null` if it
+    /// is not on it.
+    pub fn place(&self, anchor: &str) -> String {
+        json(&self.inner.place(anchor))
+    }
+
+    /// Shows what a comment kept under `anchor` is on; returns the screen.
+    pub fn reveal(&mut self, anchor: &str) -> String {
+        json(&self.inner.reveal(anchor))
+    }
+
     /// The showing diagram as SVG, or an empty string when there is none.
     /// `background`: a color to paint behind it, for an export; `undefined`
     /// leaves it transparent.

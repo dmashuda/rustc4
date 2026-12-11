@@ -105,7 +105,7 @@ assert.equal(screen.details.discussion.threads[0].messages.length, 2);
 // in the screen and drawn in the SVG.
 screen = JSON.parse(reviewed.setBaseline(JSON.stringify([{ name: "shop.c4", text: text.replace("'Shop'", "'Store'") }])));
 assert.equal(screen.views[0].detail, "changed");
-assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.enabled], ["1", true, true]);
+assert.deepEqual([screen.changes.detail, screen.changes.selected, screen.accept.enabled], ["1", false, true]);
 assert.match(reviewed.svg(undefined), /data-id="shop" data-kind="system" data-view="shop" data-delta="changed"/);
 screen = JSON.parse(reviewed.tap("accept"));
 assert.equal(screen.changes, null);
@@ -114,6 +114,22 @@ const [accepted] = JSON.parse(reviewed.takeChanges());
 assert.equal(accepted.do, "accept");
 assert.match(accepted.design, /^[0-9a-f]{16}$/);
 assert.ok(!reviewed.svg(undefined).includes("data-delta"));
+
+// For a host with comments of its own: what a place is called, where it is,
+// and showing it.
+const hosted = new C4Ui(sources, false);
+assert.deepEqual(JSON.parse(hosted.spot("node.shop")), {
+  anchor: "index/node.shop",
+  label: "Shop · Landscape",
+  detail: "The system shop, as view index shows it. Written at shop.c4:47.",
+});
+assert.equal(JSON.parse(hosted.spot("canvas")).anchor, "index/view");
+const pin = JSON.parse(hosted.place("index/node.shop"));
+assert.ok(pin.x > 0 && pin.y > 0);
+assert.equal(hosted.place("shop/node.shop.api"), "null");
+screen = JSON.parse(hosted.reveal("shop/node.shop.api"));
+assert.deepEqual([screen.view, screen.selected], ["shop", "node.shop.api"]);
+assert.notEqual(hosted.place("shop/node.shop.api"), "null");
 
 // What whoever keeps the review would not have is said on the screen.
 screen = JSON.parse(reviewed.notKept('[{"do":"reply","thread":9,"author":"reviewer","text":"Lost?"}]', "There is no thread 9.\n"));

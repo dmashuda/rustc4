@@ -30,8 +30,6 @@ pub(crate) struct Reviewing {
     /// What was done here and has not been taken yet.
     outbox: Vec<Change>,
     show_resolved: bool,
-    /// The design last accepted, to show what differs from it.
-    pub(crate) against: crate::compare::Baseline,
     /// What to tell the reviewer that is not in any thread: that
     /// something they did was not kept. Empty for nothing.
     notice: String,
@@ -148,7 +146,7 @@ fn opening(thread: &Thread) -> String {
 
 /// Where a box or a line of a diagram has a pin: the corner of a box, the
 /// middle of a line.
-fn pin_point(diagram: &Diagram, subject: &Subject) -> Option<(f64, f64)> {
+pub(crate) fn pin_point(diagram: &Diagram, subject: &Subject) -> Option<(f64, f64)> {
     match subject {
         Subject::View => None,
         Subject::Node(id) => diagram.nodes.iter().find(|n| n.id == *id).map(|n| (n.x + n.width, n.y)),
@@ -275,7 +273,7 @@ impl C4Ui {
             }
             // With nothing written, there is nothing to tell anyone.
             None if id == "send" && drafts > 0 => self.change(Change::Send),
-            _ => self.tap_compare(id),
+            _ => {}
         }
     }
 
@@ -500,7 +498,10 @@ impl C4Ui {
     /// The panel about the view as a whole: what is said of it, and where
     /// everything else that is still open is.
     pub(crate) fn view_details(&self) -> Option<Details> {
-        let review = &self.review.as_ref()?.said;
+        // With no review there are no threads to say where they are, and
+        // still what differs from the design last accepted.
+        let nothing = Review::default();
+        let review = self.review.as_ref().map_or(&nothing, |r| &r.said);
         let model = &self.workspace.model;
         let view = model.view_def(&self.view)?;
         let row = |thread: &Thread, detail: String| {
@@ -543,7 +544,7 @@ impl C4Ui {
             description: self.reader().blocks(&view.description),
             tags: Vec::new(),
             links: Vec::new(),
-            actions: Vec::new(),
+            actions: self.marks_item().into_iter().collect(),
             sections,
             discussion: None,
             close: Item::new("details.close", "Close"),

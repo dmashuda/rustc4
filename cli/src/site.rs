@@ -83,8 +83,16 @@ pub(crate) fn svg(ws: &Workspace, id: &str, legend: bool) -> Option<String> {
 }
 
 /// Writes the site into `dir`; returns how many files. `legend`: whether
-/// the SVGs have one (the viewer shows and hides its own).
-pub fn write(dir: &Path, sources: &[Source], ws: &Workspace, legend: bool) -> Result<usize, String> {
+/// the SVGs have one (the viewer shows and hides its own). `baseline`: the
+/// design the sources are compared with, if the viewer is to show what
+/// has changed since.
+pub fn write(
+    dir: &Path,
+    sources: &[Source],
+    ws: &Workspace,
+    legend: bool,
+    baseline: Option<&[Source]>,
+) -> Result<usize, String> {
     let put = |name: &str, bytes: &[u8]| -> Result<(), String> {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
@@ -99,7 +107,11 @@ pub fn write(dir: &Path, sources: &[Source], ws: &Workspace, legend: bool) -> Re
     }
     // What the viewer loads: the sources themselves. It reads them with the
     // same code this does, so the site shows exactly what was checked here.
-    put("model.json", &bundle(sources)?)?;
+    let model = match baseline {
+        Some(baseline) => bundle_beside(sources, baseline)?,
+        None => bundle(sources)?,
+    };
+    put("model.json", &model)?;
     count += 1;
     for id in ws.model.view_ids() {
         let drawn = svg(ws, id, legend).expect("listed views exist");

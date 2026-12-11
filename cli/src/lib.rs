@@ -22,11 +22,13 @@ Usage:
   rustc4 views  <path>...                       List the views
   rustc4 export <svg|png|json> <path>... [options]
                                                 Write each view to a file
-  rustc4 build  <path>... [-o <dir>]            Write a static site: the viewer,
+  rustc4 build  <path>... [-o <dir>] [--review] Write a static site: the viewer,
                                                 the model, and every view as SVG
   rustc4 serve  <path>... [--port <n>] [--host <address>] [--review]
                                                 Show the model in a browser, and
                                                 again whenever a file changes
+  rustc4 accept <path>...                       Keep the design as it stands as the
+                                                one a review shows changes against
   rustc4 bundle <path>... -o <file.json>        Gather a model into one file
   rustc4 query  <path>... -- <question>         Ask about a model (see below)
   rustc4 mcp    <path>...                       Serve the same questions to a
@@ -66,7 +68,9 @@ Options:
                         in a directory, shop.review.json for shop.c4), where
                         an agent reads and answers them through mcp; and
                         show what has changed since the design was accepted
-                        (kept beside it, as rustc4-baseline.json)
+                        (kept beside it, as rustc4-baseline.json).
+                        With build: a site that shows what has changed, for
+                        somewhere with comments of its own to host
 ";
 
 /// Runs the command line; returns the exit code.
@@ -257,6 +261,7 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
         "export" => export(rest, out, err),
         "build" => build(rest, out, err),
         "bundle" => bundle(rest, out, err),
+        "accept" => accept(rest, out, err),
         "query" => query(rest, out, err),
         "serve" => {
             let o = options(rest)?;
@@ -398,7 +403,16 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
         o.out = PathBuf::from("dist");
     }
     let (sources, ws, failed) = read(&o.paths, err)?;
-    let written = site::write(&o.out, &sources, &ws, o.legend)?;
+    // For a review: with the design last accepted, which until one is
+    // accepted is the design as it is first built.
+    let baseline = match &o.review {
+        Some(file) => Some(match review::accepted(file)? {
+            Some(accepted) => accepted,
+            None => review::accept(file, &sources)?,
+        }),
+        None => None,
+    };
+    let written = site::write(&o.out, &sources, &ws, o.legend, baseline.as_deref())?;
     let _ = writeln!(
         out,
         "{}: {} files, {}",
@@ -406,6 +420,20 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
         written,
         plural(ws.model.views.len(), "view", "views")
     );
+    Ok(i32::from(failed))
+}
+
+/// `accept`: the design as it stands is the one changes are shown against
+/// from here. For a review that is not through `serve`, whose page has a
+/// button for it: the reviewer says so, and whoever works with them runs
+/// this. A `serve` that is running follows the file, and shows it.
+fn accept(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
+    let o = options(args)?;
+    let (sources, ws, failed) = read(&o.paths, err)?;
+    let file = review::file_for(&o.paths);
+    review::accept(&file, &sources)?;
+    let kept = review::baseline_for(&file);
+    let _ = writeln!(out, "accepted: {}, kept in {}", ws.model.counts().join(", "), kept.display());
     Ok(i32::from(failed))
 }
 

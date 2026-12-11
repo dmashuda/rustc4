@@ -1,11 +1,14 @@
 //! A design beside the one last accepted, on the screen: what differs is
 //! marked on the diagram ([`c4_layout::layout_compared`]), each view that
-//! differs says so in the list, and the panel about a view lists what
-//! differs in it. `accept` makes the design as it stands the one later
+//! differs says so in the list, and the panel about a view, which
+//! `changes` opens, lists what differs in it and can take the marks off. `accept` makes the design as it stands the one later
 //! changes are shown against.
 //!
 //! The design that was accepted comes from whoever keeps it
 //! ([`C4Ui::set_baseline`]), as sources, and is a model like any other.
+//! Showing what differs needs nothing else. Accepting needs somewhere to
+//! say so, and is offered only where a review is kept
+//! ([`C4Ui::set_review`]).
 
 use std::collections::BTreeMap;
 
@@ -13,7 +16,7 @@ use c4_layout::{Delta, Mark};
 use c4_model::{Comparison, Source, Workspace, plural};
 use c4_review::{Change, Subject};
 
-use crate::{C4Ui, Item, Screen, Section};
+use crate::{C4Ui, Item, Screen, Section, Selection};
 
 /// How a view differs from what it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,21 +57,16 @@ impl C4Ui {
     /// The design last accepted, as its sources: from now on the screen
     /// shows what differs from it. Returns the screen.
     pub fn set_baseline(&mut self, sources: Vec<Source>) -> Screen {
-        self.review.get_or_insert_default().against.accepted = Some(c4_model::load(&sources));
+        self.against.accepted = Some(c4_model::load(&sources));
         self.compare_all();
         self.layout();
         self.drop_stale_selection();
         self.screen()
     }
 
-    fn baseline(&self) -> Option<&Baseline> {
-        self.review.as_ref().map(|r| &r.against)
-    }
-
     /// After the model or the design accepted changed: which views differ.
     pub(crate) fn compare_all(&mut self) {
-        let Some(reviewing) = &mut self.review else { return };
-        let Some(accepted) = &reviewing.against.accepted else { return };
+        let Some(accepted) = &self.against.accepted else { return };
         let (now, before) = (&self.workspace.model, &accepted.model);
         let mut views = BTreeMap::new();
         for view in &now.views {
@@ -81,20 +79,26 @@ impl C4Ui {
             };
         }
         let gone = before.views.iter().filter(|v| now.view_def(&v.id).is_none());
-        reviewing.against.gone = gone.map(|v| v.title.clone()).collect();
-        reviewing.against.views = views;
+        self.against.gone = gone.map(|v| v.title.clone()).collect();
+        self.against.views = views;
+        // The marks were taken off what differed then. With nothing
+        // differing there is nothing to bring them back from, so whatever
+        // differs next is marked.
+        if !self.against.differs() {
+            self.against.hidden = false;
+        }
     }
 
     /// The view showing beside what it was, if it differs.
     fn difference(&self) -> Option<Comparison> {
-        let accepted = self.baseline()?.accepted.as_ref()?;
+        let accepted = self.against.accepted.as_ref()?;
         let compared = self.workspace.model.compare_view(&accepted.model, &self.view)?;
         (compared.count() > 0).then_some(compared)
     }
 
     /// The same, to draw: not while what differs is hidden.
     pub(crate) fn compared(&self) -> Option<Comparison> {
-        if self.baseline()?.hidden { None } else { self.difference() }
+        if self.against.hidden { None } else { self.difference() }
     }
 
     /// Whether the view showing shows this as it is now: what is only put
@@ -111,16 +115,22 @@ impl C4Ui {
 
     /// What of a tap is the comparison's.
     pub(crate) fn tap_compare(&mut self, id: &str) {
-        let Some(reviewing) = &mut self.review else { return };
         match id {
-            "changes" => {
-                reviewing.against.hidden = !reviewing.against.hidden;
+            // The panel about the view, which lists what differs in it:
+            // there with or without a review.
+            "changes" if self.against.differs() => {
+                self.selected =
+                    if self.selected == Selection::View { Selection::Nothing } else { Selection::View };
+            }
+            "marks" => {
+                self.against.hidden = !self.against.hidden;
                 self.layout();
                 self.drop_stale_selection();
             }
-            // With nothing changed, there is nothing to accept.
-            "accept" if reviewing.against.differs() => {
-                reviewing.against.accepted = Some(c4_model::load(&self.sources));
+            // Where a review is kept, which is told of it; and with
+            // nothing changed, there is nothing to accept.
+            "accept" if self.review.is_some() && self.against.differs() => {
+                self.against.accepted = Some(c4_model::load(&self.sources));
                 // Naming the design that was looked at: whoever keeps the
                 // review may by now have another.
                 self.change(Change::Accept { design: c4_review::fingerprint(&self.sources) });
@@ -134,35 +144,53 @@ impl C4Ui {
 
     /// What a view's place in the list says of how it differs.
     pub(crate) fn view_change(&self, view: &str) -> &'static str {
-        match self.baseline().and_then(|b| b.views.get(view)) {
+        match self.against.views.get(view) {
             Some(ViewChange::New) => "new",
             Some(ViewChange::Changed(_)) => "changed",
             None => "",
         }
     }
 
-    /// The switch for what differs on the diagram: there while anything
-    /// does, anywhere. `detail` is how much in the view showing.
+    /// Whether the panel about the view has something to say of what
+    /// differs, review or none.
+    pub(crate) fn differs(&self) -> bool {
+        self.against.differs()
+    }
+
+    /// In the panel about the view: takes the marks off the diagram, to
+    /// see the design as it is, or puts them back.
+    pub(crate) fn marks_item(&self) -> Option<Item> {
+        self.against.differs().then(|| {
+            Item::new("marks", if self.against.hidden { "Show the marks" } else { "Hide the marks" }).hint(
+                if self.against.hidden {
+                    "Mark on the diagram what differs from the design you last accepted"
+                } else {
+                    "Show the diagram as it is, with nothing marked"
+                },
+            )
+        })
+    }
+
+    /// Opens the list of what differs in the view showing: there while
+    /// anything does, anywhere. `detail` is how much in this view.
     pub(crate) fn changes_item(&self) -> Option<Item> {
-        let baseline = self.baseline().filter(|b| b.differs())?;
-        let mut item = Item::new("changes", "Changes").hint(if baseline.hidden {
-            "Show what differs from the design you last accepted"
-        } else {
-            "Hide what differs from the design you last accepted"
-        });
+        let baseline = Some(&self.against).filter(|b| b.differs())?;
+        let mut item = Item::new("changes", "Changes")
+            .hint("What differs from the design you last accepted, in this view");
         item.detail = match baseline.views.get(&self.view) {
             Some(ViewChange::Changed(count)) => count.to_string(),
             Some(ViewChange::New) => "new".to_string(),
             None => String::new(),
         };
-        item.selected = !baseline.hidden;
+        item.selected = self.selected == Selection::View;
         Some(item)
     }
 
-    /// The button that accepts the design as it stands; not enabled when
-    /// it is as it was accepted.
+    /// The button that accepts the design as it stands, where a review is
+    /// kept; not enabled when it is as it was accepted.
     pub(crate) fn accept_item(&self) -> Option<Item> {
-        let baseline = self.baseline().filter(|b| b.accepted.is_some())?;
+        self.review.as_ref()?;
+        let baseline = Some(&self.against).filter(|b| b.accepted.is_some())?;
         let differing = baseline.views.len() + baseline.gone.len();
         let mut item = Item::new("accept", "Accept").hint(match differing {
             0 => "Nothing differs from the design you last accepted".to_string(),
@@ -178,7 +206,7 @@ impl C4Ui {
     /// For the panel about a view: what differs in it, and the views that
     /// are gone.
     pub(crate) fn changed_sections(&self) -> Vec<Section> {
-        let Some(baseline) = self.baseline() else { return Vec::new() };
+        let baseline = &self.against;
         let mut rows: Vec<Item> = Vec::new();
         if baseline.views.get(&self.view) == Some(&ViewChange::New) {
             rows.push(Item::new("", "This view").detail("new"));

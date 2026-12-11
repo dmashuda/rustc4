@@ -262,8 +262,8 @@ When the assistant changes a design you have looked at, the diagram shows
 what changed: a box or a line that was added is green, one that changed is
 amber, and one that was removed is still drawn where it was, faint, in a
 dashed red outline. Every view that is not as it was says so beside its
-name, and **Comments** lists what differs in the one showing. **Changes**
-takes the marks off, to see the design as it is. **Accept** says the design
+name. **Changes** lists what differs in the one showing, each something to
+click, and can take the marks off, to see the design as it is. **Accept** says the design
 is right as it stands: the marks go, the assistant is told, and what it
 changes after that is shown against the design you accepted. Until you
 accept one, that is the design `serve --review` first showed.
@@ -288,6 +288,33 @@ as the reviewer, and the assistant acts on what it reads there. `serve`
 answers this machine only unless told otherwise (`--host`, or the image,
 which listens to everyone), so open it wider only where you trust whoever
 can reach it.
+
+### In the Claude app
+
+Where the assistant runs somewhere your browser cannot reach, such as a
+cloud session, there is no `serve` to open. The same viewer can be shown
+as a page inside the Claude app instead, which has comments of its own:
+
+```bash
+rustc4 build designs/checkout --review -o site
+```
+
+writes the viewer with the model and the design last accepted, and the
+assistant publishes `index.html`, `style.css`, `main.js`, `rustc4_bg.wasm`
+and `model.json` from it as an artifact that may place its own comment
+pins (the `comments` capability, with `customAnchors`). In the app's
+comment mode, click a box, a line or the empty canvas and write; a comment
+sent to Claude wakes the session that published the page. The app draws
+the pins and the threads. The viewer tells it what each click is on, by
+view and name (`shop/node.shop.api`), so a pin stays on its box when the
+diagram is drawn again, and says where each pin goes as you pan and zoom.
+
+The assistant then changes the model, builds again, publishes the new
+`model.json`, and answers in the thread. What changed is marked as under
+`serve`. There is no Accept button there, since the page has nowhere to
+keep it: say so, and the assistant runs `rustc4 accept designs/checkout`
+before it builds again. Send, drafts and `await_review` are `serve`'s; the
+app's own sending takes their place.
 
 ## In an editor
 

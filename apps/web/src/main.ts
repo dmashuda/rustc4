@@ -2,8 +2,9 @@
 // Which view is showing, what a click on a box does, what the panels say
 // and how the diagram looks all come from //core. What is here besides
 // drawing: panning and zooming, where the source comes from and is kept,
-// the address bar, turning a diagram into a downloaded file, and carrying a
-// review between Rust and the server that keeps it.
+// the address bar, turning a diagram into a downloaded file, carrying a
+// review between Rust and the server that keeps it, and, shown inside
+// something with comments of its own, telling that where they belong.
 import init, { C4Ui } from "../../../bindings/wasm/rustc4_wasm_bindgen/rustc4.js";
 
 // The .wasm is copied next to main.js by //apps/web:site.
@@ -321,6 +322,7 @@ function applyView() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
   // For what is over the drawing and stays the size it is: a pin.
   world.style.setProperty("--zoom", String(view.k));
+  placeThreads();
 }
 
 function fit() {
@@ -406,7 +408,11 @@ function endDrag(event: PointerEvent) {
   // What lies over the drawing and is tapped as itself (a notice) is not
   // a click on the drawing: its own button says what was tapped.
   const over = event.target instanceof Element && event.target.closest(".notice") !== null;
-  if (!moved && !over && event.type === "pointerup") tap(targetId(event.target, false));
+  if (moved || over || event.type !== "pointerup") return;
+  const id = targetId(event.target, false);
+  // While the host is taking comments, a click is one on what was clicked.
+  if (commenting) comment(id, event);
+  else tap(id);
 }
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
@@ -423,6 +429,92 @@ new ResizeObserver(() => {
 let userMoved = false;
 for (const type of ["wheel", "pointermove"] as const) {
   canvas.addEventListener(type, () => (userMoved = userMoved || type === "wheel" || !!drag?.moved), { passive: true });
+}
+
+// ---------------------------------------------------------- host comments --
+// Shown inside something with comments of its own (a Claude artifact has
+// them), the page draws none: the host draws the pins, the threads and
+// somewhere to type. It is told what a click means to comment on, and
+// where on the page each comment's subject is now. What a place is called
+// and where it is on the diagram, Rust says; where the diagram is on the
+// page, after panning and zooming, is known here.
+
+type Spot = { anchor: string; label: string; detail: string };
+type DocPoint = { x: number; y: number };
+type HostThread = { id: string; anchor: string };
+type HostAnchors = {
+  compose(anchor: string, at: DocPoint, about: { label: string; detail: string }): Promise<unknown>;
+  placed(where: Record<string, DocPoint | null>): void;
+};
+type HostComments = {
+  customAnchors?(callbacks: {
+    mode(on: boolean): void;
+    threads(list: HostThread[]): void;
+    reveal(id: string): void;
+  }): Promise<HostAnchors>;
+};
+declare global {
+  interface Window {
+    claude?: { use(name: string): Promise<unknown> };
+  }
+}
+
+let host: HostAnchors | null = null;
+let commenting = false;
+let hostThreads: HostThread[] = [];
+let placing = 0;
+
+/// Tells the host where each comment's pin belongs: after anything that
+/// moves the drawing. One whose subject is not on the diagram showing, or
+/// has been moved out of sight, is left for the host's own list.
+function placeThreads() {
+  if (!host || placing) return;
+  placing = requestAnimationFrame(() => {
+    placing = 0;
+    const box = canvas.getBoundingClientRect();
+    const where: Record<string, DocPoint | null> = {};
+    for (const thread of hostThreads) {
+      const at: { x: number; y: number } | null = JSON.parse(ui.place(thread.anchor));
+      if (!at) continue;
+      const [x, y] = [view.x + at.x * view.k, view.y + at.y * view.k];
+      if (x < 0 || y < 0 || x > box.width || y > box.height) continue;
+      where[thread.id] = { x: box.left + window.scrollX + x, y: box.top + window.scrollY + y };
+    }
+    host?.placed(where);
+  });
+}
+
+/// Asks the host for a comment on what was clicked, where it was clicked.
+function comment(id: string, event: PointerEvent) {
+  const spot: Spot | null = JSON.parse(ui.spot(id));
+  if (!host || !spot) return;
+  const about = { label: spot.label, detail: spot.detail };
+  // The host may say no (something is half typed elsewhere): then nothing.
+  host.compose(spot.anchor, { x: event.pageX, y: event.pageY }, about).catch(() => {});
+}
+
+/// Hands the placing of comments to this page, if there is a host and it
+/// lets a page do so.
+async function hostComments() {
+  const comments = (await window.claude?.use("comments")) as HostComments | null | undefined;
+  if (!comments?.customAnchors) return;
+  host = await comments.customAnchors({
+    mode: (on) => {
+      commenting = on;
+      canvas.dataset.commenting = String(on);
+      if (!on) hostThreads = [];
+      placeThreads();
+    },
+    threads: (list) => {
+      hostThreads = list;
+      placeThreads();
+    },
+    // Opened from the host's list: show what it is on.
+    reveal: (id) => {
+      const thread = hostThreads.find((one) => one.id === id);
+      if (thread) draw(JSON.parse(ui.reveal(thread.anchor)));
+    },
+  });
 }
 
 // ----------------------------------------------------------------- export --
@@ -751,6 +843,7 @@ function draw(screen: Screen) {
   drawEditor(screen.editor, screen);
   drawDiagram(screen);
   drawDetails(screen.details, `${screen.view}/${screen.selected}`);
+  placeThreads();
   // The address says which view is showing, so a link opens on it.
   const hash = screen.view ? `#${encodeURIComponent(screen.view)}` : "";
   if (location.hash !== hash) history.replaceState(null, "", hash || location.pathname + location.search);
@@ -811,6 +904,9 @@ window.addEventListener("hashchange", () => {
 
 if (fromAddress()) tap(`view.${fromAddress()}`);
 else draw(JSON.parse(ui.screen()));
+
+// Nowhere to comment is nothing to report: the page is as it is without.
+hostComments().catch(() => {});
 
 // The files changed where the model is served from: show them as they are
 // now. The browser listens again by itself if the server goes and returns.

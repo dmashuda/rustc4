@@ -113,6 +113,11 @@ One Rust core, thin bindings, renderers that only draw.
   `c4_model::compare`: boxes and lines by their ids, a dynamic view's steps
   by what they say. `layout_compared` marks it on the `Diagram`, `c4_ui`
   lists it and `c4_query::changes` says it; none of them compares anew.
+- **Inside a host with comments of its own** (a Claude artifact), the page
+  draws no pins or threads: it asks Rust what a click is on (`spot`) and
+  where a comment's pin goes (`place`), and tells the host. A comment is
+  kept under a view and an id (`shop/node.shop.api`), as a thread is.
+  README, "In the Claude app", says how such a page is built and published.
 - Something new the release binary needs at run time has to be put in a
   layer of the image (`//tools/docker`).
 
