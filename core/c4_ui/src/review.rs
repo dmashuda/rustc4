@@ -35,6 +35,11 @@ pub(crate) struct Reviewing {
     /// What to tell the reviewer that is not in any thread: that
     /// something they did was not kept. Empty for nothing.
     notice: String,
+    /// The threads started here that whoever keeps the review has not
+    /// been heard to have: each has only the number this gave it, which
+    /// there may be another thread's. Nothing is done to one by number
+    /// until the review comes back with it.
+    unkept: BTreeSet<u32>,
 }
 
 /// Where on the diagram there is something said: one for each box and
@@ -159,7 +164,10 @@ impl C4Ui {
     /// screen shows it and offers to add to it. Text that is not a review
     /// is one in which nothing has been said.
     pub fn set_review(&mut self, text: &str) -> Screen {
-        self.review.get_or_insert_default().said = Review::read(text).unwrap_or_default();
+        let reviewing = self.review.get_or_insert_default();
+        reviewing.said = Review::read(text).unwrap_or_default();
+        // As it is kept: every thread in it has the number it has there.
+        reviewing.unkept.clear();
         self.review_changed();
         self.screen()
     }
@@ -192,7 +200,13 @@ impl C4Ui {
         if let Some(reviewing) = &mut self.review
             && !changes.is_empty()
         {
-            reviewing.notice = format!("{what} {}", why.trim()).trim().to_string();
+            // After what is already said and not yet dismissed: that was
+            // lost too, and is not lost again to this.
+            let said = format!("{what} {}", why.trim()).trim().to_string();
+            reviewing.notice = match reviewing.notice.is_empty() {
+                true => said,
+                false => format!("{}\n{said}", reviewing.notice),
+            };
         }
         self.screen()
     }
@@ -269,7 +283,14 @@ impl C4Ui {
     /// keeps the review. What cannot be done is not passed on.
     pub(crate) fn change(&mut self, change: Change) {
         let Some(reviewing) = &mut self.review else { return };
-        if reviewing.said.apply(&change).is_ok() {
+        // Not to a thread that is known by a number of this's own making.
+        if change.thread().is_some_and(|thread| reviewing.unkept.contains(&thread)) {
+            return;
+        }
+        if let Ok(thread) = reviewing.said.apply(&change) {
+            if let (Change::Comment { .. }, Some(thread)) = (&change, thread) {
+                reviewing.unkept.insert(thread);
+            }
             reviewing.outbox.push(change);
             self.review_changed();
         }
@@ -422,14 +443,17 @@ impl C4Ui {
         } else {
             (None, Item::new(format!("reopen.{}", thread.id), "Reopen").hint("Not settled after all"))
         };
+        // Until it is kept, there is nothing more to do to it: only to
+        // read it, and to wait.
+        let kept = !self.review.as_ref().is_some_and(|r| r.unkept.contains(&thread.id));
         Conversation {
             id: format!("thread.{}", thread.id),
             title,
-            status: status(thread).to_string(),
+            status: if kept { status(thread) } else { "Not kept yet" }.to_string(),
             turn: thread.turn(),
             messages,
-            reply,
-            actions: discard.into_iter().chain([action]).collect(),
+            reply: reply.filter(|_| kept),
+            actions: if kept { discard.into_iter().chain([action]).collect() } else { Vec::new() },
         }
     }
 

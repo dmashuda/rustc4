@@ -50,13 +50,36 @@ pub(crate) fn accepted(file: &Path) -> Result<Option<Vec<Source>>, String> {
 /// are kept. Written as the review is: whole or not at all, and by one
 /// writer at a time.
 pub(crate) fn accept(file: &Path, sources: &[Source]) -> Result<Vec<Source>, String> {
-    let kept = baseline_for(file);
     let bundle = site::bundle(sources)?;
     let _held = Lock::take(file)?;
-    let fresh = kept.with_extension(format!("json.{}.tmp", std::process::id()));
-    let written = std::fs::write(&fresh, &bundle).and_then(|()| std::fs::rename(&fresh, &kept));
-    written.map_err(|e| format!("{}: {e}", kept.display()))?;
+    Fresh::write(&baseline_for(file), &bundle)?.place()?;
     site::unbundle(&bundle)
+}
+
+/// Does these things to the review, the accepting of a design among them,
+/// and keeps these sources as that design: both or neither. Returns the
+/// review, and the design as it is kept.
+///
+/// Both are written beside their files before either is put in its place,
+/// so that what can go wrong (a thread that is not there, a disk that is
+/// full) does while nothing has changed yet, and there is nothing to put
+/// back.
+pub(crate) fn change_accepting(
+    file: &Path,
+    changes: &[Change],
+    sources: &[Source],
+) -> Result<(Review, Vec<Source>), Failed> {
+    let bundle = site::bundle(sources).map_err(Failed::Refused)?;
+    let accepted = site::unbundle(&bundle).map_err(Failed::Refused)?;
+    let _held = Lock::take(file)?;
+    let design = Fresh::write(&baseline_for(file), &bundle).map_err(Failed::Refused)?;
+    let (review, said) = changed(file, |review| {
+        changes.iter().try_for_each(|c| review.apply(c).map(|_| ()))?;
+        Ok(review.clone())
+    })?;
+    design.place().map_err(Failed::Refused)?;
+    said.map_or(Ok(()), Fresh::place).map_err(Failed::Refused)?;
+    Ok((review, accepted))
 }
 
 /// The file's text; none if there is no file yet.
@@ -70,6 +93,25 @@ pub(crate) fn text(file: &Path) -> Result<String, String> {
 
 pub(crate) fn read(file: &Path) -> Result<Review, String> {
     Review::read(&text(file)?).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Why the review could not be changed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failed {
+    /// It will not be, however often it is asked: what was asked cannot
+    /// be done to it, or its file is not one that can be written.
+    Refused(String),
+    /// Not just now: someone else has been writing it. Asked again, it
+    /// may be.
+    Busy(String),
+}
+
+impl From<Failed> for String {
+    fn from(failed: Failed) -> String {
+        match failed {
+            Failed::Refused(why) | Failed::Busy(why) => why,
+        }
+    }
 }
 
 /// How long a writer waits for another to finish before giving up.
@@ -89,15 +131,11 @@ struct Lock(std::fs::File);
 
 impl Lock {
     /// Takes the lock beside `file`, waiting for whoever has it.
-    fn take(file: &Path) -> Result<Lock, String> {
+    fn take(file: &Path) -> Result<Lock, Failed> {
         let beside = file.with_extension("json.lock");
-        let wrong = |e: std::io::Error| format!("{}: {e}", beside.display());
-        let lock = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&beside)
-            .map_err(wrong)?;
+        let wrong = |e: std::io::Error| Failed::Refused(format!("{}: {e}", beside.display()));
+        let options = std::fs::OpenOptions::new().write(true).create(true).truncate(false).clone();
+        let lock = options.open(&beside).map_err(wrong)?;
         let started = Instant::now();
         loop {
             match lock.try_lock() {
@@ -106,10 +144,8 @@ impl Lock {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err(format!(
-                        "{}: something else has been writing it for too long",
-                        file.display()
-                    ));
+                    let why = format!("{}: something else has been writing it for too long", file.display());
+                    return Err(Failed::Busy(why));
                 }
                 Err(std::fs::TryLockError::Error(e)) => return Err(wrong(e)),
             }
@@ -123,30 +159,71 @@ impl Drop for Lock {
     }
 }
 
+/// What a file is to hold next, written beside it under a name of this
+/// process's own and then put in its place: whole or not at all, so that
+/// a reader never finds half of it. One that is not put there is taken
+/// away again.
+struct Fresh {
+    written: PathBuf,
+    file: PathBuf,
+}
+
+impl Fresh {
+    fn write(file: &Path, holds: &[u8]) -> Result<Fresh, String> {
+        let written = file.with_extension(format!("json.{}.tmp", std::process::id()));
+        let fresh = Fresh { written, file: file.to_path_buf() };
+        std::fs::write(&fresh.written, holds).map_err(|e| fresh.wrong(&e))?;
+        Ok(fresh)
+    }
+
+    fn place(self) -> Result<(), String> {
+        std::fs::rename(&self.written, &self.file).map_err(|e| self.wrong(&e))
+    }
+
+    fn wrong(&self, e: &std::io::Error) -> String {
+        format!("{}: {e}", self.file.display())
+    }
+}
+
+impl Drop for Fresh {
+    fn drop(&mut self) {
+        // Not there any more if it was put in the file's place.
+        let _ = std::fs::remove_file(&self.written);
+    }
+}
+
 /// Does something to the review as the file has it now, and writes it
 /// back if that could be done. Returns what doing it gave.
 pub(crate) fn update<T>(
     file: &Path,
     change: impl FnOnce(&mut Review) -> Result<T, String>,
-) -> Result<T, String> {
+) -> Result<T, Failed> {
     let _held = Lock::take(file)?;
-    let before = read(file)?;
-    let mut review = before.clone();
-    let done = change(&mut review)?;
-    if review != before {
-        // Whole or not at all: a reader never finds half of it. Written
-        // under a name of this process's own first, then put in the
-        // file's place.
-        let fresh = file.with_extension(format!("json.{}.tmp", std::process::id()));
-        let written = std::fs::write(&fresh, review.write()).and_then(|()| std::fs::rename(&fresh, file));
-        written.map_err(|e| format!("{}: {e}", file.display()))?;
-    }
+    let (done, fresh) = changed(file, change)?;
+    fresh.map_or(Ok(()), Fresh::place).map_err(Failed::Refused)?;
     Ok(done)
+}
+
+/// What `update` does short of putting the review in its file's place,
+/// for whoever holds the lock: what doing it gave, and the review to put
+/// there, if it is not as it was.
+fn changed<T>(
+    file: &Path,
+    change: impl FnOnce(&mut Review) -> Result<T, String>,
+) -> Result<(T, Option<Fresh>), Failed> {
+    let before = read(file).map_err(Failed::Refused)?;
+    let mut review = before.clone();
+    let done = change(&mut review).map_err(Failed::Refused)?;
+    let fresh = match review == before {
+        true => None,
+        false => Some(Fresh::write(file, review.write().as_bytes()).map_err(Failed::Refused)?),
+    };
+    Ok((done, fresh))
 }
 
 /// Does these things to the review as the file has it now, all or none.
 /// Returns it, with the thread each was done to, if it was to one.
-pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), String> {
+pub(crate) fn change(file: &Path, changes: &[Change]) -> Result<(Review, Vec<Option<u32>>), Failed> {
     update(file, |review| {
         let threads = changes.iter().map(|c| review.apply(c)).collect::<Result<Vec<_>, String>>()?;
         Ok((review.clone(), threads))
