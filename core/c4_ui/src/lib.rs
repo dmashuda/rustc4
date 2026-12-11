@@ -40,6 +40,7 @@
 //! | `send` | sends everything written and not sent to the agent |
 //! | `changes` | hides what differs from the design last accepted, or shows it again |
 //! | `accept` | accepts the design as it stands: what changes after is shown against it |
+//! | `notice.close` | takes away the notice that something was not kept |
 //!
 //! and [`C4Ui::say`] takes what was typed, with the id of where:
 //!
@@ -256,6 +257,10 @@ pub struct Screen {
     /// Accepts the design as it stands; not enabled when it is as it was
     /// accepted. `None` unless there is a design to compare with.
     pub accept: Option<Item>,
+    /// Something to tell the reviewer over everything else: what they did
+    /// was not kept, and why. Tapping it takes it away. `None` for
+    /// nothing.
+    pub notice: Option<Item>,
     pub details: Option<Details>,
     pub exports: Vec<Export>,
     pub problems_title: String,
@@ -535,6 +540,7 @@ impl C4Ui {
             send: self.send_item(),
             changes: self.changes_item(),
             accept: self.accept_item(),
+            notice: self.notice_item(),
             details: self.details(),
             exports: self.exports(),
             problems_title: if self.workspace.diagnostics.is_empty() {

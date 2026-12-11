@@ -98,6 +98,15 @@ impl C4Ui {
         json(&self.inner.say(id, text))
     }
 
+    /// Whoever keeps the review would not have `changes`, a list as
+    /// [`C4Ui::take_changes`] gave it (or several of them joined); `why`
+    /// is what it said. The screen then says so; returns the screen.
+    #[wasm_bindgen(js_name = notKept)]
+    pub fn not_kept(&mut self, changes: &str, why: &str) -> String {
+        let changes: Vec<c4_review::Change> = serde_json::from_str(changes).unwrap_or_default();
+        json(&self.inner.not_kept(&changes, why))
+    }
+
     /// What has been done to the review here since this was last asked,
     /// as JSON: a list to send, as it is, to wherever the review is kept.
     /// `[]` when nothing has.

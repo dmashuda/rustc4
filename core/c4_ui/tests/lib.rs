@@ -357,6 +357,7 @@ fn the_screen_is_json_without_the_diagram() {
             "empty",
             "exports",
             "legend",
+            "notice",
             "pins",
             "problems",
             "problemsTitle",

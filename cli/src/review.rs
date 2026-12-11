@@ -70,41 +70,44 @@ pub(crate) fn read(file: &Path) -> Result<Review, String> {
 
 /// How long a writer waits for another to finish before giving up.
 const WAIT: Duration = Duration::from_secs(5);
-/// A lock this old was left by a writer that died: nobody holds one for
-/// longer than it takes to write a small file.
-const STALE: Duration = Duration::from_secs(10);
 
 /// Held while the review's file is read, changed and written. `serve` and
 /// `mcp` are two processes with one file: without it, whichever wrote
 /// second would put back the file as it read it, and what the other had
 /// just written would be gone with nobody told.
-struct Lock(PathBuf);
+///
+/// It is the operating system's lock on a file beside the review, which
+/// is let go when its holder closes the file, dies included: there is
+/// nothing left behind to be judged stale and broken. The file it is on
+/// stays, empty; removing it would let two hold what they each think is
+/// the one lock.
+struct Lock(std::fs::File);
 
 impl Lock {
     /// Takes the lock beside `file`, waiting for whoever has it.
     fn take(file: &Path) -> Result<Lock, String> {
-        let lock = file.with_extension("json.lock");
+        let beside = file.with_extension("json.lock");
+        let wrong = |e: std::io::Error| format!("{}: {e}", beside.display());
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&beside)
+            .map_err(wrong)?;
         let started = Instant::now();
         loop {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(&lock) {
-                Ok(_) => return Ok(Lock(lock)),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(format!("{}: {e}", lock.display())),
-            }
-            let age =
-                std::fs::metadata(&lock).and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
-            if age.is_some_and(|age| age > STALE) {
-                // Whoever took it is gone. Another waiter may remove it
-                // too: then one of the two takes it next time round.
-                let _ = std::fs::remove_file(&lock);
-            } else if started.elapsed() > WAIT {
-                return Err(format!(
-                    "{}: something else has been writing it for too long. If nothing is, remove {}",
-                    file.display(),
-                    lock.display()
-                ));
-            } else {
-                std::thread::sleep(Duration::from_millis(5));
+            match lock.try_lock() {
+                Ok(()) => return Ok(Lock(lock)),
+                Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < WAIT => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(format!(
+                        "{}: something else has been writing it for too long",
+                        file.display()
+                    ));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(wrong(e)),
             }
         }
     }
@@ -112,7 +115,7 @@ impl Lock {
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = self.0.unlock();
     }
 }
 

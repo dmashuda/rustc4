@@ -598,6 +598,30 @@ button {
   line-height: 16px;
 }
 
+/* Something that was not kept: over the drawing, until it is tapped. */
+.notice {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.notice button {
+  max-width: 640px;
+  padding: 10px 14px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--danger);
+  text-align: left;
+  line-height: 1.4;
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.16);
+}
+
 /* Over the drawing, moved and scaled with it. */
 .pins {
   position: absolute;
