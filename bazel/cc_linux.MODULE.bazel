@@ -27,10 +27,6 @@ llvm_toolchain.exec(
     arch = "aarch64",
     os = "macos",
 )
-llvm_toolchain.exec(
-    arch = "x86_64",
-    os = "macos",
-)
 llvm_toolchain.target(
     arch = "aarch64",
     os = "linux",

@@ -30,12 +30,9 @@ load("@rules_rust_wasm_bindgen//:defs.bzl", "rust_wasm_bindgen_toolchain")
             toolchain_type = "@rules_rust_wasm_bindgen//:toolchain_type",
         ),
     )
-    for os in [
-        "linux",
-        "macos",
-    ]
-    for cpu in [
-        "aarch64",
-        "x86_64",
+    for os, cpu in [
+        ("linux", "aarch64"),
+        ("linux", "x86_64"),
+        ("macos", "aarch64"),
     ]
 ]

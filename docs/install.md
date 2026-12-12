@@ -81,7 +81,7 @@ The build uses Bazel. Install
 [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`. It downloads
 the right Bazel version, and the build downloads its own Rust, C++ and
 Node toolchains. Linux needs nothing else. macOS also needs Xcode, for
-linking.
+linking, and Apple silicon: an Intel Mac cannot build this.
 
 ```bash
 git clone https://github.com/dmashuda/rustc4 && cd rustc4
