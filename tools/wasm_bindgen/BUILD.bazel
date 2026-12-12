@@ -1,18 +1,38 @@
+load("@bazel_skylib//rules:native_binary.bzl", "native_binary")
 load("@rules_rust_wasm_bindgen//:defs.bzl", "rust_wasm_bindgen_toolchain")
 
-# wasm-bindgen's CLI built from source, so its version matches the
-# wasm-bindgen *crate* the wasm core links (WASM_BINDGEN_VERSION in
-# //bazel:crates.MODULE.bazel). rules_rust_wasm_bindgen ships its own pair at
-# 0.2.121; sqlite-wasm-rs needs >= 0.2.128, and two wasm-bindgen versions in
-# one wasm module are a link error (duplicate __wbindgen_malloc).
-rust_wasm_bindgen_toolchain(
-    name = "wasm_bindgen_toolchain_impl",
-    wasm_bindgen_cli = "@tool_crates//:wasm-bindgen-cli__wasm-bindgen",
-)
-
-toolchain(
-    name = "wasm_bindgen_toolchain",
-    toolchain = ":wasm_bindgen_toolchain_impl",
-    toolchain_type = "@rules_rust_wasm_bindgen//:toolchain_type",
-    visibility = ["//visibility:public"],
-)
+# wasm-bindgen's CLI, released upstream at the version of the wasm-bindgen
+# crate the wasm core links (//bazel:web.MODULE.bazel): one toolchain for
+# each machine that builds. Two versions in one wasm module disagree on how
+# JS and wasm talk, so the crate and the CLI move together.
+#
+# Built when a toolchain is chosen, not by `//...`: that would fetch every
+# machine's archive.
+[
+    (
+        native_binary(
+            name = "{}_{}_cli".format(os, cpu),
+            src = "@wasm_bindgen_cli_{}_{}//:wasm-bindgen".format(os, cpu),
+            tags = ["manual"],
+        ),
+        rust_wasm_bindgen_toolchain(
+            name = "{}_{}_impl".format(os, cpu),
+            tags = ["manual"],
+            wasm_bindgen_cli = ":{}_{}_cli".format(os, cpu),
+        ),
+        toolchain(
+            name = "{}_{}".format(os, cpu),
+            exec_compatible_with = [
+                "@platforms//os:" + os,
+                "@platforms//cpu:" + cpu,
+            ],
+            toolchain = ":{}_{}_impl".format(os, cpu),
+            toolchain_type = "@rules_rust_wasm_bindgen//:toolchain_type",
+        ),
+    )
+    for os, cpu in [
+        ("linux", "aarch64"),
+        ("linux", "x86_64"),
+        ("macos", "aarch64"),
+    ]
+]

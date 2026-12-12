@@ -4,12 +4,37 @@
 # @rules_rust_wasm_bindgen//3rdparty:wasm_bindgen.
 bazel_dep(name = "rules_rust_wasm_bindgen", version = "0.74.0")
 
-# Our own wasm-bindgen CLI, version-matched to the crate (see the comment in
-# //tools/wasm_bindgen). Registered by the root module, so it is resolved
-# before rules_rust_wasm_bindgen's 0.2.121 default.
-register_toolchains("//tools/wasm_bindgen:wasm_bindgen_toolchain")
+# The wasm-bindgen CLI, as released upstream, at the version of the crate
+# (WASM_BINDGEN_VERSION in //bazel:crates.MODULE.bazel): one archive per
+# machine that builds. rules_rust_wasm_bindgen's own CLI is an older
+# version, and compiled from source. Registered by the root module, so
+# these are resolved before it.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+WASM_BINDGEN_CLI_VERSION = "0.2.129"
+
+# Repository: (release triple, sha256). //tools/wasm_bindgen names these.
+WASM_BINDGEN_CLI = {
+    "wasm_bindgen_cli_macos_aarch64": ("aarch64-apple-darwin", "81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1"),
+    "wasm_bindgen_cli_linux_aarch64": ("aarch64-unknown-linux-musl", "2ed4351c35dd9440308bbb02767d47ea278efe851a52465300f3c94f5b6c2a87"),
+    "wasm_bindgen_cli_linux_x86_64": ("x86_64-unknown-linux-musl", "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e"),
+}
+
+[
+    http_archive(
+        name = name,
+        build_file_content = """exports_files(["wasm-bindgen"])""",
+        sha256 = sha256,
+        strip_prefix = "wasm-bindgen-{}-{}".format(WASM_BINDGEN_CLI_VERSION, triple),
+        url = "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/{0}/wasm-bindgen-{0}-{1}.tar.gz".format(WASM_BINDGEN_CLI_VERSION, triple),
+    )
+    for name, (triple, sha256) in WASM_BINDGEN_CLI.items()
+]
+
+register_toolchains("//tools/wasm_bindgen:all")
 
 bazel_dep(name = "bazel_lib", version = "3.7.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.0")
 bazel_dep(name = "aspect_rules_js", version = "3.5.2")
 bazel_dep(name = "aspect_rules_ts", version = "3.10.1")
 bazel_dep(name = "aspect_rules_esbuild", version = "0.27.1")

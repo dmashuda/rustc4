@@ -9,7 +9,8 @@ The build uses Bazel. Install
 [Bazelisk](https://github.com/bazelbuild/bazelisk) as `bazel`. It reads
 `.bazelversion` and downloads that Bazel, and the build downloads its own
 Rust, C++ and Node toolchains. Linux needs nothing else. macOS also needs
-Xcode, for linking. Development happens on macOS and CI runs on Linux.
+Xcode, for linking, and Apple silicon: an Intel Mac cannot build this.
+Development happens on macOS and CI runs on Linux.
 
 The first build downloads and compiles the toolchains, which takes a while.
 Later builds are fast.
