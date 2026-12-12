@@ -9,3 +9,5 @@ user.bazelrc
 node_modules/
 /dist/
 /out/
+# The empty file `serve --review` and `mcp` take turns by: docs/review.md.
+*review.json.lock
