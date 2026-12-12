@@ -1,0 +1,11 @@
+{
+  "data": [
+    { "parent": "storefront", "child": "shop-api", "callCount": 48211 },
+    { "parent": "shop-api", "child": "shop-postgres", "callCount": 131904 },
+    { "parent": "shop-api", "child": "card-gateway", "callCount": 2210 },
+    { "parent": "shop-api", "child": "fulfilment", "callCount": 2198 },
+    { "parent": "shop-api", "child": "notifications", "callCount": 2198 },
+    { "parent": "notifications", "child": "mail-relay", "callCount": 4391 },
+    { "parent": "fulfilment", "child": "card-gateway", "callCount": 87 }
+  ]
+}

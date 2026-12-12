@@ -1,0 +1,200 @@
+// A small online shop: the example the playground opens with.
+
+specification {
+  element actor {
+    style {
+      shape person
+      color green
+    }
+  }
+  element system
+  element external {
+    style { color muted }
+  }
+  element app
+  element service
+  element database {
+    style { shape storage }
+  }
+  element queue {
+    style { shape queue }
+  }
+
+  relationship async {
+    line dotted
+    head open
+  }
+
+  // Where things run: the kinds of node in the deployment model.
+  deploymentNode environment
+  deploymentNode region {
+    notation 'Region'
+  }
+  deploymentNode cluster {
+    notation 'Kubernetes cluster'
+    technology 'Kubernetes'
+    style { color indigo }
+  }
+  deploymentNode host
+
+  tag next
+}
+
+model {
+  customer = actor 'Customer' 'Browses the catalogue and places orders'
+  staff = actor 'Warehouse staff' 'Picks and packs what was ordered'
+
+  shop = system 'Shop' 'Sells things online' {
+    web = app 'Storefront' 'What a customer sees' 'TypeScript, React' {
+      style { shape browser }
+    }
+    mobile = app 'Mobile app' 'The storefront in a pocket' 'Swift, Kotlin' {
+      style { shape mobile }
+    }
+    api = service 'API' 'One front door for every client' 'Rust' {
+      catalogue = service 'Catalogue' 'What is for sale, and for how much'
+      orders = service 'Orders' 'Takes an order from basket to doorstep'
+      accounts = service 'Accounts' 'Who is who'
+
+      orders -> catalogue 'checks prices'
+      orders -> accounts 'checks the customer'
+    }
+    db = database 'Database' 'Products, customers, orders' 'PostgreSQL'
+    events = queue 'Order events' 'Everything that happens to an order' 'Kafka'
+    fulfilment = service 'Fulfilment' 'Tells the warehouse what to ship' 'Rust' {
+      #next
+    }
+    notifications = service 'Notifications'
+
+    web -> api 'calls' { technology 'HTTPS, JSON' }
+    mobile -> api 'calls' { technology 'HTTPS, JSON' }
+    api.catalogue -> db 'reads'
+    api.orders -> db 'reads and writes'
+    api.accounts -> db 'reads and writes'
+    api.orders -[async]-> events 'publishes'
+    events -[async]-> fulfilment 'delivers'
+    events -[async]-> notifications 'delivers'
+  }
+
+  payments = external 'Payment provider' 'Takes card payments'
+  mail = external 'Email service' 'Sends receipts and shipping updates'
+
+  customer -> shop.web 'shops with'
+  customer -> shop.mobile 'shops with'
+  // From this line, wherever it is drawn, to the view that says how.
+  shop.api.orders -> payments 'charges cards through' {
+    technology 'HTTPS'
+    navigateTo checkout
+  }
+  shop.notifications -> mail 'sends updates through'
+  shop.fulfilment -> payments
+  shop.fulfilment -> staff 'sends pick lists to'
+  mail -> customer 'emails'
+}
+
+// Where it all runs. An element is deployed with `instanceOf`; what the
+// model says goes on between elements goes on between their instances.
+deployment {
+  environment prod 'Production' {
+    edge = host 'CDN' 'Close to every customer' {
+      instanceOf shop.web
+    }
+    region eu 'Europe' {
+      cluster k8s 'Services' {
+        instanceOf shop.api
+        instanceOf shop.fulfilment
+      }
+      brokers = host 'Brokers' {
+        instanceOf shop.events
+      }
+      primary = instanceOf shop.db 'Primary database'
+    }
+    region us 'United States' {
+      cluster k8s 'Services' {
+        instanceOf shop.api
+      }
+      replica = instanceOf shop.db 'Read replica' {
+        description 'A copy to read from, a moment behind'
+      }
+    }
+
+    // Only the deployment has this: the model has one database.
+    eu.primary -[async]-> us.replica 'replicates to'
+  }
+}
+
+views {
+  view index {
+    title 'Landscape'
+    description 'The shop and everything around it'
+    // A frame around what is not ours: a group is of the view, not the model.
+    group 'Run by others' {
+      include payments, mail
+    }
+    include *
+  }
+
+  view shop of shop {
+    title 'Inside the shop'
+    include *
+  }
+
+  view api of shop.api {
+    title 'Inside the API'
+    include *
+    autoLayout LeftRight
+  }
+
+  view orders {
+    title 'An order, end to end'
+    include customer, staff, shop, shop.*, shop.api.*, payments, mail
+    exclude shop.api.accounts, shop.api.catalogue
+    style shop.api.orders, shop.events, shop.fulfilment { color indigo }
+  }
+
+  dynamic view checkout {
+    title 'Placing an order'
+    description 'What happens, in order, when a customer presses Buy'
+    customer -> shop.web 'presses Buy'
+    shop.web -> shop.api.orders 'places the order'
+    shop.api.orders -> shop.api.catalogue
+    shop.api.orders -> payments 'charges the card'
+    shop.api.orders <- payments 'approved'
+    parallel {
+      shop.api.orders -> shop.db 'saves the order'
+      shop.api.orders -> shop.events 'publishes "order placed"'
+    }
+    shop.web <- shop.api.orders 'order number'
+    include shop, shop.api
+  }
+
+  dynamic view checkoutSequence {
+    title 'Placing an order, as a sequence'
+    variant sequence
+    customer -> shop.web 'presses Buy'
+    shop.web -> shop.api.orders 'places the order'
+    shop.api.orders -> payments 'charges the card'
+    // Blocks of steps: a frame round each, in a sequence.
+    alt {
+      when 'the card is good' {
+        shop.api.orders <- payments 'approved'
+        parallel {
+          shop.api.orders -> shop.db 'saves the order'
+          shop.api.orders -> shop.events 'publishes "order placed"'
+        }
+        shop.web <- shop.api.orders 'order number'
+      }
+      else 'the card is refused' {
+        shop.api.orders <- payments 'refused'
+        shop.web <- shop.api.orders 'says why'
+      }
+    }
+    customer <- shop.web 'shows what happened'
+  }
+
+  deployment view production {
+    title 'Production'
+    description 'Where the shop runs'
+    include prod.**
+  }
+}

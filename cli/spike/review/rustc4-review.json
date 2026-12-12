@@ -1,0 +1,43 @@
+{
+  "threads": [
+    {
+      "id": 1,
+      "view": "shop",
+      "on": "node.shop.notifications",
+      "about": "Notifications",
+      "state": "open",
+      "messages": [
+        {
+          "author": "agent",
+          "text": "The traces have a service `notifications` that nothing in the model said it was: 2,198 calls to it from `shop-api`, and 4,391 from it to `mail-relay`. I added it, fed by [[shop.events]] as [[shop.fulfilment]] is. Is that how it hears of an order, and what should its box say?"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "view": "shop",
+      "on": "edge.shop.fulfilment->payments",
+      "about": "Fulfilment → Payment provider",
+      "state": "open",
+      "messages": [
+        {
+          "author": "agent",
+          "text": "87 calls from `fulfilment` to `card-gateway`, and the model had no line for them. I drew one, with no title. What are they for?"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "view": "shop",
+      "on": "edge.shop.notifications->mail",
+      "about": "Notifications → Email service",
+      "state": "open",
+      "messages": [
+        {
+          "author": "agent",
+          "text": "The traces know `fulfilment` and `mail-relay` and saw no call between them; `notifications` made 4,391. So I took 'sends updates through' from [[shop.fulfilment]] and gave it to [[shop.notifications]]. Is that right?"
+        }
+      ]
+    }
+  ]
+}
