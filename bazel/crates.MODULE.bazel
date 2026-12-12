@@ -1,10 +1,7 @@
-"""Third-party crates (crate_universe, no Cargo.toml: the specs live here).
+"""Third-party crates (crate_universe, no Cargo.toml: the specs live here)."""
 
-Two repos, so the wasm-bindgen CLI's dependencies never get feature-unified
-into what ships.
-"""
-
-# Must match the CLI built in //tools/wasm_bindgen.
+# Must match the wasm-bindgen CLI (//bazel:web.MODULE.bazel), version for
+# version: the two agree on how JS and wasm talk.
 WASM_BINDGEN_VERSION = "=0.2.129"
 
 CRATE_TRIPLES = [
@@ -56,27 +53,4 @@ crate.from_specs(
     supported_platform_triples = CRATE_TRIPLES,
 )
 
-# Build-time tools (run on the exec platform only).
-# default_features = False drops rustls, whose `ring` dependency does not
-# build under crate_universe. The CLI only needs TLS to download webdrivers.
-crate.spec(
-    default_features = False,
-    package = "wasm-bindgen-cli",
-    repositories = ["tool_crates"],
-    version = WASM_BINDGEN_VERSION,
-)
-crate.annotation(
-    crate = "wasm-bindgen-cli",
-    gen_binaries = ["wasm-bindgen"],
-    repositories = ["tool_crates"],
-)
-crate.from_specs(
-    name = "tool_crates",
-    supported_platform_triples = [
-        "aarch64-apple-darwin",
-        "x86_64-apple-darwin",
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-    ],
-)
-use_repo(crate, "crates", "tool_crates")
+use_repo(crate, "crates")
