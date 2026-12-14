@@ -812,3 +812,45 @@ deployment {
     assert_eq!(ws.model.element("x.y").unwrap().technology, "Go");
     assert_eq!(ws.model.relations[0].description.as_str(), "Calls *it*.");
 }
+
+#[test]
+fn kinds_agree_on_what_they_give_and_an_instance_is_extended_as_written() {
+    let ws = load(&[
+        Source {
+            name: "a.c4".into(),
+            text: "specification {
+  element service {
+    description 'A service, as one repository puts it'
+    metadata { tier 'gold' }
+  }
+  deploymentNode vm
+}
+model {
+  api = service 'API' { summary 'From the element'; description 'The element' }
+}
+deployment {
+  vm prod { api = instanceOf api }
+  extend prod.api {
+    description 'From the extend'
+    metadata { tier 'silver' }
+  }
+}"
+            .into(),
+        },
+        // Another repository says what the kind is in other words: that is
+        // no disagreement about what its elements are given.
+        Source {
+            name: "b.c4".into(),
+            text: "specification {
+  element service { metadata { tier 'gold' } }
+}"
+            .into(),
+        },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    let api = &ws.model.deployment.elements[ws.model.deployment.index_of("prod.api").unwrap()];
+    // Said instead of the element's summary too, as an instance's own is.
+    assert_eq!((api.description.as_str(), api.summary.as_str()), ("From the extend", ""));
+    let pairs: Vec<String> = api.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["tier=silver"]);
+}

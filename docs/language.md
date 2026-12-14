@@ -186,7 +186,9 @@ model {
 }
 ```
 
-An `extend` can be in any file, before or after what it extends. An
+An `extend` can be in any file, before or after what it extends, if that
+is written out as an element; one added inside another `extend` can be
+extended only after it. An
 element can be given more children, tags, metadata and links; a key of
 metadata it gives replaces its kind's. A
 relationship, identified by its ends, kind and title, can be given more

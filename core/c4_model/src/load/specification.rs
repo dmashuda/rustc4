@@ -119,11 +119,17 @@ impl Builder<'_> {
         // one file is fine: repositories gathered into one
         // model each carry the specification they were
         // checked against. Two that disagree is a problem.
-        // Its description says what the kind is, and is not given to its
-        // elements: a file it is kept in is not read.
+        // Only what it gives its elements is compared, and kept: its
+        // title, description and summary say what the kind is, and are
+        // not given to them (a file its description is kept in is not
+        // read).
         let spec = KindSpec {
             style: resolved,
-            words: def.words.clone(),
+            words: Words {
+                technology: def.words.technology.clone(),
+                notation: def.words.notation.clone(),
+                ..Words::default()
+            },
             tags: def.tags.clone(),
             links: links(&def.links).collect(),
             metadata: def.metadata.clone(),

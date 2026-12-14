@@ -60,8 +60,10 @@ impl Builder<'_> {
                 }
                 ModelItem::Extend { target, more } => match self.resolve(target, scope) {
                     Some(i) => {
-                        let kind = self.model.tree(scope.tree).elements[i].kind.clone();
-                        let kind_metadata = self.specs(scope.tree).get(&kind).map(|k| k.metadata.clone());
+                        // An instance's kind is its element's, of the elements.
+                        let el = &self.model.tree(scope.tree).elements[i];
+                        let kinds = if el.instance_of.is_some() { TreeKind::Logical } else { scope.tree };
+                        let kind_metadata = self.specs(kinds).get(&el.kind).map(|k| k.metadata.clone());
                         let el = &mut self.model.tree_mut(scope.tree).elements[i];
                         add_tags(&mut el.tags, &more.tags);
                         extend_metadata(
@@ -114,11 +116,10 @@ impl Builder<'_> {
                 self.already(one.span, what, key);
                 continue;
             }
-            let element = &mut self.model.tree_mut(tree).elements[index];
             match key {
-                "description" => element.description = tidy_text(Some(&value)),
-                "summary" => element.summary = tidy_text(Some(&value)),
-                _ => element.technology = tidy(&value),
+                "description" => self.describe(tree, index, &value),
+                "summary" => self.model.tree_mut(tree).elements[index].summary = tidy_text(Some(&value)),
+                _ => self.model.tree_mut(tree).elements[index].technology = tidy(&value),
             }
         }
         // A description kept in a file, as one written out.
@@ -126,8 +127,21 @@ impl Builder<'_> {
             if !self.said.insert((owner, index, "description")) {
                 self.already(*span, what, "description");
             } else if let Some(text) = self.description_file(path, *span) {
-                self.model.tree_mut(tree).elements[index].description = tidy_text(Some(&text));
+                self.describe(tree, index, &text);
             }
+        }
+    }
+
+    /// Gives what is at `index` the description an extend says. An
+    /// instance's own description is said instead of its element's
+    /// summary too, unless it says a summary itself, as where it is written.
+    fn describe(&mut self, tree: TreeKind, index: usize, text: &Text) {
+        let owner = Owner::Element(tree);
+        let own_summary = self.said.contains(&(owner, index, "summary"));
+        let element = &mut self.model.tree_mut(tree).elements[index];
+        element.description = tidy_text(Some(text));
+        if element.instance_of.is_some() && !own_summary {
+            element.summary = Text::default();
         }
     }
 
