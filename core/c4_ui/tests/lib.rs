@@ -405,6 +405,11 @@ fn a_step_of_a_dynamic_view_says_which_it_is() {
     assert_eq!(details.subtitle, "Step 4");
     assert_eq!(said(&details.description), "charges the card");
     assert_eq!(details.sections[0].title, "Relationships");
+    assert_eq!(details.sections[1].title, "Metadata");
+    assert_eq!(
+        (details.sections[1].rows[0].text.as_str(), details.sections[1].rows[0].detail.as_str()),
+        ("timeout", "30s")
+    );
     // Nothing in the model goes from the provider back to the shop.
     let details = ui.tap("edge.payments->shop.api.orders#5").details.expect("details");
     assert_eq!(details.sections.len(), 1);

@@ -1112,9 +1112,8 @@ impl Parser {
                             p.style_block(&mut step.style)
                         }
                         "metadata" if *p.peek_at(1) == Tok::LBrace => {
-                            p.warn_here("'metadata' on a step is not supported yet; it is ignored.");
                             p.next();
-                            p.skip_block()
+                            p.metadata_block(&mut step.metadata)
                         }
                         "title" | "description" | "technology" | "notes" | "notation" => {
                             p.next();

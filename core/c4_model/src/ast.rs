@@ -375,6 +375,7 @@ pub struct StepDef {
     pub title: Option<String>,
     pub technology: Option<String>,
     pub notes: Option<Text>,
+    pub metadata: Vec<(String, String)>,
     pub style: StyleProps,
 }
 

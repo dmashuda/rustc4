@@ -634,7 +634,6 @@ views {
             "14:'diff' blocks are not supported yet; this one is ignored.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
-            "25:'metadata' on a step is not supported yet; it is ignored.",
         ]
     );
     // And what could be drawn is: every step of every block, in order.
@@ -642,6 +641,9 @@ views {
     let steps = ws.model.compute_view("d").unwrap();
     let said: Vec<&str> = steps.edges.iter().map(|e| e.step.as_str()).collect();
     assert_eq!(said, ["1", "2", "3", "4", "5", "6", "7"]);
+    // A step's metadata is its own.
+    assert_eq!(steps.edges[0].metadata, [("k".to_string(), "v".to_string())]);
+    assert!(steps.edges[1].metadata.is_empty());
 }
 
 #[test]

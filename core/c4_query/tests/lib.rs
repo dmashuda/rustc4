@@ -190,4 +190,9 @@ fn a_step_says_which_blocks_it_is_in() {
     assert!(text.contains("\n- 4. payments -> shop.api.orders: approved {alt the card is good}\n"), "{text}");
     assert!(text.contains(": saves the order {alt the card is good > parallel}\n"), "{text}");
     assert!(text.contains(": refused {alt else the card is refused}\n"), "{text}");
+    let text = view(&shop(), "checkout").unwrap();
+    assert!(
+        text.contains("\n- 4. shop.api.orders -> payments: charges the card [HTTPS] (metadata: timeout=30s)"),
+        "{text}"
+    );
 }

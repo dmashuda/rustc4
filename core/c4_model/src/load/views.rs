@@ -369,6 +369,7 @@ impl Builder<'_> {
             title,
             technology,
             notes: tidy_text(def.notes.as_ref()),
+            metadata: def.metadata.clone(),
             notation,
             style,
             navigate_to,

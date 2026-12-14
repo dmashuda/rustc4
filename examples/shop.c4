@@ -156,7 +156,9 @@ views {
     customer -> shop.web 'presses Buy'
     shop.web -> shop.api.orders 'places the order'
     shop.api.orders -> shop.api.catalogue
-    shop.api.orders -> payments 'charges the card'
+    shop.api.orders -> payments 'charges the card' {
+      metadata { timeout '30s' }
+    }
     shop.api.orders <- payments 'approved'
     parallel {
       shop.api.orders -> shop.db 'saves the order'

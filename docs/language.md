@@ -352,7 +352,8 @@ views {
 By default the steps are drawn as numbered lines on a diagram. Add
 `variant sequence` to draw a sequence diagram instead.
 
-A step can have `notes` and its own `navigateTo`. A step of a kind is
+A step can have `notes`, `metadata` (shown in the viewer's panel when the
+step is selected) and its own `navigateTo`. A step of a kind is
 written `a -[async]-> b` or `a .async b`.
 
 Steps can be grouped into blocks. In a sequence diagram each block is drawn
@@ -545,7 +546,6 @@ Views:
 - a third distance in `autoLayout`, between a box and what is around it
 - `order` (views are listed in the order they are written)
 - `multiple`, `size`, `padding` and `textSize` on a `group`
-- `metadata` on a step of a dynamic view
 
 Styles:
 

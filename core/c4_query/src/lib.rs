@@ -274,6 +274,11 @@ pub fn search(model: &Model, query: &str, kind: Option<&str>, tag: Option<&str>,
 
 // ---------------------------------------------------------------- element --
 
+/// Metadata in a line: `key=value, key=value`.
+fn pairs(metadata: &[(String, String)]) -> String {
+    metadata.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")
+}
+
 /// Links in a line: each its title and where it goes, or only where.
 fn links(links: &[(String, String)]) -> String {
     links
@@ -301,7 +306,7 @@ pub fn element(model: &Model, asked: &str) -> Result<String, String> {
     line("Written in", el.origin.to_string());
     line("Inside", el.parent.map(|p| name(model, p)).unwrap_or_default());
     line("Links", links(&el.links));
-    line("Metadata", el.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "));
+    line("Metadata", pairs(&el.metadata));
     // Where the deployment model puts it: each instance, by its full name.
     line(
         "Deployed as",
@@ -631,6 +636,9 @@ fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge
     }
     if !edge.notes.is_empty() {
         line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
+    }
+    if !edge.metadata.is_empty() {
+        line.push_str(&format!(" (metadata: {})", pairs(&edge.metadata)));
     }
     if let Some(more) = &edge.navigate_to {
         line.push_str(&format!(" (more: view {more})"));

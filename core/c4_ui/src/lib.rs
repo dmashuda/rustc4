@@ -791,8 +791,7 @@ impl C4Ui {
             sections.push(Section { title: "Also in".into(), rows: in_views });
         }
         if !el.metadata.is_empty() {
-            let rows = el.metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect();
-            sections.push(Section { title: "Metadata".into(), rows });
+            sections.push(metadata_section(&el.metadata));
         }
         Some(Details {
             title: el.title.clone(),
@@ -862,6 +861,9 @@ impl C4Ui {
         if !rows.is_empty() || edge.step.is_empty() {
             sections.push(Section { title: "Relationships".into(), rows });
         }
+        if !edge.metadata.is_empty() {
+            sections.push(metadata_section(&edge.metadata));
+        }
         let actions = edge
             .navigate_to
             .as_deref()
@@ -885,6 +887,14 @@ impl C4Ui {
             discussion: None,
             close: Item::new("details.close", "Close"),
         })
+    }
+}
+
+/// A row for each key of something's metadata, with its value.
+fn metadata_section(metadata: &[(String, String)]) -> Section {
+    Section {
+        title: "Metadata".into(),
+        rows: metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect(),
     }
 }
 
