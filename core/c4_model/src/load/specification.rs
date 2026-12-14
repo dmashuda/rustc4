@@ -74,7 +74,8 @@ impl Builder<'_> {
 
     /// The color a tag is shown in: one named, or one written out.
     fn tag_color(&mut self, name: &str, value: &str, span: Span) {
-        let color = if value.starts_with('#') || value.starts_with("rgb") {
+        // As `color_value` leaves one written out: `#f00`, `rgb(255,0,0)`.
+        let color = if value.starts_with('#') || value.starts_with("rgb(") || value.starts_with("rgba(") {
             match parse_color(value) {
                 Some((hex, solid)) => {
                     if !solid {

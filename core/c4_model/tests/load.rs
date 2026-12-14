@@ -481,7 +481,7 @@ fn said(ws: &Workspace) -> Vec<String> {
 }
 
 #[test]
-fn a_kind_gives_every_one_of_its_kind_what_it_says() {
+fn a_kind_gives_every_one_of_its_kind_its_technology_links_and_metadata() {
     let ws = load(&[
         Source {
             name: "m.c4".into(),
@@ -489,6 +489,7 @@ fn a_kind_gives_every_one_of_its_kind_what_it_says() {
   element system {
     title 'A system'
     descriptionFile ./kind.md
+    technology 'Rust'
     link https://example.com/systems 'All systems'
     metadata { owner 'platform'; tier 'b' }
   }
@@ -516,9 +517,9 @@ model {
     let (a, b) = (ws.model.element("a").unwrap(), ws.model.element("b").unwrap());
     // What it says of itself is its own...
     assert_eq!((a.title.as_str(), a.description.as_str()), ("A", "Its own"));
-    // ...and where it says nothing, its kind speaks.
-    assert_eq!((b.title.as_str(), b.description.as_str()), ("A system", "A *system*."));
-    assert!(b.description.is_markdown());
+    // ...and its kind's title and description say what the kind is, not
+    // what each of its kind is: its technology is theirs.
+    assert_eq!((b.title.as_str(), b.description.as_str(), b.technology.as_str()), ("b", "", "Rust"));
     // Links are both, the kind's first; a key of metadata its own replaces the kind's.
     let urls: Vec<&str> = b.links.iter().map(|(url, _)| url.as_str()).collect();
     assert_eq!(urls, ["https://example.com/systems", "https://example.com/b"]);
@@ -608,6 +609,7 @@ views {
     assert_eq!(
         said(&ws),
         [
+            "17:Notes on a box or a line in a view are not supported yet; they are not shown. A step's notes are.",
             "19:A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
             "25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",
         ]
@@ -644,4 +646,63 @@ fn a_tag_can_be_given_a_color() {
     assert_eq!(messages.len(), 2, "{messages:#?}");
     assert!(messages[0].starts_with("8:Unknown color 'nope'."), "{messages:#?}");
     assert_eq!(messages[1], "9:A tag is given only a color: found 'shape'.");
+}
+
+#[test]
+fn what_a_kind_says_is_not_said_by_its_own_and_an_extend_changes_all_or_nothing() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  element service { technology 'Rust' }
+  relationship calls { technology 'HTTP' }
+}
+model {
+  a = service 'A' '' 'Rust'
+  b = service 'B'
+  a -> b 'reads'
+  a -> b 'writes' '' 'AMQP'
+  a -[calls]-> b
+  extend a { technology 'Go' }
+  extend b { technology 'Go' }
+  extend b { technology 'Java' }
+  extend a -> b { technology 'gRPC' }
+  extend a -[calls]-> b { technology 'gRPC' }
+}"
+        .into(),
+    }]);
+    let already = |line: u32, what: &str| {
+        format!(
+            "{line}:The {what} already has a technology: an extend can set it only when it is missing. Change it where it is written."
+        )
+    };
+    assert_eq!(
+        said(&ws),
+        [
+            // It says Rust itself, as its kind does.
+            already(11, "element"),
+            // Another extend said it first.
+            already(13, "element"),
+            // One of the two says it: neither is changed.
+            already(14, "relationship"),
+        ]
+    );
+    let tech = |fqn: &str| ws.model.element(fqn).unwrap().technology.clone();
+    assert_eq!((tech("a"), tech("b")), ("Rust".to_string(), "Go".to_string()));
+    let techs: Vec<&str> = ws.model.relations.iter().map(|r| r.technology.as_str()).collect();
+    // What a kind gives is not said by the relationship: an extend may change it.
+    assert_eq!(techs, ["", "AMQP", "gRPC"]);
+}
+
+#[test]
+fn a_color_named_like_rgb_is_a_name() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  color rgbGreen #00ff00
+  tag ok { color rgbGreen }
+}"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    assert_eq!(ws.model.tag_colors["ok"], "rgbGreen");
 }

@@ -1,12 +1,14 @@
 //! The two trees: the elements of `model { }` and the nodes and instances
 //! of `deployment { }`, with their relationships, built by the same code.
 
-use crate::ast::{self, ElementDef, ModelItem, Ref};
+use crate::ast::{self, ElementDef, ModelItem, Ref, Words};
+
+use super::extend::Owner;
 use crate::model::{Element, Relation};
 use crate::style::Arrow;
 
 use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy};
-use crate::text::tidy_text;
+use crate::text::{Text, tidy_text};
 
 impl Builder<'_> {
     /// Both trees, each from every file.
@@ -134,15 +136,19 @@ impl Builder<'_> {
         metadata.retain(|(key, _)| !def.metadata.iter().any(|(own, _)| own == key));
         metadata.extend(def.metadata.iter().cloned());
         self.element_patch(&def.style).apply(&mut style);
-        // Its own description, from its file if it is kept in one, and
-        // only then its kind's.
+        // Its own description, from its file if it is kept in one. Of its
+        // kind's words, only its technology and notation are said of it.
         let mut own = def.words.clone();
         if own.description.is_none()
             && let Some((path, span)) = &def.description_file
         {
             own.description = self.description_file(path, *span);
         }
-        words = own.over(&words);
+        let owner = Owner::Element(tree);
+        let at = self.model.tree(tree).elements.len();
+        self.said_by(owner, at, &own);
+        words =
+            own.over(&Words { technology: words.technology, notation: words.notation, ..Words::default() });
         let index = self.add(
             tree,
             def,
@@ -229,6 +235,13 @@ impl Builder<'_> {
         // A name of its own is one more name; `instanceOf a.b` alone is
         // named where the element is, which already means the element.
         let named = of.spans.last() != Some(&def.span);
+        // What it says itself; what the element says is not its own.
+        let mut own = def.words.clone();
+        if def.description_file.is_some() {
+            own.description.get_or_insert_with(Text::default);
+        }
+        let at = self.model.deployment.elements.len();
+        self.said_by(Owner::Element(TreeKind::Deployment), at, &own);
         let instance = Element {
             fqn,
             name: def.name.clone(),
@@ -397,6 +410,8 @@ impl Builder<'_> {
                     {
                         own.description = self.description_file(path, *span);
                     }
+                    let at = self.model.tree(scope.tree).relations.len();
+                    self.said_by(Owner::Relation(scope.tree), at, &own);
                     let words = own.over(&kind_words);
                     self.relation_patch(&def.style).apply(&mut style);
                     let navigate_to = self.goes_to(&def.style);

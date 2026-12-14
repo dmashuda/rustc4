@@ -74,14 +74,14 @@ specification {
 
 | Statement | Meaning |
 | --- | --- |
-| `element <kind> { }` | A kind of element. Its `style`, `title`, `description` (or `descriptionFile`), `summary`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind |
+| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color (a theme color, one declared here, or `#hex`), which the viewer's panel shows it in |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
 
 What an element or relationship says itself is said instead of what its
-kind says. Tags and links are both, the kind's first. Metadata is both too,
+kind gives it. Tags and links are both, the kind's first. Metadata is both too,
 except that a key the element gives replaces the kind's.
 
 A kind's `notation` is the text its entry gets in the
@@ -191,9 +191,11 @@ relationship, identified by its ends, kind and title, can be given more
 tags, metadata and links.
 
 An `extend` can also give a `description`, `summary` or `technology` (a
-relationship: a `description` or `technology`) to something that has none
-of its own. Giving one it already has is an error, and so is a `title`:
-an extend never changes what a thing is called.
+relationship: a `description` or `technology`) to something that does not
+say one itself; what its kind gives it does not count. Giving one it says,
+or one another extend gave, is an error, and so is a `title`: an extend
+never changes what a thing is called. An extend that names several
+relationships changes none of them if any says the word already.
 
 ## views
 
@@ -546,6 +548,7 @@ Views:
 
 - manual layout, and `ortho` line routing (lines are drawn as curves)
 - a third distance in `autoLayout`, between a box and what is around it
+- `notes` on a box or a line in `with { }` (a step's notes are shown)
 - `order` (views are listed in the order they are written)
 - `multiple`, `size`, `padding` and `textSize` on a `group`
 

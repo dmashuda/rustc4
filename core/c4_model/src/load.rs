@@ -2,7 +2,7 @@
 //! part of it works on. What is read from the specification, the two
 //! trees, how things look and the views each have a file beside this one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Ref};
 use crate::lexer::Span;
@@ -52,6 +52,9 @@ struct Builder<'a> {
     /// Every `navigateTo` of a relationship or a step, and where it is
     /// written: checked once every view is known.
     goes_to: Vec<(String, Span)>,
+    /// Which words each element, node and relationship says itself, or an
+    /// `extend` of it said: an extend may give only those not said.
+    said: BTreeSet<(extend::Owner, usize, &'static str)>,
 }
 
 /// Reads every source into one model. A source named as an image (`.svg`,
@@ -69,6 +72,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         references: Vec::new(),
         wanted: Vec::new(),
         goes_to: Vec::new(),
+        said: BTreeSet::new(),
     };
     let files = b.parse();
     b.colors(&files);
