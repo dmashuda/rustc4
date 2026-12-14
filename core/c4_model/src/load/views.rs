@@ -151,10 +151,16 @@ impl Builder<'_> {
             fragment.sections.retain(|s| s.first < s.end);
         }
         fragments.retain(|f| !f.sections.is_empty());
+        let mut description = def.description.clone();
+        if description.is_none()
+            && let Some((path, span)) = &def.description_file
+        {
+            description = self.description_file(path, *span);
+        }
         self.model.views.push(View {
             id,
             title,
-            description: tidy_text(def.description.as_ref()),
+            description: tidy_text(description.as_ref()),
             of,
             origin: Some(self.origin(def.span, def.end)),
             shared: Vec::new(),
@@ -334,10 +340,10 @@ impl Builder<'_> {
             match self.rel_kinds.get(kind) {
                 Some(spec) => {
                     style = spec.style.clone();
-                    if let Some(t) = &spec.technology {
+                    if let Some(t) = &spec.words.technology {
                         technology = t.clone();
                     }
-                    notation = spec.notation.clone().unwrap_or_default();
+                    notation = spec.words.notation.clone().unwrap_or_default();
                 }
                 None => self.error(
                     def.span,
@@ -397,6 +403,14 @@ impl Builder<'_> {
                     self.warn(
                         *span,
                         "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
+                    );
+                }
+                for (key, _, span) in
+                    style.0.iter().filter(|(key, ..)| ["size", "padding", "textSize"].contains(&key.as_str()))
+                {
+                    self.warn(
+                        *span,
+                        format!("'{key}' on a group is not supported yet; its frame is drawn the same size as any other."),
                     );
                 }
                 let style = self.element_patch(style);

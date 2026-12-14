@@ -288,12 +288,15 @@ impl Parser {
                             return p.style_block(&mut kind.style);
                         }
                         if p.is_word("link") && matches!(p.peek_at(1), Tok::Raw(_) | Tok::Str(_)) {
-                            p.warn_here(
-                                "A link on a kind is not supported yet; give it to the elements themselves.",
-                            );
+                            kind.links.push(p.link()?);
+                            return Ok(());
+                        }
+                        if p.is_word("metadata") && *p.peek_at(1) == Tok::LBrace {
                             p.next();
-                            p.next();
-                            p.opt_string();
+                            return p.metadata_block(&mut kind.metadata);
+                        }
+                        if p.is_word("descriptionFile") {
+                            kind.description_file = Some(p.description_file()?);
                             return Ok(());
                         }
                         if p.at_words() {
@@ -379,6 +382,14 @@ impl Parser {
             self.eat(&Tok::Comma);
             words.technology = self.opt_string();
         }
+    }
+
+    /// From the word `descriptionFile`: the path, and where it is written.
+    fn description_file(&mut self) -> Res<(String, Span)> {
+        self.next();
+        self.eat(&Tok::Colon);
+        let at = self.span();
+        Ok((self.value()?, at))
     }
 
     /// From the word `link`: where it goes, and what it is called.
@@ -570,6 +581,12 @@ impl Parser {
     ) -> Res<ElementDef> {
         let mut el = ElementDef { name, kind, span, kind_span, instance_of, ..Default::default() };
         self.words_in_order(&mut el.words);
+        // A fourth string is tags, as Structurizr writes them: LikeC4
+        // reads it and ignores it, and so does this.
+        if el.words.technology.is_some() {
+            self.eat(&Tok::Comma);
+            self.opt_string();
+        }
         if *self.peek() == Tok::LBrace {
             self.block(|p| p.element_item(&mut el))?;
         }
@@ -588,6 +605,7 @@ impl Parser {
                 || (after == Tok::Colon && matches!(self.peek_at(2), Tok::Str(_)));
             // An element may be called `title`: a property has its string.
             if self.at_words() && prop_value {
+                el.said.push((word.clone(), self.span()));
                 return self.words_prop(&mut el.words);
             }
             match (word.as_str(), &after) {
@@ -601,9 +619,7 @@ impl Parser {
                 }
                 // The description, kept in a file of its own.
                 ("descriptionFile", Tok::Raw(_) | Tok::Str(_)) => {
-                    self.next();
-                    let at = self.span();
-                    el.description_file = Some((self.value()?, at));
+                    el.description_file = Some(self.description_file()?);
                     return Ok(());
                 }
                 ("link", Tok::Raw(_) | Tok::Str(_)) => {
@@ -659,6 +675,7 @@ impl Parser {
         let target = self.reference()?;
         let mut rel = RelationDef { source, target, kind, span, both, ..Default::default() };
         self.words_in_order(&mut rel.words);
+        rel.named = rel.words.title.clone();
         self.tags(&mut rel.tags);
         if *self.peek() == Tok::LBrace {
             self.block(|p| {
@@ -683,7 +700,14 @@ impl Parser {
                         rel.links.push(p.link()?);
                         Ok(())
                     }
-                    _ if p.at_words() => p.words_prop(&mut rel.words),
+                    "descriptionFile" => {
+                        rel.description_file = Some(p.description_file()?);
+                        Ok(())
+                    }
+                    _ if p.at_words() => {
+                        rel.said.push((word.clone(), p.span()));
+                        p.words_prop(&mut rel.words)
+                    }
                     // `line dotted`, `color red`, `head diamond`, `navigateTo view`
                     _ => p.style_prop(&mut rel.style),
                 }
@@ -727,6 +751,7 @@ impl Parser {
             block: self.out.view_styles.len() - 1,
             title: None,
             description: None,
+            description_file: None,
             tags: Vec::new(),
             rules: Vec::new(),
             kind: match (deployment, dynamic) {
@@ -782,6 +807,10 @@ impl Parser {
                 } else {
                     view.description = Some(value);
                 }
+            }
+            "descriptionFile" => {
+                self.at -= 1;
+                view.description_file = Some(self.description_file()?);
             }
             "link" => {
                 self.warn(span, "A link on a view is not supported yet; it is not shown anywhere.");
@@ -881,9 +910,9 @@ impl Parser {
             return self
                 .fail(at, format!("Unknown direction '{dir}': use {}.", any_of(Direction::NAMES, "")));
         };
-        // Then, if it says: how far apart rows are, and how far
-        // apart the boxes in a row.
-        let mut gaps = [None, None];
+        // Then, if it says: how far apart rows are, how far apart the
+        // boxes in a row, and how far a box is from what is around it.
+        let mut gaps = [None, None, None];
         for gap in &mut gaps {
             if let Tok::Num(text) = self.peek().clone() {
                 let at = self.span();
@@ -898,6 +927,12 @@ impl Parser {
                     }
                 }
             }
+        }
+        if gaps[2].is_some() {
+            self.warn(
+                self.tokens[self.at - 1].span,
+                "A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
+            );
         }
         // Lines here are always curves.
         if self.is_word("ortho") {
@@ -936,7 +971,7 @@ impl Parser {
                     p.eat(&Tok::Colon);
                     title = Some(p.string("a string")?);
                 }
-                "color" | "border" | "opacity" | "multiple" => {
+                "color" | "border" | "opacity" | "multiple" | "size" | "padding" | "textSize" => {
                     p.eat(&Tok::Colon);
                     style.0.push((word, p.value()?, at));
                 }
@@ -1044,6 +1079,8 @@ impl Parser {
                     self.expect(Tok::ArrowClose)?;
                     (Some(kind), false)
                 }
+                // `a .uses b`
+                Tok::Dot => (Some(self.ident("a relationship kind")?), false),
                 _ => {
                     self.at -= 1;
                     return self.unexpected("'->' or '<-'");
@@ -1097,7 +1134,8 @@ impl Parser {
                 })?;
             }
             out.push(step);
-            if !matches!(self.peek(), Tok::Arrow | Tok::BackArrow | Tok::ArrowOpen) {
+            let dot_kind = *self.peek() == Tok::Dot && self.tokens[self.at].spaced;
+            if !(dot_kind || matches!(self.peek(), Tok::Arrow | Tok::BackArrow | Tok::ArrowOpen)) {
                 return Ok(());
             }
             from = to;

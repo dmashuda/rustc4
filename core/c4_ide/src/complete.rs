@@ -388,7 +388,7 @@ impl Out<'_> {
             }
             Some(Block::KindBody) => {
                 self.words(DESCRIBED, CompletionKind::Property);
-                self.words(&["style", "link"], CompletionKind::Property);
+                self.words(&["style", "link", "metadata", "descriptionFile"], CompletionKind::Property);
             }
             Some(Block::Model) => {
                 self.words(&["extend"], CompletionKind::Keyword);
@@ -419,20 +419,23 @@ impl Out<'_> {
             }
             Some(Block::RelationBody) => {
                 self.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
-                self.words(&["navigateTo", "link", "metadata", "style"], CompletionKind::Property);
+                self.words(
+                    &["navigateTo", "link", "metadata", "style", "descriptionFile"],
+                    CompletionKind::Property,
+                );
                 self.words(&["color", "line", "head", "tail"], CompletionKind::Property);
             }
             Some(Block::Style) => self.words(STYLE, CompletionKind::Property),
             Some(Block::Views) => self.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
             Some(Block::ViewBody | Block::DeploymentViewBody) => {
-                self.words(&["title", "description", "link"], CompletionKind::Property);
+                self.words(&["title", "description", "descriptionFile", "link"], CompletionKind::Property);
                 self.words(
                     &["include", "exclude", "style", "autoLayout", "group", "rank", "global"],
                     CompletionKind::Keyword,
                 );
             }
             Some(Block::DynamicBody) => {
-                self.words(&["title", "description", "link"], CompletionKind::Property);
+                self.words(&["title", "description", "descriptionFile", "link"], CompletionKind::Property);
                 self.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
                 self.words(StepWord::NAMES, CompletionKind::Keyword);
                 self.elements(tree);

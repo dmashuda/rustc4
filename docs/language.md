@@ -74,11 +74,15 @@ specification {
 
 | Statement | Meaning |
 | --- | --- |
-| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags and `notation` apply to every element of the kind |
-| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, `notation`, `title`, `description` and `technology` apply to every relationship of the kind |
+| `element <kind> { }` | A kind of element. Its `style`, `title`, `description` (or `descriptionFile`), `summary`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind |
+| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
+
+What an element or relationship says itself is said instead of what its
+kind says. Tags and links are both, the kind's first. Metadata is both too,
+except that a key the element gives replaces the kind's.
 
 A kind's `notation` is the text its entry gets in the
 [legend](cli.md#legends). A view can override it for the elements it names:
@@ -109,7 +113,8 @@ model {
 ```
 
 An element is `name = kind`, optionally followed by up to three strings:
-its title, description and technology. Elements nest to any depth, and an
+its title, description and technology. A fourth string, tags in
+Structurizr's way, is read and ignored, as LikeC4 does. Elements nest to any depth, and an
 element is referred to by its full name, `shop.api`.
 
 Inside the braces:
@@ -158,6 +163,7 @@ Inside an element, `-> b` is a relationship from that element.
 | `line` | `solid`, `dashed`, `dotted` |
 | `color` | A theme color or one declared in the specification |
 | `head`, `tail` | `normal`, `open`, `vee`, `crow`, `diamond`, `dot`, the hollow `onormal`, `odiamond` and `odot`, or `none` |
+| `descriptionFile ./docs/calls.md` | Read the description from a file, as for an element |
 | `#tag`, `link`, `metadata` | As for an element |
 | `navigateTo <view>` | A view that shows more about this relationship. Double-clicking the line opens it, in every view where the line is drawn |
 
@@ -181,8 +187,13 @@ model {
 ```
 
 An element can be given more children, tags, metadata and links. A
-relationship, identified by its ends and title, can be given more tags,
-metadata and links.
+relationship, identified by its ends, kind and title, can be given more
+tags, metadata and links.
+
+An `extend` can also give a `description`, `summary` or `technology` (a
+relationship: a `description` or `technology`) to something that has none
+of its own. Giving one it already has is an error, and so is a `title`:
+an extend never changes what a thing is called.
 
 ## views
 
@@ -209,7 +220,8 @@ views {
 ```
 
 `view <id> of <element>` scopes the view to an element. `view b extends a`
-starts from everything view `a` contains.
+starts from everything view `a` contains. A view's description can be kept
+in a file: `descriptionFile ./views/index.md`.
 
 Any element with children that has no written view gets a generated one,
 so the viewer can open it. Its id is the element's name with `_` in place
@@ -338,7 +350,8 @@ views {
 By default the steps are drawn as numbered lines on a diagram. Add
 `variant sequence` to draw a sequence diagram instead.
 
-A step can have `notes` and its own `navigateTo`.
+A step can have `notes` and its own `navigateTo`. A step of a kind is
+written `a -[async]-> b` or `a .async b`.
 
 Steps can be grouped into blocks. In a sequence diagram each block is drawn
 as a frame around its steps. In the default variant the steps are shown in
@@ -527,9 +540,10 @@ dropped silently.
 Views:
 
 - manual layout, and `ortho` line routing (lines are drawn as curves)
+- a third distance in `autoLayout`, between a box and what is around it
 - `order` (views are listed in the order they are written)
 - links on a view
-- `multiple` on a `group`
+- `multiple`, `size`, `padding` and `textSize` on a `group`
 - `metadata` on a step of a dynamic view
 
 Styles:
@@ -545,7 +559,6 @@ Model:
 - `diff` blocks
 - `multiple` on a relationship (relationships between the same two boxes
   are drawn as one line)
-- links on a kind
 
 Deployment:
 

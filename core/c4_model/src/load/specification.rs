@@ -3,30 +3,31 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{self, SpecItem};
+use crate::ast::{self, SpecItem, Words};
 use crate::model::Kind;
 use crate::style::{ElementStyle, RelationStyle};
-use crate::text::Text;
 
 use super::look::parse_color;
-use super::{Builder, TreeKind, tidy};
+use super::{Builder, TreeKind, links, tidy};
 
+/// What a kind of element or node gives every one of its kind: each is
+/// theirs unless they say otherwise. Tags, links and metadata are added to
+/// theirs, a key of metadata they give replacing the kind's.
 #[derive(PartialEq)]
 pub(super) struct KindSpec {
     pub(super) style: ElementStyle,
-    pub(super) technology: Option<String>,
-    pub(super) notation: Option<String>,
+    pub(super) words: Words,
     pub(super) tags: Vec<String>,
+    pub(super) links: Vec<(String, String)>,
+    pub(super) metadata: Vec<(String, String)>,
 }
 
 #[derive(PartialEq)]
 pub(super) struct RelKindSpec {
     pub(super) style: RelationStyle,
-    pub(super) title: Option<String>,
-    pub(super) description: Option<Text>,
-    pub(super) technology: Option<String>,
-    pub(super) notation: Option<String>,
+    pub(super) words: Words,
     pub(super) tags: Vec<String>,
+    pub(super) links: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -79,9 +80,10 @@ impl Builder<'_> {
         // checked against. Two that disagree is a problem.
         let spec = KindSpec {
             style: resolved,
-            technology: def.words.technology.clone(),
-            notation: def.words.notation.clone(),
+            words: self.kind_words(def),
             tags: def.tags.clone(),
+            links: links(&def.links).collect(),
+            metadata: def.metadata.clone(),
         };
         let what = tree.noun();
         match self.specs(tree).get(&def.name) {
@@ -115,11 +117,9 @@ impl Builder<'_> {
         }
         let spec = RelKindSpec {
             style: resolved,
-            title: def.words.title.clone(),
-            description: def.words.description.clone(),
-            technology: def.words.technology.clone(),
-            notation: def.words.notation.clone(),
+            words: self.kind_words(def),
             tags: def.tags.clone(),
+            links: links(&def.links).collect(),
         };
         match self.rel_kinds.get(&def.name) {
             Some(known) if *known == spec => {}
@@ -131,6 +131,18 @@ impl Builder<'_> {
                 self.rel_kinds.insert(def.name.clone(), spec);
             }
         }
+    }
+
+    /// What a kind says in words, its description read from its file if
+    /// it is kept in one.
+    fn kind_words(&mut self, def: &ast::KindDef) -> Words {
+        let mut words = def.words.clone();
+        if words.description.is_none()
+            && let Some((path, span)) = &def.description_file
+        {
+            words.description = self.description_file(path, *span);
+        }
+        words
     }
 
     /// What the specification says of each kind of what a tree holds.

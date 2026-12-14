@@ -208,6 +208,8 @@ impl Builder<'_> {
                 "description" | "summary" => with.description = Some(value.clone()),
                 "technology" => with.technology = Some(value.clone()),
                 "notation" => with.notation = Some(value.clone()),
+                // Read, and not drawn, as a line's.
+                "notes" => {}
                 // Whether there is such a view is seen when it is drawn.
                 "navigateTo" => with.navigate_to = Some(value.clone()),
                 _ => self.element_prop(&mut with.look, key, value, *span),

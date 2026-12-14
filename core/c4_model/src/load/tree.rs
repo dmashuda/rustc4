@@ -3,7 +3,7 @@
 
 use crate::ast::{self, ElementDef, ModelItem, Ref};
 use crate::model::{Element, Relation};
-use crate::style::{Arrow, ElementStyle, RelationStyle};
+use crate::style::Arrow;
 
 use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy};
 use crate::text::tidy_text;
@@ -72,6 +72,7 @@ impl Builder<'_> {
                         add_tags(&mut el.tags, &more.tags);
                         el.metadata.extend(more.metadata.iter().cloned());
                         el.links.extend(links(&more.links));
+                        self.extend_element_words(scope.tree, i, more);
                         self.elements(&more.items, scope.within(i));
                     }
                     None => {
@@ -106,10 +107,14 @@ impl Builder<'_> {
             return;
         }
         let specs = self.specs(tree);
-        let mut tags = specs.get(&def.kind).map(|spec| spec.tags.clone()).unwrap_or_default();
-        add_tags(&mut tags, &def.tags);
-        let (mut style, kind_technology, kind_notation) = match specs.get(&def.kind) {
-            Some(spec) => (spec.style.clone(), spec.technology.clone(), spec.notation.clone()),
+        let (mut style, mut words, mut tags, mut all_links, mut metadata) = match specs.get(&def.kind) {
+            Some(spec) => (
+                spec.style.clone(),
+                spec.words.clone(),
+                spec.tags.clone(),
+                spec.links.clone(),
+                spec.metadata.clone(),
+            ),
             None => {
                 let known: Vec<_> = specs.keys().cloned().collect();
                 // What it is called, and how its kind is specified.
@@ -120,17 +125,24 @@ impl Builder<'_> {
                     format!("The kinds specified are: {}.", known.join(", "))
                 };
                 self.error(def.span, format!("Unknown {what} kind '{}'. {hint}", def.kind));
-                (ElementStyle::default(), None, None)
+                Default::default()
             }
         };
+        add_tags(&mut tags, &def.tags);
+        all_links.extend(links(&def.links));
+        // A key of its own is instead of the kind's.
+        metadata.retain(|(key, _)| !def.metadata.iter().any(|(own, _)| own == key));
+        metadata.extend(def.metadata.iter().cloned());
         self.element_patch(&def.style).apply(&mut style);
-        let mut description = tidy_text(def.words.description.as_ref());
-        if description.is_empty()
+        // Its own description, from its file if it is kept in one, and
+        // only then its kind's.
+        let mut own = def.words.clone();
+        if own.description.is_none()
             && let Some((path, span)) = &def.description_file
-            && let Some(text) = self.description_file(path, *span)
         {
-            description = tidy_text(Some(&text));
+            own.description = self.description_file(path, *span);
         }
+        words = own.over(&words);
         let index = self.add(
             tree,
             def,
@@ -138,24 +150,19 @@ impl Builder<'_> {
                 fqn,
                 name: def.name.clone(),
                 kind: def.kind.clone(),
-                title: def
-                    .words
+                title: words
                     .title
                     .as_deref()
                     .map(tidy)
                     .filter(|t| !t.is_empty())
                     .unwrap_or_else(|| def.name.clone()),
-                description,
-                summary: tidy_text(def.words.summary.as_ref()),
-                technology: tidy(
-                    def.words.technology.as_deref().or(kind_technology.as_deref()).unwrap_or_default(),
-                ),
-                notation: tidy(
-                    def.words.notation.as_deref().or(kind_notation.as_deref()).unwrap_or_default(),
-                ),
+                description: tidy_text(words.description.as_ref()),
+                summary: tidy_text(words.summary.as_ref()),
+                technology: tidy(words.technology.as_deref().unwrap_or_default()),
+                notation: tidy(words.notation.as_deref().unwrap_or_default()),
                 tags,
-                links: links(&def.links).collect(),
-                metadata: def.metadata.clone(),
+                links: all_links,
+                metadata,
                 parent,
                 children: Vec::new(),
                 style,
@@ -361,18 +368,16 @@ impl Builder<'_> {
                     }
                     // What its kind says of every relationship of that
                     // kind: said again here, it is this one's instead;
-                    // tags are both.
-                    let of_kind = def.kind.as_ref().and_then(|kind| self.rel_kinds.get(kind));
-                    let kind_title = of_kind.and_then(|spec| spec.title.clone());
-                    let kind_description = of_kind.and_then(|spec| spec.description.clone());
-                    let mut tags = of_kind.map(|spec| spec.tags.clone()).unwrap_or_default();
-                    add_tags(&mut tags, &def.tags);
-                    let (mut style, kind_technology, kind_notation) = match &def.kind {
-                        None => (RelationStyle::default(), None, None),
+                    // tags and links are both.
+                    let (mut style, kind_words, mut tags, mut all_links) = match &def.kind {
+                        None => Default::default(),
                         Some(kind) => match self.rel_kinds.get(kind) {
-                            Some(spec) => {
-                                (spec.style.clone(), spec.technology.clone(), spec.notation.clone())
-                            }
+                            Some(spec) => (
+                                spec.style.clone(),
+                                spec.words.clone(),
+                                spec.tags.clone(),
+                                spec.links.clone(),
+                            ),
                             None => {
                                 self.error(
                                     def.span,
@@ -380,10 +385,19 @@ impl Builder<'_> {
                                         "Unknown relationship kind '{kind}'. Add it: specification {{ relationship {kind} }}."
                                     ),
                                 );
-                                (RelationStyle::default(), None, None)
+                                Default::default()
                             }
                         },
                     };
+                    add_tags(&mut tags, &def.tags);
+                    all_links.extend(links(&def.links));
+                    let mut own = def.words.clone();
+                    if own.description.is_none()
+                        && let Some((path, span)) = &def.description_file
+                    {
+                        own.description = self.description_file(path, *span);
+                    }
+                    let words = own.over(&kind_words);
                     self.relation_patch(&def.style).apply(&mut style);
                     let navigate_to = self.goes_to(&def.style);
                     // Both ways: the same mark at each end, unless it says.
@@ -395,21 +409,13 @@ impl Builder<'_> {
                         source,
                         target,
                         kind: def.kind.clone(),
-                        title: tidy(def.words.title.as_deref().or(kind_title.as_deref()).unwrap_or_default()),
-                        description: tidy_text(def.words.description.as_ref().or(kind_description.as_ref())),
-                        technology: tidy(
-                            def.words
-                                .technology
-                                .as_deref()
-                                .or(kind_technology.as_deref())
-                                .unwrap_or_default(),
-                        ),
-                        notation: tidy(
-                            def.words.notation.as_deref().or(kind_notation.as_deref()).unwrap_or_default(),
-                        ),
+                        title: tidy(words.title.as_deref().unwrap_or_default()),
+                        description: tidy_text(words.description.as_ref()),
+                        technology: tidy(words.technology.as_deref().unwrap_or_default()),
+                        notation: tidy(words.notation.as_deref().unwrap_or_default()),
                         tags,
                         metadata: def.metadata.clone(),
-                        links: links(&def.links).collect(),
+                        links: all_links,
                         both: def.both,
                         style,
                         navigate_to,
@@ -441,9 +447,9 @@ impl Builder<'_> {
                     let source = def.source.as_ref().and_then(|r| self.find(r, scope));
                     let target = self.find(&def.target, scope);
                     let (Some(source), Some(target)) = (source, target) else { continue };
-                    let title = def.words.title.as_deref().map(tidy);
-                    let mut found = false;
-                    for rel in &mut self.model.tree_mut(scope.tree).relations {
+                    let title = def.named.as_deref().map(tidy);
+                    let mut found = Vec::new();
+                    for (r, rel) in self.model.tree_mut(scope.tree).relations.iter_mut().enumerate() {
                         if rel.source != source
                             || rel.target != target
                             || rel.kind != def.kind
@@ -451,12 +457,13 @@ impl Builder<'_> {
                         {
                             continue;
                         }
-                        found = true;
+                        found.push(r);
                         add_tags(&mut rel.tags, &def.tags);
                         rel.metadata.extend(def.metadata.iter().cloned());
                         rel.links.extend(links(&def.links));
                     }
-                    if !found {
+                    self.extend_relation_words(scope.tree, &found, def);
+                    if found.is_empty() {
                         self.error(
                             def.span,
                             "There is no such relationship to extend: name the same two elements, the same kind and the same title as where it is written.".into(),

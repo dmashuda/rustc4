@@ -9,6 +9,7 @@ use crate::lexer::Span;
 use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, TreeKind, Workspace};
 use crate::parser;
 
+mod extend;
 mod files;
 mod look;
 mod specification;

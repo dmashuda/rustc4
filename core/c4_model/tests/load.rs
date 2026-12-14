@@ -474,3 +474,150 @@ fn instances_are_related_as_their_elements_are() {
     assert_eq!(tree.relations[0].style.line, crate::Line::Dotted);
     // Nobody deployed the customer: nothing comes from it.
 }
+
+/// Every message of a workspace, after its line.
+fn said(ws: &Workspace) -> Vec<String> {
+    ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect()
+}
+
+#[test]
+fn a_kind_gives_every_one_of_its_kind_what_it_says() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element system {
+    title 'A system'
+    descriptionFile ./kind.md
+    link https://example.com/systems 'All systems'
+    metadata { owner 'platform'; tier 'b' }
+  }
+  relationship calls {
+    descriptionFile ./calls.txt
+    link https://example.com/calls
+  }
+}
+model {
+  a = system 'A' 'Its own'
+  b = system {
+    link https://example.com/b
+    metadata { tier 'a' }
+  }
+  a -[calls]-> b
+  a -> b 'also' { descriptionFile ./also.md }
+}"
+            .into(),
+        },
+        Source { name: "kind.md".into(), text: "A *system*.".into() },
+        Source { name: "calls.txt".into(), text: "Calls *it*.".into() },
+        Source { name: "also.md".into(), text: "Also **this**.".into() },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    let (a, b) = (ws.model.element("a").unwrap(), ws.model.element("b").unwrap());
+    // What it says of itself is its own...
+    assert_eq!((a.title.as_str(), a.description.as_str()), ("A", "Its own"));
+    // ...and where it says nothing, its kind speaks.
+    assert_eq!((b.title.as_str(), b.description.as_str()), ("A system", "A *system*."));
+    assert!(b.description.is_markdown());
+    // Links are both, the kind's first; a key of metadata its own replaces the kind's.
+    let urls: Vec<&str> = b.links.iter().map(|(url, _)| url.as_str()).collect();
+    assert_eq!(urls, ["https://example.com/systems", "https://example.com/b"]);
+    let pairs = |m: &[(String, String)]| m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+    assert_eq!(pairs(&b.metadata), ["owner=platform", "tier=a"]);
+    assert_eq!(pairs(&a.metadata), ["owner=platform", "tier=b"]);
+    let rels = &ws.model.relations;
+    assert_eq!(rels[0].description.as_str(), "Calls *it*.");
+    assert!(!rels[0].description.is_markdown());
+    assert_eq!(rels[0].links, [("https://example.com/calls".to_string(), String::new())]);
+    assert_eq!(rels[1].description.as_str(), "Also **this**.");
+}
+
+#[test]
+fn an_extend_sets_only_what_is_missing_and_never_the_title() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box }
+model {
+  a = box 'A' 'Said here'
+  b = box
+  a -> b 'calls'
+  extend a {
+    description 'Said again'
+    technology 'Rust'
+    title 'Another'
+  }
+  extend b { summary 'Small' }
+  extend a -> b 'calls' {
+    technology 'HTTP'
+    title 'renamed'
+  }
+}"
+        .into(),
+    }]);
+    assert_eq!(
+        said(&ws),
+        [
+            "7:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
+            "9:An extend cannot set the title.",
+            "14:An extend cannot set the title: it is what says which relationship is meant.",
+        ]
+    );
+    let a = ws.model.element("a").unwrap();
+    assert_eq!((a.title.as_str(), a.description.as_str(), a.technology.as_str()), ("A", "Said here", "Rust"));
+    assert_eq!(ws.model.element("b").unwrap().summary.as_str(), "Small");
+    let rel = &ws.model.relations[0];
+    assert_eq!((rel.title.as_str(), rel.technology.as_str()), ("calls", "HTTP"));
+}
+
+#[test]
+fn what_likec4_reads_is_read() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element box
+  relationship async
+  deploymentNode vm
+}
+model {
+  a = box 'A' 'What it does' 'Rust' 'tag1,tag2'
+  b = box
+  a .async b
+}
+deployment {
+  vm one { instanceOf a }
+}
+views {
+  view v {
+    descriptionFile ./v.md
+    include a with { notes 'Read, and not drawn' }
+    include b
+    autoLayout LeftRight 120 80 40 spline
+  }
+  dynamic view d {
+    a .async b 'asks' .async a
+  }
+  deployment view p {
+    group { textSize lg; include one.* }
+  }
+}"
+            .into(),
+        },
+        Source { name: "v.md".into(), text: "The *view*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "19:A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
+            "25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",
+        ]
+    );
+    let a = ws.model.element("a").unwrap();
+    assert_eq!((a.description.as_str(), a.technology.as_str()), ("What it does", "Rust"));
+    let v = ws.model.views.iter().find(|v| v.id == "v").unwrap();
+    assert_eq!(v.description.as_str(), "The *view*.");
+    let d = ws.model.compute_view("d").unwrap();
+    let steps: Vec<&str> = d.edges.iter().map(|e| e.step.as_str()).collect();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(ws.model.compute_view("v").unwrap().direction, crate::ast::Direction::LeftRight);
+}

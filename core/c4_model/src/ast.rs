@@ -86,6 +86,18 @@ impl Words {
     /// The properties that are one of these: `title 'Shop'`.
     pub const NAMES: [&'static str; 5] = ["title", "description", "summary", "technology", "notation"];
 
+    /// What this says, and where it says nothing, what `base` says: an
+    /// element's words over those of its kind.
+    pub fn over(&self, base: &Words) -> Words {
+        Words {
+            title: self.title.clone().or_else(|| base.title.clone()),
+            description: self.description.clone().or_else(|| base.description.clone()),
+            summary: self.summary.clone().or_else(|| base.summary.clone()),
+            technology: self.technology.clone().or_else(|| base.technology.clone()),
+            notation: self.notation.clone().or_else(|| base.notation.clone()),
+        }
+    }
+
     /// What a property of one of those names says.
     pub fn set(&mut self, name: &str, value: Text) {
         let said = match name {
@@ -108,7 +120,12 @@ pub struct KindDef {
     pub span: Span,
     pub style: StyleProps,
     pub words: Words,
+    /// `descriptionFile ./a.md`: where its description is kept instead.
+    pub description_file: Option<(String, Span)>,
     pub tags: Vec<String>,
+    /// (url, title)
+    pub links: Vec<(String, Option<String>)>,
+    pub metadata: Vec<(String, String)>,
 }
 
 #[derive(Debug)]
@@ -116,13 +133,15 @@ pub enum ModelItem {
     Element(ElementDef),
     Relation(RelationDef),
     /// `extend a.b { ... }`: more of an element written elsewhere. Of
-    /// `more`, its tags, metadata, links and what is inside it count.
+    /// `more`, its tags, metadata, links and what is inside it count, and
+    /// a description, summary or technology the element does not have.
     Extend {
         target: Ref,
         more: Box<ElementDef>,
     },
-    /// `extend a -> b 'title' { ... }`: more tags and metadata for a
-    /// relationship written elsewhere. `more` says which, and what.
+    /// `extend a -> b 'title' { ... }`: more tags, metadata and links for
+    /// a relationship written elsewhere, and a description or technology
+    /// it does not have. Its ends, kind and title say which.
     ExtendRelation(RelationDef),
 }
 
@@ -151,6 +170,9 @@ pub struct ElementDef {
     /// The line it ends on: its closing `}`, or its last word.
     pub end: u32,
     pub words: Words,
+    /// Which of `words` were written as properties in its body, and where:
+    /// an `extend` may set only some, and only where they are missing.
+    pub said: Vec<(String, Span)>,
     /// `descriptionFile ./a.md`: where its description is kept instead.
     pub description_file: Option<(String, Span)>,
     pub tags: Vec<String>,
@@ -172,6 +194,13 @@ pub struct RelationDef {
     pub kind: Option<String>,
     pub span: Span,
     pub words: Words,
+    /// The title written after its target, `a -> b 'title'`: in an
+    /// `extend`, part of what says which relationship is meant.
+    pub named: Option<String>,
+    /// As an element's: which of `words` its body says, and where.
+    pub said: Vec<(String, Span)>,
+    /// `descriptionFile ./a.md`: where its description is kept instead.
+    pub description_file: Option<(String, Span)>,
     pub tags: Vec<String>,
     pub style: StyleProps,
     pub metadata: Vec<(String, String)>,
@@ -245,6 +274,8 @@ pub struct ViewDef {
     pub block: usize,
     pub title: Option<String>,
     pub description: Option<Text>,
+    /// `descriptionFile ./a.md`: where its description is kept instead.
+    pub description_file: Option<(String, Span)>,
     pub tags: Vec<String>,
     pub rules: Vec<ViewRule>,
     pub kind: ViewKind,
