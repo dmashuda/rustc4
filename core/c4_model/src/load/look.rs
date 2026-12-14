@@ -39,7 +39,7 @@ pub(super) fn parse_color(value: &str) -> Option<(String, bool)> {
 }
 
 impl Builder<'_> {
-    fn color(&mut self, value: &str, span: Span) -> Option<String> {
+    pub(super) fn color(&mut self, value: &str, span: Span) -> Option<String> {
         if THEME_COLORS.contains(&value) || self.model.colors.contains_key(value) {
             return Some(value.to_string());
         }

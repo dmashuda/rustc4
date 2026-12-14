@@ -61,7 +61,12 @@ pub enum SpecItem {
     /// `deploymentNode name { ... }`: a kind of node of the deployment model.
     Node(KindDef),
     Relationship(KindDef),
-    Tag,
+    /// `tag name { color red }`: a tag, and the color it is shown in, as
+    /// written (a color's name, `#rrggbb` or `rgb(r,g,b)`) and where.
+    Tag {
+        name: String,
+        color: Option<(String, Span)>,
+    },
     Color {
         name: String,
         value: String,

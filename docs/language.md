@@ -65,7 +65,7 @@ specification {
   }
 
   tag ours
-  tag legacy
+  tag legacy { color amber }
 
   color brand #6d28d9
   color paper rgb(120, 113, 108)
@@ -77,7 +77,7 @@ specification {
 | `element <kind> { }` | A kind of element. Its `style`, `title`, `description` (or `descriptionFile`), `summary`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
-| `tag <name>` | A tag, written `#name` where it is used |
+| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color (a theme color, one declared here, or `#hex`), which the viewer's panel shows it in |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
 
 What an element or relationship says itself is said instead of what its
@@ -553,7 +553,6 @@ Styles:
 - `sizing fixed` (a box grows to fit its text)
 - `iconColor`
 - LikeC4's bundled icons (`tech:rust`, `aws:lambda`) and `@/` image aliases
-- a tag's own color
 
 Model:
 

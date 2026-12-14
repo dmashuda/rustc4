@@ -9,6 +9,7 @@ use crate::style::{ElementStyle, RelationStyle};
 
 use super::look::parse_color;
 use super::{Builder, TreeKind, links, tidy};
+use crate::lexer::Span;
 
 /// What a kind of element or node gives every one of its kind: each is
 /// theirs unless they say otherwise. Tags, links and metadata are added to
@@ -63,11 +64,49 @@ impl Builder<'_> {
                     SpecItem::Element(def) => self.element_kind(def, TreeKind::Logical),
                     SpecItem::Node(def) => self.element_kind(def, TreeKind::Deployment),
                     SpecItem::Relationship(def) => self.relation_kind(def),
-                    SpecItem::Tag | SpecItem::Color { .. } => {}
+                    SpecItem::Tag { name, color: Some((value, span)) } => self.tag_color(name, value, *span),
+                    SpecItem::Tag { .. } | SpecItem::Color { .. } => {}
                 }
             }
         }
         self.model.relation_kinds = self.rel_kinds.keys().cloned().collect();
+    }
+
+    /// The color a tag is shown in: one named, or one written out.
+    fn tag_color(&mut self, name: &str, value: &str, span: Span) {
+        let color = if value.starts_with('#') || value.starts_with("rgb") {
+            match parse_color(value) {
+                Some((hex, solid)) => {
+                    if !solid {
+                        self.warn(
+                            span,
+                            format!(
+                                "A see-through color ('{value}') is not supported yet; it is drawn solid."
+                            ),
+                        );
+                    }
+                    Some(hex)
+                }
+                None => {
+                    self.error(
+                        span,
+                        format!("'{value}' is not a color: write it as #rrggbb, or rgb(r, g, b)."),
+                    );
+                    None
+                }
+            }
+        } else {
+            self.color(value, span)
+        };
+        let Some(color) = color else { return };
+        match self.model.tag_colors.get(name) {
+            Some(known) if *known != color => {
+                self.error(span, format!("The tag '{name}' is given two colors, '{known}' and '{color}'."));
+            }
+            _ => {
+                self.model.tag_colors.insert(name.to_string(), color);
+            }
+        }
     }
 
     /// A kind of what `tree` holds.

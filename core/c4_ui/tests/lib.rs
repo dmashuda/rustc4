@@ -162,7 +162,10 @@ fn selecting_an_element_says_what_it_is() {
     );
 
     // From a row to another element, to another view, and it stays selected there.
-    assert_eq!(ui.tap("node.shop.fulfilment").details.unwrap().tags, ["next"]);
+    // A tag is shown in the color its specification gives it.
+    let tags = ui.tap("node.shop.fulfilment").details.unwrap().tags;
+    let swatch = c4_layout::theme::element("amber", &Default::default());
+    assert_eq!(tags, [Tag { name: "next".into(), fill: swatch.fill, text: swatch.text }]);
     let screen = ui.tap("view.orders");
     assert_eq!(screen.selected, "node.shop.fulfilment");
     // Not where it does not show.

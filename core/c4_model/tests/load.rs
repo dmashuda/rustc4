@@ -621,3 +621,27 @@ views {
     assert_eq!(steps.len(), 2, "{steps:?}");
     assert_eq!(ws.model.compute_view("v").unwrap().direction, crate::ast::Direction::LeftRight);
 }
+
+#[test]
+fn a_tag_can_be_given_a_color() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  color brand #6d28d9
+  tag named { color red }
+  tag custom { color: brand }
+  tag written { color #f00 }
+  tag rgb { color rgb(0, 128, 255) }
+  tag plain
+  tag wrong { color nope }
+  tag what { shape person }
+}"
+        .into(),
+    }]);
+    let colors: Vec<String> = ws.model.tag_colors.iter().map(|(t, c)| format!("{t}={c}")).collect();
+    assert_eq!(colors, ["custom=brand", "named=red", "rgb=#0080ff", "written=#ff0000"]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    assert!(messages[0].starts_with("8:Unknown color 'nope'."), "{messages:#?}");
+    assert_eq!(messages[1], "9:A tag is given only a color: found 'shape'.");
+}

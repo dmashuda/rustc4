@@ -37,7 +37,7 @@ specification {
   }
   deploymentNode host
 
-  tag next
+  tag next { color amber }
 }
 
 model {

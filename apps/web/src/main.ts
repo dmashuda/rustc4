@@ -54,7 +54,7 @@ type Details = {
   subtitle: string;
   technology: string;
   description: Block[];
-  tags: string[];
+  tags: { name: string; fill: string; text: string }[];
   links: Link[];
   actions: Item[];
   sections: Section[];
@@ -678,7 +678,12 @@ function drawDetails(details: Details | null, where: string) {
   if (details.technology) parts.push(el("p", { className: "technology", textContent: details.technology }));
   if (details.description.length) parts.push(el("div", { className: "description" }, ...details.description.map(drawBlock)));
   if (details.tags.length) {
-    parts.push(el("div", { className: "tags" }, ...details.tags.map((tag) => el("span", { textContent: `#${tag}` }))));
+    const chip = (tag: Details["tags"][number]) => {
+      const node = el("span", { textContent: `#${tag.name}` });
+      if (tag.fill) Object.assign(node.style, { background: tag.fill, color: tag.text });
+      return node;
+    };
+    parts.push(el("div", { className: "tags" }, ...details.tags.map(chip)));
   }
   if (details.links.length) parts.push(el("div", { className: "links" }, ...details.links.map(drawLink)));
   for (const action of details.actions) parts.push(button(action, "action"));

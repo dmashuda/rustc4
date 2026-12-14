@@ -150,6 +150,28 @@ impl Link {
     }
 }
 
+/// A tag, and the colors it is shown in: those of the color its
+/// specification gives it, or empty for the page's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub fill: String,
+    pub text: String,
+}
+
+impl Tag {
+    fn of(model: &c4_model::Model, name: &str) -> Tag {
+        let (fill, text) = match model.tag_colors.get(name) {
+            Some(color) => {
+                let swatch = c4_layout::theme::element(color, &model.colors);
+                (swatch.fill, swatch.text)
+            }
+            None => (String::new(), String::new()),
+        };
+        Tag { name: name.to_string(), fill, text }
+    }
+}
+
 /// The panel about what is selected.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Details {
@@ -159,7 +181,7 @@ pub struct Details {
     pub technology: String,
     /// What is said of it at length: blocks of text, one under another.
     pub description: Vec<Block>,
-    pub tags: Vec<String>,
+    pub tags: Vec<Tag>,
     pub links: Vec<Link>,
     /// What can be done from here: open the closer view.
     pub actions: Vec<Item>,
@@ -803,7 +825,7 @@ impl C4Ui {
             },
             technology: el.technology.clone(),
             description: self.reader().blocks(el.description_or_summary()),
-            tags: el.tags.clone(),
+            tags: el.tags.iter().map(|t| Tag::of(whole, t)).collect(),
             links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
             sections,

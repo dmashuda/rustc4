@@ -315,35 +315,28 @@ impl Parser {
                 Ok(())
             }
             "tag" => {
-                self.ident("a tag name")?;
+                let name = self.ident("a tag name")?;
+                let mut color = None;
                 if *self.peek() == Tok::LBrace {
-                    self.warn_here(
-                        "What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
-                    );
-                    self.skip_block()?;
+                    self.block(|p| {
+                        let at = p.span();
+                        match p.ident("'color'")?.as_str() {
+                            "color" => {
+                                p.eat(&Tok::Colon);
+                                let at = p.span();
+                                color = Some((p.color_value()?, at));
+                                Ok(())
+                            }
+                            word => p.fail(at, format!("A tag is given only a color: found '{word}'.")),
+                        }
+                    })?;
                 }
-                self.out.specs.push(SpecItem::Tag);
+                self.out.specs.push(SpecItem::Tag { name, color });
                 Ok(())
             }
             "color" => {
                 let name = self.ident("a color name")?;
-                let mut value = self.value()?;
-                // `rgb(255, 0, 0)`, `rgba(44 8 128 / 50%)`: kept as written,
-                // without the spaces.
-                if matches!(value.as_str(), "rgb" | "rgba") && self.eat(&Tok::LParen) {
-                    let mut parts = Vec::new();
-                    while !self.eat(&Tok::RParen) {
-                        match self.next() {
-                            Tok::Num(n) => parts.push(n),
-                            Tok::Comma => {}
-                            _ => {
-                                self.at -= 1;
-                                return self.unexpected("a number, or ')'");
-                            }
-                        }
-                    }
-                    value = format!("{value}({})", parts.join(","));
-                }
+                let value = self.color_value()?;
                 self.out.specs.push(SpecItem::Color { name, value, span });
                 Ok(())
             }
@@ -354,6 +347,27 @@ impl Parser {
                 ),
             ),
         }
+    }
+
+    /// A color: a name, `#rrggbb`, or `rgb(255, 0, 0)` and `rgba(44 8 128
+    /// / 50%)`, kept as written without the spaces.
+    fn color_value(&mut self) -> Res<String> {
+        let value = self.value()?;
+        if !(matches!(value.as_str(), "rgb" | "rgba") && self.eat(&Tok::LParen)) {
+            return Ok(value);
+        }
+        let mut parts = Vec::new();
+        while !self.eat(&Tok::RParen) {
+            match self.next() {
+                Tok::Num(n) => parts.push(n),
+                Tok::Comma => {}
+                _ => {
+                    self.at -= 1;
+                    return self.unexpected("a number, or ')'");
+                }
+            }
+        }
+        Ok(format!("{value}({})", parts.join(",")))
     }
 
     /// Whether what is next is one of the properties of [`Words`].

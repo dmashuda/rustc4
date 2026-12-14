@@ -32,7 +32,8 @@ pub fn element(name: &str, custom: &BTreeMap<String, String>) -> Swatch {
         "green" => swatch("#428a4f", "#2d5d39", "#f8fafc", "#c2f0c2"),
         "amber" => swatch("#a35829", "#7e451d", "#ffe0c2", "#f9b27c"),
         "gray" => swatch("#737373", "#525252", "#fafafa", "#d4d4d4"),
-        other => match custom.get(other).and_then(|hex| c4_model::parse_hex(hex)) {
+        // One of the model's, or one written out (`#rrggbb`).
+        other => match c4_model::parse_hex(custom.get(other).map_or(other, String::as_str)) {
             Some(rgb) => from_rgb(rgb),
             None => element("primary", custom),
         },

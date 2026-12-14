@@ -627,7 +627,6 @@ views {
         [
             "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
             "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
-            "4:What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
             "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
             "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
