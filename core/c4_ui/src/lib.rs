@@ -219,6 +219,8 @@ pub struct Screen {
     /// The showing view's title.
     pub title: String,
     pub description: String,
+    /// Where more about the showing view is: its `link`s.
+    pub links: Vec<Link>,
     /// The showing view's id, for a front end that keeps it somewhere (a
     /// URL): pass it back as `view.<id>` to return here.
     pub view: String,
@@ -537,6 +539,9 @@ impl C4Ui {
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
             description: showing.map(|v| model.words(&v.description)).unwrap_or_default(),
+            links: showing
+                .map(|v| v.links.iter().map(|(url, title)| Link::new(url, title)).collect())
+                .unwrap_or_default(),
             view: self.view.clone(),
             views_title: "Views".into(),
             views,

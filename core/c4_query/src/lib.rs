@@ -274,6 +274,15 @@ pub fn search(model: &Model, query: &str, kind: Option<&str>, tag: Option<&str>,
 
 // ---------------------------------------------------------------- element --
 
+/// Links in a line: each its title and where it goes, or only where.
+fn links(links: &[(String, String)]) -> String {
+    links
+        .iter()
+        .map(|(url, title)| if title.is_empty() { url.clone() } else { format!("{title} <{url}>") })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Everything about one element: what it is, where it was written, what is
 /// in it, what it uses and what uses it.
 pub fn element(model: &Model, asked: &str) -> Result<String, String> {
@@ -291,14 +300,7 @@ pub fn element(model: &Model, asked: &str) -> Result<String, String> {
     line("Tags", el.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "));
     line("Written in", el.origin.to_string());
     line("Inside", el.parent.map(|p| name(model, p)).unwrap_or_default());
-    line(
-        "Links",
-        el.links
-            .iter()
-            .map(|(url, title)| if title.is_empty() { url.clone() } else { format!("{title} <{url}>") })
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
+    line("Links", links(&el.links));
     line("Metadata", el.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", "));
     // Where the deployment model puts it: each instance, by its full name.
     line(
@@ -550,6 +552,11 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let mut out = format!("{}: {}", view.id, view.title);
     if !view.description.is_empty() {
         out.push_str(&format!("\n{}", view.description.replace('\n', " ")));
+    }
+    if let Some(written) = model.view_def(&view.id)
+        && !written.links.is_empty()
+    {
+        out.push_str(&format!("\nLinks: {}", links(&written.links)));
     }
     let lines: Vec<String> = view.nodes.iter().map(|node| box_line(model, &view, node)).collect();
     let (one, many) = if view.kind.is_deployment() {

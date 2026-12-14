@@ -266,6 +266,15 @@ button {
   text-overflow: ellipsis;
 }
 
+#view-links:empty {
+  display: none;
+}
+
+#view-links a {
+  margin-right: 12px;
+  color: var(--accent);
+}
+
 .bar button {
   padding: 5px 10px;
   border: 1px solid var(--line);

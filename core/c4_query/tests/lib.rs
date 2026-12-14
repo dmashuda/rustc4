@@ -122,7 +122,7 @@ fn views_as_text() {
     ));
     let text = view(&model, "index").unwrap();
     assert!(text.starts_with(
-        "index: Landscape\nThe shop and everything around it\n\n5 elements:\n- customer (Customer, actor)"
+        "index: Landscape\nThe shop and everything around it\nLinks: Architecture notes <https://example.com/shop/architecture>\n\n5 elements:\n- customer (Customer, actor)"
     ));
     assert!(text.contains("- shop (Shop, system) (closer: view shop)"));
     assert!(

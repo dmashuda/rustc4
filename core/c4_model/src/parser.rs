@@ -753,6 +753,7 @@ impl Parser {
             description: None,
             description_file: None,
             tags: Vec::new(),
+            links: Vec::new(),
             rules: Vec::new(),
             kind: match (deployment, dynamic) {
                 (true, _) => ViewKind::Deployment,
@@ -813,9 +814,8 @@ impl Parser {
                 view.description_file = Some(self.description_file()?);
             }
             "link" => {
-                self.warn(span, "A link on a view is not supported yet; it is not shown anywhere.");
-                self.value()?;
-                self.opt_string();
+                self.at -= 1;
+                view.links.push(self.link()?);
             }
             // `group 'Title' { color amber; include a, b }`: a frame
             // around what it includes.

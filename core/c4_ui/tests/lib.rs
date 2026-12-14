@@ -83,6 +83,9 @@ fn opens_on_the_landscape() {
     let screen = ui.screen();
     assert_eq!((screen.title.as_str(), screen.view.as_str()), ("Landscape", "index"));
     assert_eq!(screen.description, "The shop and everything around it");
+    let link =
+        Link { url: "https://example.com/shop/architecture".into(), text: "Architecture notes".into() };
+    assert_eq!(screen.links, [link]);
     assert_eq!(
         texts(&screen.views),
         [
@@ -357,6 +360,7 @@ fn the_screen_is_json_without_the_diagram() {
             "empty",
             "exports",
             "legend",
+            "links",
             "notice",
             "pins",
             "problems",

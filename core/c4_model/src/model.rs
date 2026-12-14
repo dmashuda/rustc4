@@ -129,6 +129,8 @@ pub struct View {
     pub id: String,
     pub title: String,
     pub description: Text,
+    /// (url, title): where more about it is.
+    pub links: Vec<(String, String)>,
     /// The element this is a view *of*, if any.
     pub of: Option<usize>,
     /// Where it is written; `None` for a view nobody wrote (an element's

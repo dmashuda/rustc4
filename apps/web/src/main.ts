@@ -55,7 +55,7 @@ type Details = {
   technology: string;
   description: Block[];
   tags: string[];
-  links: { url: string; text: string }[];
+  links: Link[];
   actions: Item[];
   sections: Section[];
   discussion: Discussion | null;
@@ -64,9 +64,11 @@ type Details = {
 type Problem = { file: string; line: number; col: number; error: boolean; text: string };
 type Editor = { title: string; files: Item[]; add: Item; remove: Item | null; file: number; text: string };
 type Export = { kind: "Svg" | "Png"; text: string; hint: string; fileName: string };
+type Link = { url: string; text: string };
 type Screen = {
   title: string;
   description: string;
+  links: Link[];
   view: string;
   viewsTitle: string;
   views: Item[];
@@ -678,12 +680,7 @@ function drawDetails(details: Details | null, where: string) {
   if (details.tags.length) {
     parts.push(el("div", { className: "tags" }, ...details.tags.map((tag) => el("span", { textContent: `#${tag}` }))));
   }
-  if (details.links.length) {
-    const links = details.links.map((link) =>
-      el("a", { href: link.url, textContent: link.text, target: "_blank", rel: "noreferrer noopener" }),
-    );
-    parts.push(el("div", { className: "links" }, ...links));
-  }
+  if (details.links.length) parts.push(el("div", { className: "links" }, ...details.links.map(drawLink)));
   for (const action of details.actions) parts.push(button(action, "action"));
   // What is being said about it comes before what is merely known of it.
   if (details.discussion) parts.push(...drawDiscussion(details.discussion, where));
@@ -799,10 +796,16 @@ function counted(item: Item): HTMLButtonElement {
   return node;
 }
 
+/// A link out of the viewer: it opens beside it.
+function drawLink(link: Link): HTMLAnchorElement {
+  return el("a", { href: link.url, textContent: link.text, target: "_blank", rel: "noreferrer noopener" });
+}
+
 function draw(screen: Screen) {
   document.title = screen.title;
   $("title").textContent = screen.title;
   $("description").textContent = screen.description;
+  $("view-links").replaceChildren(...screen.links.map(drawLink));
   $("views-title").textContent = screen.viewsTitle;
   $("views").replaceChildren(...screen.views.map(counted));
   $("status").textContent = screen.status;

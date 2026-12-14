@@ -204,6 +204,7 @@ views {
   view index {
     title 'Landscape'
     description 'The shop and everything around it'
+    link https://example.com/architecture 'Architecture notes'
     include *
   }
 
@@ -221,7 +222,8 @@ views {
 
 `view <id> of <element>` scopes the view to an element. `view b extends a`
 starts from everything view `a` contains. A view's description can be kept
-in a file: `descriptionFile ./views/index.md`.
+in a file: `descriptionFile ./views/index.md`. A view's links are shown
+under its title in the viewer, and by `rustc4 query`.
 
 Any element with children that has no written view gets a generated one,
 so the viewer can open it. Its id is the element's name with `_` in place
@@ -542,7 +544,6 @@ Views:
 - manual layout, and `ortho` line routing (lines are drawn as curves)
 - a third distance in `autoLayout`, between a box and what is around it
 - `order` (views are listed in the order they are written)
-- links on a view
 - `multiple`, `size`, `padding` and `textSize` on a `group`
 - `metadata` on a step of a dynamic view
 

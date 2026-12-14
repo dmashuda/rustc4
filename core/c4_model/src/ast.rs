@@ -277,6 +277,8 @@ pub struct ViewDef {
     /// `descriptionFile ./a.md`: where its description is kept instead.
     pub description_file: Option<(String, Span)>,
     pub tags: Vec<String>,
+    /// (url, title)
+    pub links: Vec<(String, Option<String>)>,
     pub rules: Vec<ViewRule>,
     pub kind: ViewKind,
     /// Of a dynamic view: what it shows.

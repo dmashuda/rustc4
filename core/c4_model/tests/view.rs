@@ -632,7 +632,6 @@ views {
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
             "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "14:'diff' blocks are not supported yet; this one is ignored.",
-            "17:A link on a view is not supported yet; it is not shown anywhere.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
             "25:'metadata' on a step is not supported yet; it is ignored.",
