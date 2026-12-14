@@ -327,7 +327,10 @@ impl Parser {
                                 color = Some((p.color_value()?, at));
                                 Ok(())
                             }
-                            word => p.fail(at, format!("A tag is given only a color: found '{word}'.")),
+                            word => p.fail(
+                                at,
+                                format!("A tag is given only a color, as in tag {name} {{ color red }}: found '{word}'."),
+                            ),
                         }
                     })?;
                 }

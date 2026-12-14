@@ -175,6 +175,24 @@ impl Builder<'_> {
         Some(self.model.views.len() - 1)
     }
 
+    /// The element a name in a deployment view's `rank` means, if it means
+    /// one: what names no node or instance there, or names only one of its
+    /// instances by the element's own name, as an unnamed `instanceOf`
+    /// is called, which stands for all of them.
+    fn ranks_element(&self, target: &Ref, scope: Scope) -> Option<usize> {
+        let element = self.model.logical.resolve(&target.parts, None)?;
+        match self.model.deployment.resolve(&target.parts, scope.inside) {
+            None => Some(element),
+            Some(d)
+                if target.parts.len() == 1
+                    && self.model.deployment.elements[d].instance_of == Some(element) =>
+            {
+                Some(element)
+            }
+            Some(_) => None,
+        }
+    }
+
     /// Every instance of an element, by its full name, as if written where
     /// the element is named.
     fn instances_of(&self, element: usize, span: Span) -> Vec<Ref> {
@@ -448,8 +466,7 @@ impl Builder<'_> {
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
                     if scope.tree == TreeKind::Deployment
-                        && self.model.deployment.resolve(&target.parts, scope.inside).is_none()
-                        && let Some(element) = self.model.logical.resolve(&target.parts, None)
+                        && let Some(element) = self.ranks_element(target, scope)
                     {
                         self.refer(TreeKind::Logical, target, element);
                         let instances = self.instances_of(element, target.span);

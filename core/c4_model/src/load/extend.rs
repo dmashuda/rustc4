@@ -6,6 +6,7 @@
 use crate::ast::{ElementDef, ModelItem, RelationDef, Words};
 use crate::lexer::Span;
 use crate::model::TreeKind;
+use crate::style::words;
 use crate::text::{Text, tidy_text};
 
 use super::{Builder, Scope, add_tags, extend_metadata, links, tidy};
@@ -17,30 +18,46 @@ pub(super) enum Owner {
     Relation(TreeKind),
 }
 
-/// The words an `extend` may give, the only ones it is asked about.
-const MAY: [&str; 3] = ["description", "summary", "technology"];
-
-/// One word an `extend` says, where, and what: `None` for one it may not
-/// say.
-struct Said<'a> {
-    key: &'a str,
-    span: Span,
-    value: Option<Text>,
+words! {
+    /// The words an `extend` may give, where what it extends says none.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+    Given {
+        Description = "description",
+        Summary = "summary",
+        Technology = "technology",
+    }
 }
 
-/// What an `extend` says in words, one by one: what it may set is given
-/// its value, the rest none.
-fn said<'a>(said: &'a [(String, Span)], words: &Words, may: &[&str]) -> Vec<Said<'a>> {
+impl Given {
+    const ALL: [Given; 3] = [Given::Description, Given::Summary, Given::Technology];
+
+    /// What `words` say of this one.
+    fn of(self, words: &Words) -> Option<Text> {
+        match self {
+            Given::Description => words.description.clone(),
+            Given::Summary => words.summary.clone(),
+            Given::Technology => words.technology.clone().map(Text::plain),
+        }
+    }
+}
+
+/// One word an `extend` says, where, and what: `Err` with the word as
+/// written for one it may not say.
+struct Said<'a> {
+    span: Span,
+    given: Result<(Given, Text), &'a str>,
+}
+
+/// What an `extend` says in words, one by one: those of `may` with their
+/// values, the rest as written.
+fn said<'a>(said: &'a [(String, Span)], words: &Words, may: &[Given]) -> Vec<Said<'a>> {
     said.iter()
         .map(|(key, span)| {
-            let value = match key.as_str() {
-                _ if !may.contains(&key.as_str()) => None,
-                "description" => words.description.clone(),
-                "summary" => words.summary.clone(),
-                "technology" => words.technology.clone().map(Text::plain),
-                _ => None,
-            };
-            Said { key, span: *span, value }
+            let given = Given::parse(key)
+                .filter(|g| may.contains(g))
+                .and_then(|g| g.of(words).map(|value| (g, value)))
+                .ok_or(key.as_str());
+            Said { span: *span, given }
         })
         .collect()
 }
@@ -52,81 +69,89 @@ impl Builder<'_> {
     pub(super) fn extend_elements(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
             match item {
-                ModelItem::Element(def) => {
-                    // A duplicate was reported and dropped, and its body with it.
-                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
+                // Only inside what was put in: a duplicate was reported and
+                // dropped, and its body with it, and an instance has nothing
+                // inside it.
+                ModelItem::Element(def) if def.instance_of.is_none() => {
+                    let origin = self.origin(def.span, def.end);
+                    let tree = self.model.tree(scope.tree);
+                    let found =
+                        tree.child(scope.inside, &def.name).filter(|&i| tree.elements[i].origin == origin);
+                    if let Some(i) = found {
                         self.extend_elements(&def.items, scope.within(i));
                     }
                 }
                 ModelItem::Extend { target, more } => match self.resolve(target, scope) {
-                    Some(i) => {
-                        // An instance's kind is its element's, of the elements.
-                        let el = &self.model.tree(scope.tree).elements[i];
-                        let kinds = if el.instance_of.is_some() { TreeKind::Logical } else { scope.tree };
-                        let kind_metadata = self.specs(kinds).get(&el.kind).map(|k| k.metadata.clone());
-                        let el = &mut self.model.tree_mut(scope.tree).elements[i];
-                        add_tags(&mut el.tags, &more.tags);
-                        extend_metadata(
-                            &mut el.metadata,
-                            kind_metadata.as_deref().unwrap_or_default(),
-                            &more.metadata,
-                        );
-                        el.links.extend(links(&more.links));
-                        self.extend_element_words(scope.tree, i, more);
-                        self.elements(&more.items, scope.within(i));
-                        self.extend_elements(&more.items, scope.within(i));
-                    }
+                    Some(i) => self.extend_element(scope, i, more),
                     None => {
                         let what = scope.tree.noun();
                         self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
                     }
                 },
-                ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
+                ModelItem::Element(_) | ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
             }
         }
+    }
+
+    /// One `extend` of the element at `index`.
+    fn extend_element(&mut self, scope: Scope, index: usize, more: &ElementDef) {
+        // An instance's kind is its element's, of the elements.
+        let el = &self.model.tree(scope.tree).elements[index];
+        let kinds = if el.instance_of.is_some() { TreeKind::Logical } else { scope.tree };
+        let kind_metadata = self.specs(kinds).get(&el.kind).map(|k| k.metadata.clone());
+        let el = &mut self.model.tree_mut(scope.tree).elements[index];
+        add_tags(&mut el.tags, &more.tags);
+        extend_metadata(&mut el.metadata, kind_metadata.as_deref().unwrap_or_default(), &more.metadata);
+        el.links.extend(links(&more.links));
+        self.extend_element_words(scope.tree, index, more);
+        self.elements(&more.items, scope.within(index));
+        self.extend_elements(&more.items, scope.within(index));
     }
 
     /// Notes which of the words an extend may give the thing at `index`
     /// says itself. What its kind says is not its own: an extend may say
     /// otherwise.
     pub(super) fn said_by(&mut self, owner: Owner, index: usize, own: &Words) {
-        let says = [own.description.is_some(), own.summary.is_some(), own.technology.is_some()];
-        for (key, says) in MAY.into_iter().zip(says) {
-            if says {
-                self.said.insert((owner, index, key));
-            }
+        for given in Given::ALL.into_iter().filter(|g| g.of(own).is_some()) {
+            self.said.insert((owner, index, given));
         }
     }
 
     /// An `extend` of the element at `index` of `tree`: a description,
     /// summary or technology it does not say, nor another extend of it.
-    pub(super) fn extend_element_words(&mut self, tree: TreeKind, index: usize, more: &ElementDef) {
+    fn extend_element_words(&mut self, tree: TreeKind, index: usize, more: &ElementDef) {
         let owner = Owner::Element(tree);
         let what = match self.model.tree(tree).elements[index].instance_of {
             Some(_) => "deployed instance",
             None => tree.noun(),
         };
-        for one in said(&more.said, &more.words, &MAY) {
-            let Some(value) = one.value else {
-                self.error(one.span, format!("An extend cannot set the {}.", one.key));
-                continue;
+        for one in said(&more.said, &more.words, &Given::ALL) {
+            let (given, value) = match one.given {
+                Ok(given) => given,
+                Err(key) => {
+                    self.error(
+                        one.span,
+                        format!("An extend cannot set the {key}: write it where the {what} is."),
+                    );
+                    continue;
+                }
             };
-            let key = MAY.into_iter().find(|k| *k == one.key).expect("one of those it may say");
-            if !self.said.insert((owner, index, key)) {
-                self.already(one.span, what, key);
+            if !self.said.insert((owner, index, given)) {
+                self.already(one.span, what, given);
                 continue;
             }
-            match key {
-                "description" => self.describe(tree, index, &value),
-                "summary" => self.model.tree_mut(tree).elements[index].summary = tidy_text(Some(&value)),
-                _ => self.model.tree_mut(tree).elements[index].technology = tidy(&value),
+            match given {
+                Given::Description => self.describe(tree, index, &value),
+                Given::Summary => self.model.tree_mut(tree).elements[index].summary = tidy_text(Some(&value)),
+                Given::Technology => self.model.tree_mut(tree).elements[index].technology = tidy(&value),
             }
         }
-        // A description kept in a file, as one written out.
+        // A description kept in a file, as one written out, if it is read.
         if let Some((path, span)) = &more.description_file {
-            if !self.said.insert((owner, index, "description")) {
-                self.already(*span, what, "description");
+            if self.said.contains(&(owner, index, Given::Description)) {
+                self.already(*span, what, Given::Description);
             } else if let Some(text) = self.description_file(path, *span) {
+                self.said.insert((owner, index, Given::Description));
                 self.describe(tree, index, &text);
             }
         }
@@ -136,8 +161,7 @@ impl Builder<'_> {
     /// instance's own description is said instead of its element's
     /// summary too, unless it says a summary itself, as where it is written.
     fn describe(&mut self, tree: TreeKind, index: usize, text: &Text) {
-        let owner = Owner::Element(tree);
-        let own_summary = self.said.contains(&(owner, index, "summary"));
+        let own_summary = self.said.contains(&(Owner::Element(tree), index, Given::Summary));
         let element = &mut self.model.tree_mut(tree).elements[index];
         element.description = tidy_text(Some(text));
         if element.instance_of.is_some() && !own_summary {
@@ -148,58 +172,61 @@ impl Builder<'_> {
     /// An `extend` of the relationships at `found`: a description or
     /// technology none of them says. If one does, none is changed.
     pub(super) fn extend_relation_words(&mut self, tree: TreeKind, found: &[usize], def: &RelationDef) {
+        const MAY: [Given; 2] = [Given::Description, Given::Technology];
         let owner = Owner::Relation(tree);
         // After the title, `extend a -> b 'title' 'description'` says what
         // LikeC4 does not read: only the title says which it is.
-        let written = |key: &str| def.said.iter().any(|(k, _)| k == key);
-        let inline = [
-            ("description", def.words.description.is_some()),
-            ("technology", def.words.technology.is_some()),
-        ];
-        for (key, _) in inline.into_iter().filter(|(key, there)| *there && !written(key)) {
+        let written = |given: Given| def.said.iter().any(|(k, _)| k == given.name());
+        for given in MAY.into_iter().filter(|&g| g.of(&def.words).is_some() && !written(g)) {
+            let key = given.name();
             self.error(
                 def.span,
                 format!("An extend names a relationship by its title alone: give its {key} in '{{ }}', as in extend a -> b 'title' {{ {key} '...' }}."),
             );
         }
-        for one in said(&def.said, &def.words, &["description", "technology"]) {
-            let Some(value) = one.value else {
-                let why = if one.key == "title" {
-                    ": the title after its target says which relationship is meant. Nothing in this extend is applied"
-                } else {
-                    ""
-                };
-                self.error(one.span, format!("An extend cannot set the {}{why}.", one.key));
-                continue;
+        for one in said(&def.said, &def.words, &MAY) {
+            let (given, value) = match one.given {
+                Ok(given) => given,
+                Err(key) => {
+                    let why = if key == "title" {
+                        "the title after its target says which relationship is meant. Nothing in this extend is applied"
+                    } else {
+                        "write it where the relationship is"
+                    };
+                    self.error(one.span, format!("An extend cannot set the {key}: {why}."));
+                    continue;
+                }
             };
-            let key = MAY.into_iter().find(|k| *k == one.key).expect("one of those it may say");
-            if found.iter().any(|&r| self.said.contains(&(owner, r, key))) {
-                self.already(one.span, "relationship", key);
+            if found.iter().any(|&r| self.said.contains(&(owner, r, given))) {
+                self.already(one.span, "relationship", given);
                 continue;
             }
-            for &r in found {
-                self.said.insert((owner, r, key));
-                let rel = &mut self.model.tree_mut(tree).relations[r];
-                match key {
-                    "description" => rel.description = tidy_text(Some(&value)),
-                    _ => rel.technology = tidy(&value),
-                }
-            }
+            self.describe_relations(tree, found, given, &value);
         }
-        // A description kept in a file, as one written out.
+        // A description kept in a file, as one written out, if it is read.
         if let Some((path, span)) = &def.description_file {
-            if found.iter().any(|&r| self.said.contains(&(owner, r, "description"))) {
-                self.already(*span, "relationship", "description");
+            if found.iter().any(|&r| self.said.contains(&(owner, r, Given::Description))) {
+                self.already(*span, "relationship", Given::Description);
             } else if let Some(text) = self.description_file(path, *span) {
-                for &r in found {
-                    self.said.insert((owner, r, "description"));
-                    self.model.tree_mut(tree).relations[r].description = tidy_text(Some(&text));
-                }
+                self.describe_relations(tree, found, Given::Description, &text);
             }
         }
     }
 
-    fn already(&mut self, span: Span, what: &str, key: &str) {
+    /// Gives each relationship at `found` what an extend says.
+    fn describe_relations(&mut self, tree: TreeKind, found: &[usize], given: Given, value: &Text) {
+        for &r in found {
+            self.said.insert((Owner::Relation(tree), r, given));
+            let rel = &mut self.model.tree_mut(tree).relations[r];
+            match given {
+                Given::Technology => rel.technology = tidy(value),
+                Given::Description | Given::Summary => rel.description = tidy_text(Some(value)),
+            }
+        }
+    }
+
+    fn already(&mut self, span: Span, what: &str, given: Given) {
+        let key = given.name();
         self.error(
             span,
             format!(

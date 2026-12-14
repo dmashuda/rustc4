@@ -221,8 +221,9 @@ impl Builder<'_> {
         // named where the element is, which already means the element.
         let named = of.spans.last() != Some(&def.span);
         // What it says itself; what the element says is not its own.
+        // A description from its file counts if the file was read.
         let mut own = def.words.clone();
-        if def.description_file.is_some() {
+        if !description.is_empty() {
             own.description.get_or_insert_with(Text::default);
         }
         let at = self.model.deployment.elements.len();

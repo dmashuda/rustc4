@@ -54,7 +54,7 @@ struct Builder<'a> {
     goes_to: Vec<(String, Span)>,
     /// Which words each element, node and relationship says itself, or an
     /// `extend` of it said: an extend may give only those not said.
-    said: BTreeSet<(extend::Owner, usize, &'static str)>,
+    said: BTreeSet<(extend::Owner, usize, extend::Given)>,
 }
 
 /// Reads every source into one model. A source named as an image (`.svg`,

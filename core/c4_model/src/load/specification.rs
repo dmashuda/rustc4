@@ -103,7 +103,7 @@ impl Builder<'_> {
         let Some(color) = color else { return };
         match self.model.tag_colors.get(name) {
             Some(known) if *known != color => {
-                self.error(span, format!("The tag '{name}' is given two colors, '{known}' and '{color}'."));
+                self.error(span, format!("The tag '{name}' is given two colors, '{known}' and '{color}': give it one, the same in every specification that declares it."));
             }
             _ => {
                 self.model.tag_colors.insert(name.to_string(), color);

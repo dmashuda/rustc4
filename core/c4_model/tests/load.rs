@@ -558,7 +558,7 @@ model {
         said(&ws),
         [
             "7:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
-            "9:An extend cannot set the title.",
+            "9:An extend cannot set the title: write it where the element is.",
             "13:An extend cannot set the title: the title after its target says which relationship is meant. Nothing in this extend is applied.",
             // Strings after the title are not what LikeC4 reads.
             "14:An extend names a relationship by its title alone: give its description in '{ }', as in extend a -> b 'title' { description '...' }.",
@@ -652,7 +652,7 @@ fn a_tag_can_be_given_a_color() {
     let messages = said(&ws);
     assert_eq!(messages.len(), 2, "{messages:#?}");
     assert!(messages[0].starts_with("8:Unknown color 'nope'."), "{messages:#?}");
-    assert_eq!(messages[1], "9:A tag is given only a color: found 'shape'.");
+    assert_eq!(messages[1], "9:A tag is given only a color, as in tag what { color red }: found 'shape'.");
 }
 
 #[test]
@@ -853,4 +853,42 @@ deployment {
     assert_eq!((api.description.as_str(), api.summary.as_str()), ("From the extend", ""));
     let pairs: Vec<String> = api.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
     assert_eq!(pairs, ["tier=silver"]);
+}
+
+#[test]
+fn the_fifth_review_rank_duplicates_and_unread_files() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box; deploymentNode vm }
+model {
+  api = box
+  a = box { x = box }
+  a = box { extend x { description 'From a dropped duplicate' } }
+}
+deployment {
+  vm one { instanceOf api }
+  vm two { api2 = instanceOf api; i = instanceOf api { descriptionFile ./missing.md } }
+  extend two.i { description 'Said by the extend' }
+}
+views {
+  deployment view d {
+    include one.*, two.*
+    rank same { api }
+  }
+}"
+        .into(),
+    }]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    assert!(messages[0].starts_with("5:There is already an element 'a'."), "{messages:#?}");
+    assert!(messages[1].starts_with("9:There is no file 'missing.md'"), "{messages:#?}");
+    // What is in a duplicate that was dropped is not read.
+    assert_eq!(ws.model.element("a.x").unwrap().description.as_str(), "");
+    // A file that was not read says nothing: the extend's description is the one.
+    let tree = &ws.model.deployment;
+    assert_eq!(tree.elements[tree.index_of("two.i").unwrap()].description.as_str(), "Said by the extend");
+    // `api` is the element, every instance of it: the unnamed one is
+    // called that too, and is not all it means.
+    let view = ws.model.compute_view("d").unwrap();
+    assert_eq!(view.ranks[0].nodes, ["one.api", "two.api2", "two.i"]);
 }
