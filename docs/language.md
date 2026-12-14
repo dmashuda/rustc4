@@ -438,6 +438,8 @@ replication, are written between nodes and instances inside the
   around them when that is needed to tell them apart.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
+- An element named in `rank` means each of its instances.
+- As in LikeC4, a deployment view takes no `global` style or predicate.
 
 ## global
 
@@ -564,5 +566,3 @@ Deployment:
 
 - naming something inside an instance: `vm.db.log` is read as the instance
   `vm.db`
-- an element, rather than an instance, in a deployment view's `rank`
-- `global` rules in a deployment view

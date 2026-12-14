@@ -1,7 +1,7 @@
 //! The views: each one written, what it extends, its rules and its steps,
 //! and the views nobody wrote.
 
-use crate::ast::{self, GlobalKind, StepWord, ViewDef, ViewRule};
+use crate::ast::{self, GlobalKind, Ref, StepWord, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::model::{Step, View};
 use crate::style::RelationStyle;
@@ -175,6 +175,20 @@ impl Builder<'_> {
         Some(self.model.views.len() - 1)
     }
 
+    /// Every instance of an element, by its full name, as if written where
+    /// the element is named.
+    fn instances_of(&self, element: usize, span: Span) -> Vec<Ref> {
+        let tree = &self.model.deployment;
+        tree.elements
+            .iter()
+            .filter(|d| d.instance_of == Some(element))
+            .map(|d| {
+                let parts: Vec<String> = d.fqn.split('.').map(str::to_string).collect();
+                Ref { spans: vec![span; parts.len()], parts, span }
+            })
+            .collect()
+    }
+
     /// The rules of the view at `at`, once every view is known and has
     /// what it extends: each name in them is looked for from the element
     /// the view is of, as it will be when the view is computed.
@@ -189,7 +203,7 @@ impl Builder<'_> {
             let mut found = Vec::new();
             without_globals(&mut rules, &mut found);
             for span in found {
-                self.warn(span, "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                self.warn(span, "LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.".into(),
                 );
             }
         }
@@ -430,22 +444,21 @@ impl Builder<'_> {
                 Rule::Group { title: title.clone(), style, rules: inside }
             }
             ViewRule::Rank { rank, targets } => {
+                let mut named = Vec::new();
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
                     if scope.tree == TreeKind::Deployment
                         && self.model.deployment.resolve(&target.parts, scope.inside).is_none()
-                        && self.model.logical.resolve(&target.parts, None).is_some()
+                        && let Some(element) = self.model.logical.resolve(&target.parts, None)
                     {
-                        self.warn(target.span, format!(
-                                "An element in a deployment view's 'rank' ('{}') is not supported yet; name its instances.",
-                                target.text()
-                            ),
-                        );
+                        self.refer(TreeKind::Logical, target, element);
+                        named.extend(self.instances_of(element, target.span));
                         continue;
                     }
                     self.find(target, scope);
+                    named.push(target.clone());
                 }
-                Rule::Rank { rank: *rank, targets: targets.clone() }
+                Rule::Rank { rank: *rank, targets: named }
             }
             ViewRule::Global { name, kind, span } => {
                 if !self.model.globals.contains_key(&(*kind, name.clone())) {
