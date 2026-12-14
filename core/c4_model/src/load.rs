@@ -104,6 +104,15 @@ fn add_tags(tags: &mut Vec<String>, more: &[String]) {
     }
 }
 
+/// Metadata a kind gives, and what something of the kind gives itself: a
+/// key of its own is instead of the kind's.
+fn merged(kind: &[(String, String)], own: &[(String, String)]) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> =
+        kind.iter().filter(|(key, _)| !own.iter().any(|(k, _)| k == key)).cloned().collect();
+    all.extend(own.iter().cloned());
+    all
+}
+
 /// Links as the model has them: one written with no title has an empty one.
 fn links(written: &[(String, Option<String>)]) -> impl Iterator<Item = (String, String)> + '_ {
     written.iter().map(|(url, title)| (url.clone(), title.clone().unwrap_or_default()))

@@ -79,16 +79,40 @@ impl Builder<'_> {
                 _ => element.technology = tidy(&value),
             }
         }
+        // A description kept in a file, as one written out.
+        if let Some((path, span)) = &more.description_file {
+            if !self.said.insert((owner, index, "description")) {
+                self.already(*span, tree.noun(), "description");
+            } else if let Some(text) = self.description_file(path, *span) {
+                self.model.tree_mut(tree).elements[index].description = tidy_text(Some(&text));
+            }
+        }
     }
 
     /// An `extend` of the relationships at `found`: a description or
     /// technology none of them says. If one does, none is changed.
     pub(super) fn extend_relation_words(&mut self, tree: TreeKind, found: &[usize], def: &RelationDef) {
         let owner = Owner::Relation(tree);
+        // After the title, `extend a -> b 'title' 'description'` says what
+        // LikeC4 does not read: only the title says which it is.
+        let written = |key: &str| def.said.iter().any(|(k, _)| k == key);
+        let inline = [
+            ("description", def.words.description.is_some()),
+            ("technology", def.words.technology.is_some()),
+        ];
+        for (key, _) in inline.into_iter().filter(|(key, there)| *there && !written(key)) {
+            self.error(
+                def.span,
+                format!("An extend names a relationship by its title alone: give its {key} in '{{ }}', as in extend a -> b 'title' {{ {key} '...' }}."),
+            );
+        }
         for one in said(&def.said, &def.words, &["description", "technology"]) {
             let Some(value) = one.value else {
-                let why =
-                    if one.key == "title" { ": it is what says which relationship is meant" } else { "" };
+                let why = if one.key == "title" {
+                    ": the title after its target says which relationship is meant. Nothing in this extend is applied"
+                } else {
+                    ""
+                };
                 self.error(one.span, format!("An extend cannot set the {}{why}.", one.key));
                 continue;
             };

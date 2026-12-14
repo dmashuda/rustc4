@@ -75,7 +75,7 @@ specification {
 | Statement | Meaning |
 | --- | --- |
 | `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
-| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
+| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color (a theme color, one declared here, or `#hex`), which the viewer's panel shows it in |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
@@ -194,8 +194,12 @@ An `extend` can also give a `description`, `summary` or `technology` (a
 relationship: a `description` or `technology`) to something that does not
 say one itself; what its kind gives it does not count. Giving one it says,
 or one another extend gave, is an error, and so is a `title`: an extend
-never changes what a thing is called. An extend that names several
-relationships changes none of them if any says the word already.
+never changes what a thing is called: an extend of a relationship with a
+`title` in its body changes nothing. A description can also come from a
+`descriptionFile`. An extend that names several relationships changes none
+of them if any says the word already. Strings after the title
+(`extend a -> b 'title' 'description'`) are an error: write them in the
+braces.
 
 ## views
 
@@ -440,7 +444,8 @@ replication, are written between nodes and instances inside the
   around them when that is needed to tell them apart.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
-- An element named in `rank` means each of its instances.
+- An element named in `rank` means each of its instances; one deployed
+  nowhere is a warning.
 - As in LikeC4, a deployment view takes no `global` style or predicate.
 
 ## global

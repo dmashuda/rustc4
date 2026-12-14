@@ -7,7 +7,7 @@ use super::extend::Owner;
 use crate::model::{Element, Relation};
 use crate::style::Arrow;
 
-use super::{Builder, Scope, TreeKind, add_tags, article, links, tidy};
+use super::{Builder, Scope, TreeKind, add_tags, article, links, merged, tidy};
 use crate::text::{Text, tidy_text};
 
 impl Builder<'_> {
@@ -132,9 +132,7 @@ impl Builder<'_> {
         };
         add_tags(&mut tags, &def.tags);
         all_links.extend(links(&def.links));
-        // A key of its own is instead of the kind's.
-        metadata.retain(|(key, _)| !def.metadata.iter().any(|(own, _)| own == key));
-        metadata.extend(def.metadata.iter().cloned());
+        metadata = merged(&metadata, &def.metadata);
         self.element_patch(&def.style).apply(&mut style);
         // Its own description, from its file if it is kept in one. Of its
         // kind's words, only its technology and notation are said of it.
@@ -382,7 +380,7 @@ impl Builder<'_> {
                     // What its kind says of every relationship of that
                     // kind: said again here, it is this one's instead;
                     // tags and links are both.
-                    let (mut style, kind_words, mut tags, mut all_links) = match &def.kind {
+                    let (mut style, kind_words, mut tags, mut all_links, kind_metadata) = match &def.kind {
                         None => Default::default(),
                         Some(kind) => match self.rel_kinds.get(kind) {
                             Some(spec) => (
@@ -390,6 +388,7 @@ impl Builder<'_> {
                                 spec.words.clone(),
                                 spec.tags.clone(),
                                 spec.links.clone(),
+                                spec.metadata.clone(),
                             ),
                             None => {
                                 self.error(
@@ -429,7 +428,7 @@ impl Builder<'_> {
                         technology: tidy(words.technology.as_deref().unwrap_or_default()),
                         notation: tidy(words.notation.as_deref().unwrap_or_default()),
                         tags,
-                        metadata: def.metadata.clone(),
+                        metadata: merged(&kind_metadata, &def.metadata),
                         links: all_links,
                         both: def.both,
                         style,
@@ -462,6 +461,12 @@ impl Builder<'_> {
                     let source = def.source.as_ref().and_then(|r| self.find(r, scope));
                     let target = self.find(&def.target, scope);
                     let (Some(source), Some(target)) = (source, target) else { continue };
+                    // A title in its body is an error, and leaves which
+                    // relationship is meant unclear: nothing is changed.
+                    if def.said.iter().any(|(key, _)| key == "title") {
+                        self.extend_relation_words(scope.tree, &[], def);
+                        continue;
+                    }
                     let title = def.named.as_deref().map(tidy);
                     let mut found = Vec::new();
                     for (r, rel) in self.model.tree_mut(scope.tree).relations.iter_mut().enumerate() {

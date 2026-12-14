@@ -537,7 +537,7 @@ model {
 fn an_extend_sets_only_what_is_missing_and_never_the_title() {
     let ws = load(&[Source {
         name: "m.c4".into(),
-        text: "specification { element box }
+        text: "specification { element box; tag audited }
 model {
   a = box 'A' 'Said here'
   b = box
@@ -548,10 +548,9 @@ model {
     title 'Another'
   }
   extend b { summary 'Small' }
-  extend a -> b 'calls' {
-    technology 'HTTP'
-    title 'renamed'
-  }
+  extend a -> b 'calls' { technology 'HTTP' }
+  extend a -> b { title 'calls'; #audited }
+  extend a -> b 'calls' 'More' 'gRPC'
 }"
         .into(),
     }]);
@@ -560,14 +559,22 @@ model {
         [
             "7:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
             "9:An extend cannot set the title.",
-            "14:An extend cannot set the title: it is what says which relationship is meant.",
+            "13:An extend cannot set the title: the title after its target says which relationship is meant. Nothing in this extend is applied.",
+            // Strings after the title are not what LikeC4 reads.
+            "14:An extend names a relationship by its title alone: give its description in '{ }', as in extend a -> b 'title' { description '...' }.",
+            "14:An extend names a relationship by its title alone: give its technology in '{ }', as in extend a -> b 'title' { technology '...' }.",
         ]
     );
     let a = ws.model.element("a").unwrap();
     assert_eq!((a.title.as_str(), a.description.as_str(), a.technology.as_str()), ("A", "Said here", "Rust"));
     assert_eq!(ws.model.element("b").unwrap().summary.as_str(), "Small");
     let rel = &ws.model.relations[0];
-    assert_eq!((rel.title.as_str(), rel.technology.as_str()), ("calls", "HTTP"));
+    assert_eq!(
+        (rel.title.as_str(), rel.technology.as_str(), rel.description.as_str()),
+        ("calls", "HTTP", "")
+    );
+    // The extend with a title in it changed nothing.
+    assert!(rel.tags.is_empty());
 }
 
 #[test]
@@ -705,4 +712,50 @@ fn a_color_named_like_rgb_is_a_name() {
     }]);
     assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
     assert_eq!(ws.model.tag_colors["ok"], "rgbGreen");
+}
+
+#[test]
+fn what_the_review_found_read_or_said() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element box { descriptionFile ./kind.md }
+  relationship async { metadata { protocol 'kafka'; retries '3' } }
+  deploymentNode vm
+}
+model {
+  a = box
+  b = box
+  c = box
+  a -[async]-> b { metadata { retries '5' } }
+  extend a { descriptionFile ./a.md }
+  extend b { description 'Said'; descriptionFile ./a.md }
+}
+deployment {
+  vm one { instanceOf a; instanceOf b }
+}
+views {
+  deployment view d {
+    include one.*
+    rank same { c }
+  }
+}"
+            .into(),
+        },
+        Source { name: "a.md".into(), text: "From *a file*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "12:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
+            "20:'c' is not deployed anywhere: in a deployment view, 'rank' puts its instances in a row, and it has none.",
+        ]
+    );
+    // A kind's description file is not read: it is not given to its elements.
+    assert!(ws.wanted.is_empty(), "{:?}", ws.wanted);
+    assert_eq!(ws.model.element("a").unwrap().description.as_str(), "From *a file*.");
+    assert_eq!(ws.model.element("b").unwrap().description.as_str(), "Said");
+    let pairs: Vec<String> = ws.model.relations[0].metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["protocol=kafka", "retries=5"]);
 }

@@ -452,7 +452,17 @@ impl Builder<'_> {
                         && let Some(element) = self.model.logical.resolve(&target.parts, None)
                     {
                         self.refer(TreeKind::Logical, target, element);
-                        named.extend(self.instances_of(element, target.span));
+                        let instances = self.instances_of(element, target.span);
+                        if instances.is_empty() {
+                            self.warn(
+                                target.span,
+                                format!(
+                                    "'{}' is not deployed anywhere: in a deployment view, 'rank' puts its instances in a row, and it has none.",
+                                    target.text()
+                                ),
+                            );
+                        }
+                        named.extend(instances);
                         continue;
                     }
                     self.find(target, scope);

@@ -29,6 +29,7 @@ pub(super) struct RelKindSpec {
     pub(super) words: Words,
     pub(super) tags: Vec<String>,
     pub(super) links: Vec<(String, String)>,
+    pub(super) metadata: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -118,9 +119,11 @@ impl Builder<'_> {
         // one file is fine: repositories gathered into one
         // model each carry the specification they were
         // checked against. Two that disagree is a problem.
+        // Its description says what the kind is, and is not given to its
+        // elements: a file it is kept in is not read.
         let spec = KindSpec {
             style: resolved,
-            words: self.kind_words(def),
+            words: def.words.clone(),
             tags: def.tags.clone(),
             links: links(&def.links).collect(),
             metadata: def.metadata.clone(),
@@ -160,6 +163,7 @@ impl Builder<'_> {
             words: self.kind_words(def),
             tags: def.tags.clone(),
             links: links(&def.links).collect(),
+            metadata: def.metadata.clone(),
         };
         match self.rel_kinds.get(&def.name) {
             Some(known) if *known == spec => {}
@@ -173,8 +177,8 @@ impl Builder<'_> {
         }
     }
 
-    /// What a kind says in words, its description read from its file if
-    /// it is kept in one.
+    /// What a relationship kind says in words, its description read from
+    /// its file if it is kept in one.
     fn kind_words(&mut self, def: &ast::KindDef) -> Words {
         let mut words = def.words.clone();
         if words.description.is_none()
