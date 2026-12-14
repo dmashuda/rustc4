@@ -7,7 +7,7 @@ use super::extend::Owner;
 use crate::model::{Element, Relation};
 use crate::style::Arrow;
 
-use super::{Builder, Scope, TreeKind, add_tags, article, links, merged, tidy};
+use super::{Builder, Scope, TreeKind, add_tags, article, extend_metadata, links, merged, tidy};
 use crate::text::{Text, tidy_text};
 
 impl Builder<'_> {
@@ -17,6 +17,11 @@ impl Builder<'_> {
         // written later, or in another file.
         for file in files {
             self.elements(&file.model, Scope::ELEMENTS);
+        }
+        // `extend` once every file's elements are in: it may come before
+        // what it extends, in the file or in the files read.
+        for file in files {
+            self.extend_elements(&file.model, Scope::ELEMENTS);
         }
         for file in files {
             self.relations(&file.model, Scope::ELEMENTS);
@@ -28,6 +33,9 @@ impl Builder<'_> {
         // their relationships are all there.
         for file in files {
             self.elements(&file.deployment, Scope::DEPLOYMENT);
+        }
+        for file in files {
+            self.extend_elements(&file.deployment, Scope::DEPLOYMENT);
         }
         for file in files {
             self.relations(&file.deployment, Scope::DEPLOYMENT);
@@ -55,33 +63,12 @@ impl Builder<'_> {
         }
     }
 
-    fn elements(&mut self, items: &[ModelItem], scope: Scope) {
+    /// The elements written in `items`, and those inside them; not what
+    /// an `extend` adds, which `extend_elements` does.
+    pub(super) fn elements(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
-            match item {
-                ModelItem::Element(def) => self.element(def, scope),
-                ModelItem::Extend { .. } | ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
-            }
-        }
-        // `extend` after the elements beside it, so it can come first in
-        // the file.
-        for item in items {
-            if let ModelItem::Extend { target, more } = item {
-                match self.resolve(target, scope) {
-                    Some(i) => {
-                        // More of the same element: its tags once each,
-                        // its metadata and links added to.
-                        let el = &mut self.model.tree_mut(scope.tree).elements[i];
-                        add_tags(&mut el.tags, &more.tags);
-                        el.metadata.extend(more.metadata.iter().cloned());
-                        el.links.extend(links(&more.links));
-                        self.extend_element_words(scope.tree, i, more);
-                        self.elements(&more.items, scope.within(i));
-                    }
-                    None => {
-                        let what = scope.tree.noun();
-                        self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
-                    }
-                }
+            if let ModelItem::Element(def) = item {
+                self.element(def, scope);
             }
         }
     }
@@ -479,7 +466,12 @@ impl Builder<'_> {
                         }
                         found.push(r);
                         add_tags(&mut rel.tags, &def.tags);
-                        rel.metadata.extend(def.metadata.iter().cloned());
+                        let kind = rel.kind.as_ref().and_then(|k| self.rel_kinds.get(k));
+                        extend_metadata(
+                            &mut rel.metadata,
+                            kind.map_or(&[][..], |k| &k.metadata),
+                            &def.metadata,
+                        );
                         rel.links.extend(links(&def.links));
                     }
                     self.extend_relation_words(scope.tree, &found, def);

@@ -749,7 +749,7 @@ views {
         said(&ws),
         [
             "12:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
-            "20:'c' is not deployed anywhere: in a deployment view, 'rank' puts its instances in a row, and it has none.",
+            "20:'c' has no instance of its own: in a deployment view, 'rank' puts an element's instances in a row. Name the instances to put in it, or deploy it with 'instanceOf'.",
         ]
     );
     // A kind's description file is not read: it is not given to its elements.
@@ -758,4 +758,57 @@ views {
     assert_eq!(ws.model.element("b").unwrap().description.as_str(), "Said");
     let pairs: Vec<String> = ws.model.relations[0].metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
     assert_eq!(pairs, ["protocol=kafka", "retries=5"]);
+}
+
+#[test]
+fn an_extend_may_come_before_what_it_extends_in_the_files_read() {
+    let ws = load(&[
+        Source {
+            name: "a.c4".into(),
+            text: "model {
+  extend x {
+    description 'From a'
+    metadata { owner 'team-a' }
+    y = service
+  }
+  extend x.y { technology 'Go' }
+  extend x -> z 'calls' { descriptionFile ./calls.md }
+}
+deployment {
+  extend prod.one { description 'Again' }
+}"
+            .into(),
+        },
+        Source {
+            name: "b.c4".into(),
+            text: "specification {
+  element service { metadata { owner 'platform'; tier 'b' } }
+  deploymentNode vm
+}
+model {
+  x = service 'X'
+  z = service 'Z'
+  x -> z 'calls'
+}
+deployment {
+  vm prod { one = instanceOf x 'One' 'Its own' }
+}"
+            .into(),
+        },
+        Source { name: "calls.md".into(), text: "Calls *it*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "11:The deployed instance already has a description: an extend can set it only when it is missing. Change it where it is written."
+        ]
+    );
+    let x = ws.model.element("x").unwrap();
+    assert_eq!(x.description.as_str(), "From a");
+    // A key an extend gives is instead of its kind's.
+    let pairs: Vec<String> = x.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["tier=b", "owner=team-a"]);
+    // What an extend adds inside can be extended too.
+    assert_eq!(ws.model.element("x.y").unwrap().technology, "Go");
+    assert_eq!(ws.model.relations[0].description.as_str(), "Calls *it*.");
 }

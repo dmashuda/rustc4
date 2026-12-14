@@ -3,12 +3,12 @@
 //! its title. As LikeC4 has it, so that the same sources mean the same
 //! thing.
 
-use crate::ast::{ElementDef, RelationDef, Words};
+use crate::ast::{ElementDef, ModelItem, RelationDef, Words};
 use crate::lexer::Span;
 use crate::model::TreeKind;
 use crate::text::{Text, tidy_text};
 
-use super::{Builder, tidy};
+use super::{Builder, Scope, add_tags, extend_metadata, links, tidy};
 
 /// Whose words: an element or node of a tree, or a relationship of one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,6 +46,44 @@ fn said<'a>(said: &'a [(String, Span)], words: &Words, may: &[&str]) -> Vec<Said
 }
 
 impl Builder<'_> {
+    /// Each `extend` in `items`, and in what is inside them, once every
+    /// element is in: more tags, links and metadata, the words it may give,
+    /// and the elements it adds inside.
+    pub(super) fn extend_elements(&mut self, items: &[ModelItem], scope: Scope) {
+        for item in items {
+            match item {
+                ModelItem::Element(def) => {
+                    // A duplicate was reported and dropped, and its body with it.
+                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
+                        self.extend_elements(&def.items, scope.within(i));
+                    }
+                }
+                ModelItem::Extend { target, more } => match self.resolve(target, scope) {
+                    Some(i) => {
+                        let kind = self.model.tree(scope.tree).elements[i].kind.clone();
+                        let kind_metadata = self.specs(scope.tree).get(&kind).map(|k| k.metadata.clone());
+                        let el = &mut self.model.tree_mut(scope.tree).elements[i];
+                        add_tags(&mut el.tags, &more.tags);
+                        extend_metadata(
+                            &mut el.metadata,
+                            kind_metadata.as_deref().unwrap_or_default(),
+                            &more.metadata,
+                        );
+                        el.links.extend(links(&more.links));
+                        self.extend_element_words(scope.tree, i, more);
+                        self.elements(&more.items, scope.within(i));
+                        self.extend_elements(&more.items, scope.within(i));
+                    }
+                    None => {
+                        let what = scope.tree.noun();
+                        self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
+                    }
+                },
+                ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
+            }
+        }
+    }
+
     /// Notes which of the words an extend may give the thing at `index`
     /// says itself. What its kind says is not its own: an extend may say
     /// otherwise.
@@ -62,6 +100,10 @@ impl Builder<'_> {
     /// summary or technology it does not say, nor another extend of it.
     pub(super) fn extend_element_words(&mut self, tree: TreeKind, index: usize, more: &ElementDef) {
         let owner = Owner::Element(tree);
+        let what = match self.model.tree(tree).elements[index].instance_of {
+            Some(_) => "deployed instance",
+            None => tree.noun(),
+        };
         for one in said(&more.said, &more.words, &MAY) {
             let Some(value) = one.value else {
                 self.error(one.span, format!("An extend cannot set the {}.", one.key));
@@ -69,7 +111,7 @@ impl Builder<'_> {
             };
             let key = MAY.into_iter().find(|k| *k == one.key).expect("one of those it may say");
             if !self.said.insert((owner, index, key)) {
-                self.already(one.span, tree.noun(), key);
+                self.already(one.span, what, key);
                 continue;
             }
             let element = &mut self.model.tree_mut(tree).elements[index];
@@ -82,7 +124,7 @@ impl Builder<'_> {
         // A description kept in a file, as one written out.
         if let Some((path, span)) = &more.description_file {
             if !self.said.insert((owner, index, "description")) {
-                self.already(*span, tree.noun(), "description");
+                self.already(*span, what, "description");
             } else if let Some(text) = self.description_file(path, *span) {
                 self.model.tree_mut(tree).elements[index].description = tidy_text(Some(&text));
             }
@@ -127,6 +169,17 @@ impl Builder<'_> {
                 match key {
                     "description" => rel.description = tidy_text(Some(&value)),
                     _ => rel.technology = tidy(&value),
+                }
+            }
+        }
+        // A description kept in a file, as one written out.
+        if let Some((path, span)) = &def.description_file {
+            if found.iter().any(|&r| self.said.contains(&(owner, r, "description"))) {
+                self.already(*span, "relationship", "description");
+            } else if let Some(text) = self.description_file(path, *span) {
+                for &r in found {
+                    self.said.insert((owner, r, "description"));
+                    self.model.tree_mut(tree).relations[r].description = tidy_text(Some(&text));
                 }
             }
         }

@@ -457,7 +457,7 @@ impl Builder<'_> {
                             self.warn(
                                 target.span,
                                 format!(
-                                    "'{}' is not deployed anywhere: in a deployment view, 'rank' puts its instances in a row, and it has none.",
+                                    "'{}' has no instance of its own: in a deployment view, 'rank' puts an element's instances in a row. Name the instances to put in it, or deploy it with 'instanceOf'.",
                                     target.text()
                                 ),
                             );

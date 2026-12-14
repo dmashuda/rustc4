@@ -113,6 +113,17 @@ fn merged(kind: &[(String, String)], own: &[(String, String)]) -> Vec<(String, S
     all
 }
 
+/// What an `extend` gives in metadata, added to what something has: a key
+/// it gives is instead of the kind's, as one the thing gives itself is.
+fn extend_metadata(
+    metadata: &mut Vec<(String, String)>,
+    kind: &[(String, String)],
+    more: &[(String, String)],
+) {
+    metadata.retain(|pair| !(more.iter().any(|(k, _)| *k == pair.0) && kind.contains(pair)));
+    metadata.extend(more.iter().cloned());
+}
+
 /// Links as the model has them: one written with no title has an empty one.
 fn links(written: &[(String, Option<String>)]) -> impl Iterator<Item = (String, String)> + '_ {
     written.iter().map(|(url, title)| (url.clone(), title.clone().unwrap_or_default()))

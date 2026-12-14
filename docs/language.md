@@ -186,7 +186,9 @@ model {
 }
 ```
 
-An element can be given more children, tags, metadata and links. A
+An `extend` can be in any file, before or after what it extends. An
+element can be given more children, tags, metadata and links; a key of
+metadata it gives replaces its kind's. A
 relationship, identified by its ends, kind and title, can be given more
 tags, metadata and links.
 
