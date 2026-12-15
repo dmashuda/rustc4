@@ -111,3 +111,11 @@ fn a_string_keeps_its_escaped_slashes_on_the_side() {
     // A string never closed keeps all of what it has.
     assert_eq!(kept(r"'open \/ end").as_deref(), Some(r"open \/ end"));
 }
+
+#[test]
+fn a_title_in_three_quotes_has_its_escapes_read_as_likec4_reads_them() {
+    assert_eq!(unescaped(r"a \/ b"), "a / b");
+    // An escaped backslash before a slash is a slash in a name, read later.
+    assert_eq!(unescaped(r"a \\/ b \t"), "a \\/ b \t");
+    assert_eq!(unescaped(r"none"), "none");
+}

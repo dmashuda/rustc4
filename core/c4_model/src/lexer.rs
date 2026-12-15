@@ -156,6 +156,20 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
     (lexer.tokens, lexer.errors, lexer.comments)
 }
 
+/// A string in three quotes with its escapes read, as LikeC4 reads a
+/// view's title there: `\/` a slash between folders, `\\/` one in a name.
+pub(crate) fn unescaped(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next().map(escaped)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// What a character after a `\` in a string stands for.
 fn escaped(c: char) -> char {
     match c {

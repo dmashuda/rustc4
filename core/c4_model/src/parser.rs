@@ -2,7 +2,7 @@
 //! line and carries on, so one typo does not hide the rest of the file.
 
 use crate::ast::*;
-use crate::lexer::{Problem, Tok, Token, lex};
+use crate::lexer::{Problem, Tok, Token, lex, unescaped};
 use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
@@ -821,8 +821,13 @@ impl Parser {
                 self.eat(&Tok::Colon);
                 let value = self.text("a string")?;
                 if word == "title" {
-                    let kept = self.tokens[self.at - 1].slashes_kept.clone();
-                    view.title = Some(kept.unwrap_or_else(|| value.to_string()));
+                    // As LikeC4 reads a title, for the folders in it.
+                    let token = &self.tokens[self.at - 1];
+                    view.title = Some(match &token.slashes_kept {
+                        Some(kept) => kept.clone(),
+                        None if token.markdown => unescaped(&value.to_string()),
+                        None => value.to_string(),
+                    });
                 } else {
                     view.description = Some(value);
                 }

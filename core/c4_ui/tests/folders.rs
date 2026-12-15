@@ -62,7 +62,7 @@ fn a_folder_opens_and_closes_on_a_tap() {
     assert_eq!(list(&ui.tap("folder.Payments"))[3], "  - Cards");
     // A folder no view is in is not opened.
     ui.tap("folder.Nowhere");
-    assert!(!ui.open.contains(&"Nowhere".to_string()));
+    assert!(!ui.open.contains("Nowhere"));
 }
 
 #[test]
@@ -149,4 +149,40 @@ fn a_view_named_beyond_the_list_says_its_folders_as_they_show() {
     ui.tap("view.slash");
     assert_eq!(ui.tap("view.index").back.unwrap().hint, "Back to Read / Write");
     assert_eq!(ui.tap("view.cards").back.unwrap().hint, "Back to Landscape");
+}
+
+#[test]
+fn a_closed_folder_of_new_views_says_they_are_new() {
+    let before = "specification { element box }
+        model { a = box; b = box }
+        views { view index { include * } }
+        views 'Team' { view old { include a } }";
+    let mut ui = ui(before);
+    ui.set_baseline(vec![Source { name: "m.c4".into(), text: before.into() }]);
+    let added = format!("{before}\nviews 'Team' {{ view added {{ include b }} }}");
+    let screen = ui.set_source(0, &added);
+    assert_eq!(
+        (screen.folders[0].item.text.as_str(), screen.folders[0].item.detail.as_str()),
+        ("Team", "new")
+    );
+    // With a view that was there and differs too, the folder has changed.
+    let screen = ui.set_source(0, &added.replace("include a }", "include a, b }"));
+    assert_eq!(screen.folders[0].item.detail, "changed");
+}
+
+#[test]
+fn a_folder_the_view_showing_is_renamed_out_of_is_forgotten() {
+    let mut ui = ui(TEXT);
+    ui.tap("view.cards");
+    let ids = |ui: &C4Ui| ui.open.iter().cloned().collect::<Vec<_>>();
+    assert_eq!(ids(&ui), ["Payments", "Payments/Cards"]);
+    ui.set_source(0, &TEXT.replace("'Cards / Debit'", "'Card / Debit'"));
+    // `Payments` still holds `refunds`, and stays open.
+    assert_eq!(ids(&ui), ["Payments", "Payments/Card"]);
+    ui.set_source(0, &TEXT.replace("'Cards / Debit'", "'Debit'"));
+    assert_eq!(ids(&ui), ["Payments"]);
+    // A folder that comes back later, not the one showing, starts closed.
+    ui.tap("view.index");
+    let screen = ui.set_source(0, TEXT);
+    assert_eq!(list(&screen)[2..4], ["- Payments", "  + Cards"]);
 }

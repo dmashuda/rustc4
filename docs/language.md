@@ -256,12 +256,13 @@ A view with no title is named as it is anywhere else, in its block's
 folder: after the element it is of, or `Landscape` for `index`. LikeC4 names
 it by its id there instead.
 
-`\/` in a title is a slash in a name, not between folders. In each folder,
-its folders come first, in the order of their names (`Area 2` before
-`Area 10`), then its views, in the order they are written. A folder opens
-when the view showing is in it. `rustc4 views`, `rustc4 query`, the MCP
-server and the language server name a view by its whole path:
-`Payments / Cards / Checkout`.
+`\/` in a title is a slash in a name, not between folders; in a title in
+three quotes, as in LikeC4, it is a slash between folders, and `\\/` one in
+a name. In each folder, its folders come first, in the order of their names
+(`Area 2` before `Area 10`), then its views, in the order they are written.
+A folder opens when the view showing is in it. `rustc4 views`,
+`rustc4 query`, the MCP server and the language server name a view by its
+whole path: `Payments / Cards / Checkout`.
 
 Any element with children that has no written view gets a generated one,
 so the viewer can open it. Its id is the element's name with `_` in place

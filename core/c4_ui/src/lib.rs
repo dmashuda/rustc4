@@ -57,6 +57,8 @@ mod review;
 mod spot;
 mod text;
 
+use std::collections::BTreeSet;
+
 use c4_layout::Diagram;
 use c4_model::{Severity, Source, Text, TreeKind, Workspace, plural};
 use serde::Serialize;
@@ -321,7 +323,7 @@ pub struct C4Ui {
     editable: bool,
     view: String,
     /// The folders of views open in the list, by their ids.
-    open: Vec<String>,
+    open: BTreeSet<String>,
     /// Views shown before this one, most recent last.
     history: Vec<String>,
     selected: Selection,
@@ -345,7 +347,7 @@ impl C4Ui {
             workspace: Workspace::default(),
             editable,
             view: String::new(),
-            open: Vec::new(),
+            open: BTreeSet::new(),
             history: Vec::new(),
             selected: Selection::Nothing,
             file: 0,
@@ -376,6 +378,9 @@ impl C4Ui {
                 .unwrap_or_default();
         }
         if self.where_listed() != where_it_was {
+            if let Some((_, folder)) = &where_it_was {
+                self.forget_folders_left(folder);
+            }
             self.open_folders_of_view();
         }
         self.compare_all();

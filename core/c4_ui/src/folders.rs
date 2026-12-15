@@ -4,6 +4,7 @@
 //! its views, in the order they are written.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 use c4_model::{View, plural};
 use serde::Serialize;
@@ -14,8 +15,8 @@ use crate::{C4Ui, Item};
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Folder {
     /// Opens or closes it: `selected` while it is open. While it is closed,
-    /// `detail` says that a view in it differs from the design last
-    /// accepted.
+    /// `detail` says whether the views in it differ from the design last
+    /// accepted, as a view's own does: `new` or `changed`.
     pub item: Item,
     /// What is in it, drawn under it: nothing while it is closed.
     pub folders: Vec<Folder>,
@@ -29,9 +30,9 @@ fn folder_id(path: &[String]) -> String {
     path.iter().map(part).collect::<Vec<_>>().join("/")
 }
 
-/// The ids of the folders a view is in, the outermost first.
-fn folders_of(view: &View) -> Vec<String> {
-    (1..=view.folder.len()).map(|n| folder_id(&view.folder[..n])).collect()
+/// The ids of a folder and of those it is in, the outermost first.
+fn folder_ids(folder: &[String]) -> Vec<String> {
+    (1..=folder.len()).map(|n| folder_id(&folder[..n])).collect()
 }
 
 /// `Area 2` before `Area 10`: a run of digits by the number it is, the rest
@@ -78,24 +79,22 @@ impl C4Ui {
         self.level(&views, 0)
     }
 
-    /// What is in a folder `depth` deep, given every view in it.
+    /// What is in a folder `depth` deep, given every view in it: each view
+    /// is looked at once, however many folders there are.
     fn level(&self, views: &[&View], depth: usize) -> (Vec<Folder>, Vec<Item>) {
-        let here = views.iter().filter(|v| v.folder.len() == depth).map(|v| self.view_item(v)).collect();
-        let deeper: Vec<&View> = views.iter().copied().filter(|v| v.folder.len() > depth).collect();
-        let mut names: Vec<&str> = Vec::new();
-        for view in &deeper {
-            if !names.contains(&view.folder[depth].as_str()) {
-                names.push(&view.folder[depth]);
+        let mut here = Vec::new();
+        // The folders this deep, by name, each with its views in the order
+        // they are written.
+        let mut folders: BTreeMap<&str, Vec<&View>> = BTreeMap::new();
+        for &view in views {
+            match view.folder.get(depth) {
+                Some(name) => folders.entry(name.as_str()).or_default().push(view),
+                None => here.push(self.view_item(view)),
             }
         }
-        names.sort_by(|a, b| natural(a, b));
-        let folders = names
-            .into_iter()
-            .map(|name| {
-                let inside: Vec<&View> = deeper.iter().copied().filter(|v| v.folder[depth] == name).collect();
-                self.folder(&inside, depth)
-            })
-            .collect();
+        let mut folders: Vec<(&str, Vec<&View>)> = folders.into_iter().collect();
+        folders.sort_by(|(a, _), (b, _)| natural(a, b).then_with(|| a.cmp(b)));
+        let folders = folders.iter().map(|(_, inside)| self.folder(inside, depth)).collect();
         (folders, here)
     }
 
@@ -111,18 +110,28 @@ impl C4Ui {
             let (folders, views) = self.level(inside, depth + 1);
             return Folder { item, folders, views };
         }
-        if inside.iter().any(|v| !self.view_change(&v.id).is_empty()) {
-            item = item.detail("changed");
-        }
+        item = item.detail(self.views_change(inside));
         Folder { item, folders: Vec::new(), views: Vec::new() }
     }
 
     /// Opens a folder of views (`folder.<id>`), or closes it.
     pub(crate) fn tap_folder(&mut self, id: &str) {
-        if let Some(at) = self.open.iter().position(|open| open == id) {
-            self.open.remove(at);
-        } else if self.workspace.model.views.iter().any(|v| folders_of(v).iter().any(|f| f == id)) {
-            self.open.push(id.to_string());
+        if self.open.contains(id) {
+            self.open.remove(id);
+        } else if self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).iter().any(|f| f == id)) {
+            self.open.insert(id.to_string());
+        }
+    }
+
+    /// Forgets that the folders the view showing was in were open, those no
+    /// view is in any more: renamed while it shows, a folder leaves no name
+    /// behind that a later one would come up open under. Other folders that
+    /// are gone are kept, as one may be for a moment while it is typed.
+    pub(crate) fn forget_folders_left(&mut self, folder: &[String]) {
+        for id in folder_ids(folder) {
+            if !self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).contains(&id)) {
+                self.open.remove(&id);
+            }
         }
     }
 
@@ -136,11 +145,7 @@ impl C4Ui {
     /// list.
     pub(crate) fn open_folders_of_view(&mut self) {
         let Some(view) = self.workspace.model.view_def(&self.view) else { return };
-        for id in folders_of(view) {
-            if !self.open.contains(&id) {
-                self.open.push(id);
-            }
-        }
+        self.open.extend(folder_ids(&view.folder));
     }
 }
 

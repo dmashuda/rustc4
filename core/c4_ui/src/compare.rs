@@ -142,6 +142,21 @@ impl C4Ui {
         }
     }
 
+    /// What a closed folder says of how the views in it differ: `new` if
+    /// every one that differs is new, `changed` if another differs, and
+    /// nothing if none does.
+    pub(crate) fn views_change(&self, views: &[&c4_model::View]) -> &'static str {
+        let differing: Vec<&ViewChange> =
+            views.iter().filter_map(|v| self.against.views.get(&v.id)).collect();
+        if differing.is_empty() {
+            ""
+        } else if differing.iter().all(|change| matches!(change, ViewChange::New)) {
+            "new"
+        } else {
+            "changed"
+        }
+    }
+
     /// What a view's place in the list says of how it differs.
     pub(crate) fn view_change(&self, view: &str) -> &'static str {
         match self.against.views.get(view) {

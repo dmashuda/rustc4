@@ -949,8 +949,9 @@ views {
             ("three", folder(&["Read / Write"]), "Both"),
             // A title of nothing but slashes names nothing.
             ("four", folder(&[]), "four"),
-            // In three quotes, a `\/` is as written: a slash in a name.
-            ("five", folder(&[]), "Markdown / stays"),
+            // In three quotes, as in LikeC4, `\/` is read as `/`: a slash
+            // between folders.
+            ("five", folder(&["Markdown"]), "stays"),
         ]
     );
     let paths: Vec<_> = ws.model.views.iter().map(View::path).collect();
