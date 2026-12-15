@@ -98,3 +98,16 @@ fn a_dot_after_a_space_is_spaced() {
     assert_eq!(found[1], (LexemeKind::Dot, true));
     assert_eq!(found[2], (LexemeKind::Word("uses".into()), false));
 }
+
+#[test]
+fn a_string_keeps_its_escaped_slashes_on_the_side() {
+    let kept = |text: &str| lex(0, text).0[0].slashes_kept.clone();
+    // Only a string with a `\/` has them; its value is as always.
+    assert_eq!(kept(r"'a / b'"), None);
+    assert_eq!(kept(r"'''a \/ b'''"), None);
+    assert_eq!(lex(0, r"'a \/ b'").0[0].tok, Tok::Str("a / b".into()));
+    // Other escapes are read as in the value; an escaped backslash is one.
+    assert_eq!(kept(r"'it\'s \/ x\ty \\/ z'").as_deref(), Some("it's \\/ x\ty \\/ z"));
+    // A string never closed keeps all of what it has.
+    assert_eq!(kept(r"'open \/ end").as_deref(), Some(r"open \/ end"));
+}

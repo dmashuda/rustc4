@@ -2,20 +2,18 @@
 //! line and carries on, so one typo does not hide the rest of the file.
 
 use crate::ast::*;
-use crate::lexer::{Problem, Tok, Token, lex, slashes_kept};
+use crate::lexer::{Problem, Tok, Token, lex};
 use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);
-    let mut p = Parser { text, tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
+    let mut p = Parser { tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
     p.file();
     p.errors.sort_by_key(|e| (e.span.line, e.span.col));
     (p.out, p.errors)
 }
 
-struct Parser<'a> {
-    /// The source, for a string wanted as it is written.
-    text: &'a str,
+struct Parser {
     tokens: Vec<Token>,
     at: usize,
     errors: Vec<Problem>,
@@ -31,7 +29,7 @@ type Res<T> = Result<T, Failed>;
 /// Said wherever a view asks for lines with corners.
 const ORTHO: &str = "'ortho' routing is not supported yet; lines are drawn as curves.";
 
-impl Parser<'_> {
+impl Parser {
     fn peek(&self) -> &Tok {
         &self.tokens[self.at].tok
     }
@@ -823,8 +821,8 @@ impl Parser<'_> {
                 self.eat(&Tok::Colon);
                 let value = self.text("a string")?;
                 if word == "title" {
-                    let written = slashes_kept(self.text, &self.tokens[self.at - 1]);
-                    view.title = Some(written.unwrap_or_else(|| value.to_string()));
+                    let kept = self.tokens[self.at - 1].slashes_kept.clone();
+                    view.title = Some(kept.unwrap_or_else(|| value.to_string()));
                 } else {
                     view.description = Some(value);
                 }

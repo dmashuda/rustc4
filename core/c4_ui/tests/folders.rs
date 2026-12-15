@@ -130,3 +130,23 @@ fn a_view_elsewhere_says_its_folders() {
     let rows: Vec<_> = also.rows.iter().map(|r| (r.text.as_str(), r.detail.as_str())).collect();
     assert_eq!(rows, [("Debit", "Payments / Cards"), ("Ten", "Area 10"), ("Two", "Area 2")]);
 }
+
+#[test]
+fn folders_whose_names_differ_by_a_slash_or_a_backslash_are_two() {
+    let paths = [vec!["a\\".to_string(), "b".to_string()], vec!["a/b".to_string()]];
+    assert_ne!(folder_id(&paths[0]), folder_id(&paths[1]));
+    assert_eq!(folder_id(&paths[0]), r"a\\/b");
+    assert_eq!(folder_id(&paths[1]), r"a\/b");
+}
+
+#[test]
+fn a_view_named_beyond_the_list_says_its_folders_as_they_show() {
+    let mut ui = ui(TEXT);
+    ui.tap("view.cards");
+    let screen = ui.tap("view.index");
+    assert_eq!(screen.back.unwrap().hint, "Back to Payments / Cards / Debit");
+    // A slash in a name is shown as it is, as in the list.
+    ui.tap("view.slash");
+    assert_eq!(ui.tap("view.index").back.unwrap().hint, "Back to Read / Write");
+    assert_eq!(ui.tap("view.cards").back.unwrap().hint, "Back to Landscape");
+}

@@ -252,6 +252,10 @@ views {
 }
 ```
 
+A view with no title is named as it is anywhere else, in its block's
+folder: after the element it is of, or `Landscape` for `index`. LikeC4 names
+it by its id there instead.
+
 `\/` in a title is a slash in a name, not between folders. In each folder,
 its folders come first, in the order of their names (`Area 2` before
 `Area 10`), then its views, in the order they are written. A folder opens

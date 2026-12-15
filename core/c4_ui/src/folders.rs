@@ -23,9 +23,10 @@ pub struct Folder {
 }
 
 /// A folder's id, by its path: `Payments/Cards`, a slash in a name written
-/// `\/`.
+/// `\/` and a backslash `\\`, so that no two paths have the same id.
 fn folder_id(path: &[String]) -> String {
-    path.iter().map(|part| part.replace('/', "\\/")).collect::<Vec<_>>().join("/")
+    let part = |name: &String| name.replace('\\', "\\\\").replace('/', "\\/");
+    path.iter().map(part).collect::<Vec<_>>().join("/")
 }
 
 /// The ids of the folders a view is in, the outermost first.

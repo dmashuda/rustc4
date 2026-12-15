@@ -572,7 +572,7 @@ impl C4Ui {
             .history
             .last()
             .and_then(|id| model.view_def(id))
-            .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.title)));
+            .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.named())));
         let errors = self.workspace.errors().count();
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
@@ -795,7 +795,7 @@ impl C4Ui {
         let here = self.diagram.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == fqn));
         if let Some(view) = here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| whole.view_def(id)) {
             actions.push(
-                Item::new(format!("open.{fqn}"), format!("Open “{}”", view.title))
+                Item::new(format!("open.{fqn}"), format!("Open “{}”", view.named()))
                     .hint("A closer view of this element"),
             );
         }
@@ -826,7 +826,7 @@ impl C4Ui {
             .filter(|v| v.id != self.view)
             .map(|v| {
                 Item::new(format!("view.{}", v.id), &v.title)
-                    .detail(v.folder_path())
+                    .detail(v.folder.join(" / "))
                     .hint(whole.words(&v.description))
             })
             .collect();
@@ -912,7 +912,7 @@ impl C4Ui {
             .as_deref()
             .and_then(|view| whole.view_def(view))
             .map(|view| {
-                Item::new(format!("open.{id}"), format!("Open “{}”", view.title))
+                Item::new(format!("open.{id}"), format!("Open “{}”", view.named()))
                     .hint("A view of what goes on along this line")
             })
             .into_iter()

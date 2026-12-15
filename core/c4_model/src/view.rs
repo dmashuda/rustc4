@@ -169,6 +169,8 @@ impl ViewSection {
 pub struct ComputedView {
     pub id: String,
     pub title: String,
+    /// The folders it is listed in, as [`crate::View::folder`].
+    pub folder: Vec<String>,
     pub description: String,
     pub direction: Direction,
     /// How far apart rows are, and the boxes in a row, if the view says:
@@ -188,6 +190,11 @@ pub struct ComputedView {
 }
 
 impl ComputedView {
+    /// Its folders and title as the viewer shows them: see [`crate::named`].
+    pub fn named(&self) -> String {
+        crate::model::named(&self.folder, &self.title)
+    }
+
     /// What a sequence of this view shows: only who takes part in a step,
     /// side by side in the order they come into it. No groups, and nobody
     /// who only stands by.
@@ -572,6 +579,7 @@ impl Model {
         Some(ComputedView {
             id: view.id.clone(),
             title: view.title.clone(),
+            folder: view.folder.clone(),
             description: self.words(&view.description),
             direction,
             rank_gap,
