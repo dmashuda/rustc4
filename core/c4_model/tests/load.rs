@@ -474,3 +474,447 @@ fn instances_are_related_as_their_elements_are() {
     assert_eq!(tree.relations[0].style.line, crate::Line::Dotted);
     // Nobody deployed the customer: nothing comes from it.
 }
+
+/// Every message of a workspace, after its line.
+fn said(ws: &Workspace) -> Vec<String> {
+    ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect()
+}
+
+#[test]
+fn a_kind_gives_every_one_of_its_kind_its_technology_links_and_metadata() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element system {
+    title 'A system'
+    descriptionFile ./kind.md
+    technology 'Rust'
+    link https://example.com/systems 'All systems'
+    metadata { owner 'platform'; tier 'b' }
+  }
+  relationship calls {
+    descriptionFile ./calls.txt
+    link https://example.com/calls
+  }
+}
+model {
+  a = system 'A' 'Its own'
+  b = system {
+    link https://example.com/b
+    metadata { tier 'a' }
+  }
+  a -[calls]-> b
+  a -> b 'also' { descriptionFile ./also.md }
+}"
+            .into(),
+        },
+        Source { name: "kind.md".into(), text: "A *system*.".into() },
+        Source { name: "calls.txt".into(), text: "Calls *it*.".into() },
+        Source { name: "also.md".into(), text: "Also **this**.".into() },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    let (a, b) = (ws.model.element("a").unwrap(), ws.model.element("b").unwrap());
+    // What it says of itself is its own...
+    assert_eq!((a.title.as_str(), a.description.as_str()), ("A", "Its own"));
+    // ...and its kind's title and description say what the kind is, not
+    // what each of its kind is: its technology is theirs.
+    assert_eq!((b.title.as_str(), b.description.as_str(), b.technology.as_str()), ("b", "", "Rust"));
+    // Links are both, the kind's first; a key of metadata its own replaces the kind's.
+    let urls: Vec<&str> = b.links.iter().map(|(url, _)| url.as_str()).collect();
+    assert_eq!(urls, ["https://example.com/systems", "https://example.com/b"]);
+    let pairs = |m: &[(String, String)]| m.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>();
+    assert_eq!(pairs(&b.metadata), ["owner=platform", "tier=a"]);
+    assert_eq!(pairs(&a.metadata), ["owner=platform", "tier=b"]);
+    let rels = &ws.model.relations;
+    assert_eq!(rels[0].description.as_str(), "Calls *it*.");
+    assert!(!rels[0].description.is_markdown());
+    assert_eq!(rels[0].links, [("https://example.com/calls".to_string(), String::new())]);
+    assert_eq!(rels[1].description.as_str(), "Also **this**.");
+}
+
+#[test]
+fn an_extend_sets_only_what_is_missing_and_never_the_title() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box; tag audited }
+model {
+  a = box 'A' 'Said here'
+  b = box
+  a -> b 'calls'
+  extend a {
+    description 'Said again'
+    technology 'Rust'
+    title 'Another'
+  }
+  extend b { summary 'Small' }
+  extend a -> b 'calls' { technology 'HTTP' }
+  extend a -> b { title 'calls'; #audited }
+  extend a -> b 'calls' 'More' 'gRPC'
+}"
+        .into(),
+    }]);
+    assert_eq!(
+        said(&ws),
+        [
+            "7:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
+            "9:An extend cannot set the title: write it where the element is.",
+            "13:An extend cannot set the title: the title after its target says which relationship is meant. Nothing in this extend is applied.",
+            // Strings after the title are not what LikeC4 reads.
+            "14:An extend names a relationship by its title alone: give its description in '{ }', as in extend a -> b 'title' { description '...' }.",
+            "14:An extend names a relationship by its title alone: give its technology in '{ }', as in extend a -> b 'title' { technology '...' }.",
+        ]
+    );
+    let a = ws.model.element("a").unwrap();
+    assert_eq!((a.title.as_str(), a.description.as_str(), a.technology.as_str()), ("A", "Said here", "Rust"));
+    assert_eq!(ws.model.element("b").unwrap().summary.as_str(), "Small");
+    let rel = &ws.model.relations[0];
+    assert_eq!(
+        (rel.title.as_str(), rel.technology.as_str(), rel.description.as_str()),
+        ("calls", "HTTP", "")
+    );
+    // The extend with a title in it changed nothing.
+    assert!(rel.tags.is_empty());
+}
+
+#[test]
+fn what_likec4_reads_is_read() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element box
+  relationship async
+  deploymentNode vm
+}
+model {
+  a = box 'A' 'What it does' 'Rust' 'tag1,tag2'
+  b = box
+  a .async b
+}
+deployment {
+  vm one { instanceOf a }
+}
+views {
+  view v {
+    descriptionFile ./v.md
+    include a with { notes 'Read, and not drawn' }
+    include b
+    autoLayout LeftRight 120 80 40 spline
+  }
+  dynamic view d {
+    a .async b 'asks' .async a
+  }
+  deployment view p {
+    group { textSize lg; include one.* }
+  }
+}"
+            .into(),
+        },
+        Source { name: "v.md".into(), text: "The *view*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "17:Notes on a box or a line in a view are not supported yet; they are not shown. A step's notes are.",
+            "19:A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
+            "25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",
+        ]
+    );
+    let a = ws.model.element("a").unwrap();
+    assert_eq!((a.description.as_str(), a.technology.as_str()), ("What it does", "Rust"));
+    let v = ws.model.views.iter().find(|v| v.id == "v").unwrap();
+    assert_eq!(v.description.as_str(), "The *view*.");
+    let d = ws.model.compute_view("d").unwrap();
+    let steps: Vec<&str> = d.edges.iter().map(|e| e.step.as_str()).collect();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(ws.model.compute_view("v").unwrap().direction, crate::ast::Direction::LeftRight);
+}
+
+#[test]
+fn a_tag_can_be_given_a_color() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  color brand #6d28d9
+  tag named { color red }
+  tag custom { color: brand }
+  tag written { color #f00 }
+  tag rgb { color rgb(0, 128, 255) }
+  tag plain
+  tag wrong { color nope }
+  tag what { shape person }
+}"
+        .into(),
+    }]);
+    let colors: Vec<String> = ws.model.tag_colors.iter().map(|(t, c)| format!("{t}={c}")).collect();
+    assert_eq!(colors, ["custom=brand", "named=red", "rgb=#0080ff", "written=#ff0000"]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    assert!(messages[0].starts_with("8:Unknown color 'nope'."), "{messages:#?}");
+    assert_eq!(messages[1], "9:A tag is given only a color, as in tag what { color red }: found 'shape'.");
+}
+
+#[test]
+fn what_a_kind_says_is_not_said_by_its_own_and_an_extend_changes_all_or_nothing() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  element service { technology 'Rust' }
+  relationship calls { technology 'HTTP' }
+}
+model {
+  a = service 'A' '' 'Rust'
+  b = service 'B'
+  a -> b 'reads'
+  a -> b 'writes' '' 'AMQP'
+  a -[calls]-> b
+  extend a { technology 'Go' }
+  extend b { technology 'Go' }
+  extend b { technology 'Java' }
+  extend a -> b { technology 'gRPC' }
+  extend a -[calls]-> b { technology 'gRPC' }
+}"
+        .into(),
+    }]);
+    let already = |line: u32, what: &str| {
+        format!(
+            "{line}:The {what} already has a technology: an extend can set it only when it is missing. Change it where it is written."
+        )
+    };
+    assert_eq!(
+        said(&ws),
+        [
+            // It says Rust itself, as its kind does.
+            already(11, "element"),
+            // Another extend said it first.
+            already(13, "element"),
+            // One of the two says it: neither is changed.
+            already(14, "relationship"),
+        ]
+    );
+    let tech = |fqn: &str| ws.model.element(fqn).unwrap().technology.clone();
+    assert_eq!((tech("a"), tech("b")), ("Rust".to_string(), "Go".to_string()));
+    let techs: Vec<&str> = ws.model.relations.iter().map(|r| r.technology.as_str()).collect();
+    // What a kind gives is not said by the relationship: an extend may change it.
+    assert_eq!(techs, ["", "AMQP", "gRPC"]);
+}
+
+#[test]
+fn a_color_named_like_rgb_is_a_name() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+  color rgbGreen #00ff00
+  tag ok { color rgbGreen }
+}"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    assert_eq!(ws.model.tag_colors["ok"], "rgbGreen");
+}
+
+#[test]
+fn what_the_review_found_read_or_said() {
+    let ws = load(&[
+        Source {
+            name: "m.c4".into(),
+            text: "specification {
+  element box { descriptionFile ./kind.md }
+  relationship async { metadata { protocol 'kafka'; retries '3' } }
+  deploymentNode vm
+}
+model {
+  a = box
+  b = box
+  c = box
+  a -[async]-> b { metadata { retries '5' } }
+  extend a { descriptionFile ./a.md }
+  extend b { description 'Said'; descriptionFile ./a.md }
+}
+deployment {
+  vm one { instanceOf a; instanceOf b }
+}
+views {
+  deployment view d {
+    include one.*
+    rank same { c }
+  }
+}"
+            .into(),
+        },
+        Source { name: "a.md".into(), text: "From *a file*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "12:The element already has a description: an extend can set it only when it is missing. Change it where it is written.",
+            "20:'c' has no instance of its own: in a deployment view, 'rank' puts an element's instances in a row. Name the instances to put in it, or deploy it with 'instanceOf'.",
+        ]
+    );
+    // A kind's description file is not read: it is not given to its elements.
+    assert!(ws.wanted.is_empty(), "{:?}", ws.wanted);
+    assert_eq!(ws.model.element("a").unwrap().description.as_str(), "From *a file*.");
+    assert_eq!(ws.model.element("b").unwrap().description.as_str(), "Said");
+    let pairs: Vec<String> = ws.model.relations[0].metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["protocol=kafka", "retries=5"]);
+}
+
+#[test]
+fn an_extend_may_come_before_what_it_extends_in_the_files_read() {
+    let ws = load(&[
+        Source {
+            name: "a.c4".into(),
+            text: "model {
+  extend x {
+    description 'From a'
+    metadata { owner 'team-a' }
+    y = service
+  }
+  extend x.y { technology 'Go' }
+  extend x -> z 'calls' { descriptionFile ./calls.md }
+}
+deployment {
+  extend prod.one { description 'Again' }
+}"
+            .into(),
+        },
+        Source {
+            name: "b.c4".into(),
+            text: "specification {
+  element service { metadata { owner 'platform'; tier 'b' } }
+  deploymentNode vm
+}
+model {
+  x = service 'X'
+  z = service 'Z'
+  x -> z 'calls'
+}
+deployment {
+  vm prod { one = instanceOf x 'One' 'Its own' }
+}"
+            .into(),
+        },
+        Source { name: "calls.md".into(), text: "Calls *it*.".into() },
+    ]);
+    assert_eq!(
+        said(&ws),
+        [
+            "11:The deployed instance already has a description: an extend can set it only when it is missing. Change it where it is written."
+        ]
+    );
+    let x = ws.model.element("x").unwrap();
+    assert_eq!(x.description.as_str(), "From a");
+    // A key an extend gives is instead of its kind's.
+    let pairs: Vec<String> = x.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["tier=b", "owner=team-a"]);
+    // What an extend adds inside can be extended too.
+    assert_eq!(ws.model.element("x.y").unwrap().technology, "Go");
+    assert_eq!(ws.model.relations[0].description.as_str(), "Calls *it*.");
+}
+
+#[test]
+fn kinds_agree_on_what_they_give_and_an_instance_is_extended_as_written() {
+    let ws = load(&[
+        Source {
+            name: "a.c4".into(),
+            text: "specification {
+  element service {
+    description 'A service, as one repository puts it'
+    metadata { tier 'gold' }
+  }
+  deploymentNode vm
+}
+model {
+  api = service 'API' { summary 'From the element'; description 'The element' }
+}
+deployment {
+  vm prod { api = instanceOf api }
+  extend prod.api {
+    description 'From the extend'
+    metadata { tier 'silver' }
+  }
+}"
+            .into(),
+        },
+        // Another repository says what the kind is in other words: that is
+        // no disagreement about what its elements are given.
+        Source {
+            name: "b.c4".into(),
+            text: "specification {
+  element service { metadata { tier 'gold' } }
+}"
+            .into(),
+        },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
+    let api = &ws.model.deployment.elements[ws.model.deployment.index_of("prod.api").unwrap()];
+    // Said instead of the element's summary too, as an instance's own is.
+    assert_eq!((api.description.as_str(), api.summary.as_str()), ("From the extend", ""));
+    let pairs: Vec<String> = api.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["tier=silver"]);
+}
+
+#[test]
+fn the_fifth_review_rank_duplicates_and_unread_files() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box; deploymentNode vm }
+model {
+  api = box
+  a = box { x = box }
+  a = box { extend x { description 'From a dropped duplicate' } }
+}
+deployment {
+  vm one { instanceOf api }
+  vm two { api2 = instanceOf api; i = instanceOf api { descriptionFile ./missing.md } }
+  extend two.i { description 'Said by the extend' }
+}
+views {
+  deployment view d {
+    include one.*, two.*
+    rank same { api }
+  }
+}"
+        .into(),
+    }]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 2, "{messages:#?}");
+    assert!(messages[0].starts_with("5:There is already an element 'a'."), "{messages:#?}");
+    assert!(messages[1].starts_with("9:There is no file 'missing.md'"), "{messages:#?}");
+    // What is in a duplicate that was dropped is not read.
+    assert_eq!(ws.model.element("a.x").unwrap().description.as_str(), "");
+    // A file that was not read says nothing: the extend's description is the one.
+    let tree = &ws.model.deployment;
+    assert_eq!(tree.elements[tree.index_of("two.i").unwrap()].description.as_str(), "Said by the extend");
+    // `api` is the element, every instance of it: the unnamed one is
+    // called that too, and is not all it means.
+    let view = ws.model.compute_view("d").unwrap();
+    assert_eq!(view.ranks[0].nodes, ["one.api", "two.api2", "two.i"]);
+}
+
+#[test]
+fn an_instance_adds_to_its_metadata_and_a_dropped_duplicate_relates_nothing() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element system { metadata { owner 'platform' } }; deploymentNode vm }
+model {
+  a = system
+  b = system
+  a = system { -> b 'from the duplicate' }
+}
+deployment {
+  vm n { instanceOf a { metadata { region 'eu' } } }
+}"
+        .into(),
+    }]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(messages[0].starts_with("5:There is already an element 'a'."), "{messages:#?}");
+    // What is inside the duplicate is dropped with it.
+    assert!(ws.model.relations.is_empty());
+    let tree = &ws.model.deployment;
+    let instance = &tree.elements[tree.index_of("n.a").unwrap()];
+    let pairs: Vec<String> = instance.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["owner=platform", "region=eu"]);
+}

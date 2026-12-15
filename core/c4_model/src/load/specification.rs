@@ -3,30 +3,33 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{self, SpecItem};
+use crate::ast::{self, SpecItem, Words};
 use crate::model::Kind;
 use crate::style::{ElementStyle, RelationStyle};
-use crate::text::Text;
 
 use super::look::parse_color;
-use super::{Builder, TreeKind, tidy};
+use super::{Builder, TreeKind, links, tidy};
+use crate::lexer::Span;
 
+/// What a kind of element or node gives every one of its kind: each is
+/// theirs unless they say otherwise. Tags, links and metadata are added to
+/// theirs, a key of metadata they give replacing the kind's.
 #[derive(PartialEq)]
 pub(super) struct KindSpec {
     pub(super) style: ElementStyle,
-    pub(super) technology: Option<String>,
-    pub(super) notation: Option<String>,
+    pub(super) words: Words,
     pub(super) tags: Vec<String>,
+    pub(super) links: Vec<(String, String)>,
+    pub(super) metadata: Vec<(String, String)>,
 }
 
 #[derive(PartialEq)]
 pub(super) struct RelKindSpec {
     pub(super) style: RelationStyle,
-    pub(super) title: Option<String>,
-    pub(super) description: Option<Text>,
-    pub(super) technology: Option<String>,
-    pub(super) notation: Option<String>,
+    pub(super) words: Words,
     pub(super) tags: Vec<String>,
+    pub(super) links: Vec<(String, String)>,
+    pub(super) metadata: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -62,11 +65,50 @@ impl Builder<'_> {
                     SpecItem::Element(def) => self.element_kind(def, TreeKind::Logical),
                     SpecItem::Node(def) => self.element_kind(def, TreeKind::Deployment),
                     SpecItem::Relationship(def) => self.relation_kind(def),
-                    SpecItem::Tag | SpecItem::Color { .. } => {}
+                    SpecItem::Tag { name, color: Some((value, span)) } => self.tag_color(name, value, *span),
+                    SpecItem::Tag { .. } | SpecItem::Color { .. } => {}
                 }
             }
         }
         self.model.relation_kinds = self.rel_kinds.keys().cloned().collect();
+    }
+
+    /// The color a tag is shown in: one named, or one written out.
+    fn tag_color(&mut self, name: &str, value: &str, span: Span) {
+        // As `color_value` leaves one written out: `#f00`, `rgb(255,0,0)`.
+        let color = if value.starts_with('#') || value.starts_with("rgb(") || value.starts_with("rgba(") {
+            match parse_color(value) {
+                Some((hex, solid)) => {
+                    if !solid {
+                        self.warn(
+                            span,
+                            format!(
+                                "A see-through color ('{value}') is not supported yet; it is drawn solid."
+                            ),
+                        );
+                    }
+                    Some(hex)
+                }
+                None => {
+                    self.error(
+                        span,
+                        format!("'{value}' is not a color: write it as #rrggbb, or rgb(r, g, b)."),
+                    );
+                    None
+                }
+            }
+        } else {
+            self.color(value, span)
+        };
+        let Some(color) = color else { return };
+        match self.model.tag_colors.get(name) {
+            Some(known) if *known != color => {
+                self.error(span, format!("The tag '{name}' is given two colors, '{known}' and '{color}': give it one, the same in every specification that declares it."));
+            }
+            _ => {
+                self.model.tag_colors.insert(name.to_string(), color);
+            }
+        }
     }
 
     /// A kind of what `tree` holds.
@@ -77,11 +119,20 @@ impl Builder<'_> {
         // one file is fine: repositories gathered into one
         // model each carry the specification they were
         // checked against. Two that disagree is a problem.
+        // Only what it gives its elements is compared, and kept: its
+        // title, description and summary say what the kind is, and are
+        // not given to them (a file its description is kept in is not
+        // read).
         let spec = KindSpec {
             style: resolved,
-            technology: def.words.technology.clone(),
-            notation: def.words.notation.clone(),
+            words: Words {
+                technology: def.words.technology.clone(),
+                notation: def.words.notation.clone(),
+                ..Words::default()
+            },
             tags: def.tags.clone(),
+            links: links(&def.links).collect(),
+            metadata: def.metadata.clone(),
         };
         let what = tree.noun();
         match self.specs(tree).get(&def.name) {
@@ -115,11 +166,10 @@ impl Builder<'_> {
         }
         let spec = RelKindSpec {
             style: resolved,
-            title: def.words.title.clone(),
-            description: def.words.description.clone(),
-            technology: def.words.technology.clone(),
-            notation: def.words.notation.clone(),
+            words: self.kind_words(def),
             tags: def.tags.clone(),
+            links: links(&def.links).collect(),
+            metadata: def.metadata.clone(),
         };
         match self.rel_kinds.get(&def.name) {
             Some(known) if *known == spec => {}
@@ -131,6 +181,18 @@ impl Builder<'_> {
                 self.rel_kinds.insert(def.name.clone(), spec);
             }
         }
+    }
+
+    /// What a relationship kind says in words, its description read from
+    /// its file if it is kept in one.
+    fn kind_words(&mut self, def: &ast::KindDef) -> Words {
+        let mut words = def.words.clone();
+        if words.description.is_none()
+            && let Some((path, span)) = &def.description_file
+        {
+            words.description = self.description_file(path, *span);
+        }
+        words
     }
 
     /// What the specification says of each kind of what a tree holds.

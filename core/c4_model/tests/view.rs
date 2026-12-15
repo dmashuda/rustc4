@@ -627,16 +627,12 @@ views {
         [
             "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
             "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
-            "4:What a tag is given in '{ }' (its color) is not supported yet; it is ignored.",
-            "6:A link on a kind is not supported yet; give it to the elements themselves.",
             "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
             "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "14:'diff' blocks are not supported yet; this one is ignored.",
-            "17:A link on a view is not supported yet; it is not shown anywhere.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
-            "25:'metadata' on a step is not supported yet; it is ignored.",
         ]
     );
     // And what could be drawn is: every step of every block, in order.
@@ -644,6 +640,9 @@ views {
     let steps = ws.model.compute_view("d").unwrap();
     let said: Vec<&str> = steps.edges.iter().map(|e| e.step.as_str()).collect();
     assert_eq!(said, ["1", "2", "3", "4", "5", "6", "7"]);
+    // A step's metadata is its own.
+    assert_eq!(steps.edges[0].metadata, [("k".to_string(), "v".to_string())]);
+    assert!(steps.edges[1].metadata.is_empty());
 }
 
 #[test]
@@ -1119,7 +1118,7 @@ views {
             "13:Naming something inside a deployed instance ('part') is not supported yet; the instance 'one.a' as a whole is meant.",
             "14:There is no deployment node 'nowhere'.",
             "15:There is no deployment node 'three' to extend.",
-            "20:Global styles and predicates in a deployment view are not supported yet; this one is ignored.",
+            "20:LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.",
             "23:There is no element 'one'.",
         ]
     );
@@ -1138,6 +1137,41 @@ views {
     assert_eq!(said, ["one.a -> two.b tells", "one.a -> one.x "]);
     let view = ws.model.compute_view("d").unwrap();
     assert_eq!(view.nodes.len(), 3);
+}
+
+#[test]
+fn an_element_in_a_deployment_rank_is_its_instances() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element box; deploymentNode vm }
+model {
+  a = box
+  b = box
+  a -> b
+}
+deployment {
+  vm one { instanceOf a; instanceOf b }
+  vm two { instanceOf a }
+}
+views {
+  deployment view d {
+    include one.*, two.*
+    rank same { a }
+    rank sink { one.b }
+  }
+}"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("d").unwrap();
+    let ranks: Vec<(Rank, Vec<String>)> = view.ranks.iter().map(|r| (r.rank, r.nodes.clone())).collect();
+    assert_eq!(
+        ranks,
+        [
+            (Rank::Same, vec!["one.a".to_string(), "two.a".to_string()]),
+            (Rank::Sink, vec!["one.b".to_string()])
+        ]
+    );
 }
 
 // ----------------------------------------------------------- groups --
@@ -1321,7 +1355,7 @@ views {
             "11:There is no element 'nope'.",
             "12:A group holds what it includes: use 'global predicate' here, and 'global style' in the view itself.",
             "13:There is no global predicate group 'missing'. Define it in a 'global { }' block.",
-            "17:Global styles and predicates in a deployment view are not supported yet; this one is ignored.",
+            "17:LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.",
         ]
     );
     // The frame is drawn all the same, in its usual color.

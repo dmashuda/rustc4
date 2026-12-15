@@ -129,6 +129,8 @@ pub struct View {
     pub id: String,
     pub title: String,
     pub description: Text,
+    /// (url, title): where more about it is.
+    pub links: Vec<(String, String)>,
     /// The element this is a view *of*, if any.
     pub of: Option<usize>,
     /// Where it is written; `None` for a view nobody wrote (an element's
@@ -158,6 +160,7 @@ pub(crate) struct Step {
     pub target: usize,
     pub title: String,
     pub technology: String,
+    pub metadata: Vec<(String, String)>,
     pub notes: Text,
     pub notation: String,
     pub style: RelationStyle,
@@ -235,6 +238,9 @@ pub struct Model {
     pub generated_views: Vec<View>,
     /// `specification { color name #hex }`
     pub colors: BTreeMap<String, String>,
+    /// `specification { tag name { color red } }`: the color a tag is
+    /// shown in, by the name of one or as `#rrggbb`.
+    pub tag_colors: BTreeMap<String, String>,
     /// `specification { element name }`
     pub kinds: BTreeMap<String, Kind>,
     /// `specification { deploymentNode name }`

@@ -150,6 +150,28 @@ impl Link {
     }
 }
 
+/// A tag, and the colors it is shown in: those of the color its
+/// specification gives it, or empty for the page's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Tag {
+    pub name: String,
+    pub fill: String,
+    pub text: String,
+}
+
+impl Tag {
+    fn of(model: &c4_model::Model, name: &str) -> Tag {
+        let (fill, text) = match model.tag_colors.get(name) {
+            Some(color) => {
+                let swatch = c4_layout::theme::element(color, &model.colors);
+                (swatch.fill, swatch.text)
+            }
+            None => (String::new(), String::new()),
+        };
+        Tag { name: name.to_string(), fill, text }
+    }
+}
+
 /// The panel about what is selected.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Details {
@@ -159,7 +181,7 @@ pub struct Details {
     pub technology: String,
     /// What is said of it at length: blocks of text, one under another.
     pub description: Vec<Block>,
-    pub tags: Vec<String>,
+    pub tags: Vec<Tag>,
     pub links: Vec<Link>,
     /// What can be done from here: open the closer view.
     pub actions: Vec<Item>,
@@ -219,6 +241,8 @@ pub struct Screen {
     /// The showing view's title.
     pub title: String,
     pub description: String,
+    /// Where more about the showing view is: its `link`s.
+    pub links: Vec<Link>,
     /// The showing view's id, for a front end that keeps it somewhere (a
     /// URL): pass it back as `view.<id>` to return here.
     pub view: String,
@@ -537,6 +561,9 @@ impl C4Ui {
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
             description: showing.map(|v| model.words(&v.description)).unwrap_or_default(),
+            links: showing
+                .map(|v| v.links.iter().map(|(url, title)| Link::new(url, title)).collect())
+                .unwrap_or_default(),
             view: self.view.clone(),
             views_title: "Views".into(),
             views,
@@ -786,8 +813,7 @@ impl C4Ui {
             sections.push(Section { title: "Also in".into(), rows: in_views });
         }
         if !el.metadata.is_empty() {
-            let rows = el.metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect();
-            sections.push(Section { title: "Metadata".into(), rows });
+            sections.push(metadata_section(&el.metadata));
         }
         Some(Details {
             title: el.title.clone(),
@@ -799,7 +825,7 @@ impl C4Ui {
             },
             technology: el.technology.clone(),
             description: self.reader().blocks(el.description_or_summary()),
-            tags: el.tags.clone(),
+            tags: el.tags.iter().map(|t| Tag::of(whole, t)).collect(),
             links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
             sections,
@@ -857,6 +883,9 @@ impl C4Ui {
         if !rows.is_empty() || edge.step.is_empty() {
             sections.push(Section { title: "Relationships".into(), rows });
         }
+        if !edge.metadata.is_empty() {
+            sections.push(metadata_section(&edge.metadata));
+        }
         let actions = edge
             .navigate_to
             .as_deref()
@@ -880,6 +909,14 @@ impl C4Ui {
             discussion: None,
             close: Item::new("details.close", "Close"),
         })
+    }
+}
+
+/// A row for each key of something's metadata, with its value.
+fn metadata_section(metadata: &[(String, String)]) -> Section {
+    Section {
+        title: "Metadata".into(),
+        rows: metadata.iter().map(|(k, v)| Item::new("", k).detail(v)).collect(),
     }
 }
 

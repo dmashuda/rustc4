@@ -65,7 +65,7 @@ specification {
   }
 
   tag ours
-  tag legacy
+  tag legacy { color amber }
 
   color brand #6d28d9
   color paper rgb(120, 113, 108)
@@ -74,11 +74,15 @@ specification {
 
 | Statement | Meaning |
 | --- | --- |
-| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags and `notation` apply to every element of the kind |
-| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, `notation`, `title`, `description` and `technology` apply to every relationship of the kind |
+| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
+| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
-| `tag <name>` | A tag, written `#name` where it is used |
+| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color (a theme color, one declared here, or `#hex`), which the viewer's panel shows it in |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
+
+What an element or relationship says itself is said instead of what its
+kind gives it. Tags and links are both, the kind's first. Metadata is both too,
+except that a key the element gives replaces the kind's.
 
 A kind's `notation` is the text its entry gets in the
 [legend](cli.md#legends). A view can override it for the elements it names:
@@ -109,7 +113,8 @@ model {
 ```
 
 An element is `name = kind`, optionally followed by up to three strings:
-its title, description and technology. Elements nest to any depth, and an
+its title, description and technology. A fourth string, tags in
+Structurizr's way, is read and ignored, as LikeC4 does. Elements nest to any depth, and an
 element is referred to by its full name, `shop.api`.
 
 Inside the braces:
@@ -158,6 +163,7 @@ Inside an element, `-> b` is a relationship from that element.
 | `line` | `solid`, `dashed`, `dotted` |
 | `color` | A theme color or one declared in the specification |
 | `head`, `tail` | `normal`, `open`, `vee`, `crow`, `diamond`, `dot`, the hollow `onormal`, `odiamond` and `odot`, or `none` |
+| `descriptionFile ./docs/calls.md` | Read the description from a file, as for an element |
 | `#tag`, `link`, `metadata` | As for an element |
 | `navigateTo <view>` | A view that shows more about this relationship. Double-clicking the line opens it, in every view where the line is drawn |
 
@@ -180,9 +186,24 @@ model {
 }
 ```
 
-An element can be given more children, tags, metadata and links. A
-relationship, identified by its ends and title, can be given more tags,
-metadata and links.
+An `extend` can be in any file, before or after what it extends, if that
+is written out as an element; one added inside another `extend` can be
+extended only after it. An
+element can be given more children, tags, metadata and links; a key of
+metadata it gives replaces its kind's. A
+relationship, identified by its ends, kind and title, can be given more
+tags, metadata and links.
+
+An `extend` can also give a `description`, `summary` or `technology` (a
+relationship: a `description` or `technology`) to something that does not
+say one itself; what its kind gives it does not count. Giving one it says,
+or one another extend gave, is an error, and so is a `title`: an extend
+never changes what a thing is called: an extend of a relationship with a
+`title` in its body changes nothing. A description can also come from a
+`descriptionFile`. An extend that names several relationships changes none
+of them if any says the word already. Strings after the title
+(`extend a -> b 'title' 'description'`) are an error: write them in the
+braces.
 
 ## views
 
@@ -193,6 +214,7 @@ views {
   view index {
     title 'Landscape'
     description 'The shop and everything around it'
+    link https://example.com/architecture 'Architecture notes'
     include *
   }
 
@@ -209,7 +231,9 @@ views {
 ```
 
 `view <id> of <element>` scopes the view to an element. `view b extends a`
-starts from everything view `a` contains.
+starts from everything view `a` contains. A view's description can be kept
+in a file: `descriptionFile ./views/index.md`. A view's links are shown
+under its title in the viewer, and by `rustc4 query`.
 
 Any element with children that has no written view gets a generated one,
 so the viewer can open it. Its id is the element's name with `_` in place
@@ -338,7 +362,9 @@ views {
 By default the steps are drawn as numbered lines on a diagram. Add
 `variant sequence` to draw a sequence diagram instead.
 
-A step can have `notes` and its own `navigateTo`.
+A step can have `notes`, `metadata` (shown in the viewer's panel when the
+step is selected) and its own `navigateTo`. A step of a kind is
+written `a -[async]-> b` or `a .async b`.
 
 Steps can be grouped into blocks. In a sequence diagram each block is drawn
 as a frame around its steps. In the default variant the steps are shown in
@@ -403,8 +429,8 @@ properties, and can be extended with `extend`.
 after the element unless you name it (`primary = instanceOf shop.db`). It
 looks like the element except where it says otherwise: `title`,
 `description`, `technology`, `style` and `icon` replace the element's, its
-tags and links are added to the element's, and its `metadata` replaces the
-element's.
+tags and links are added to the element's, and a key of `metadata` it
+gives replaces the element's.
 
 **Relationships** come from two places. A relationship in the model between
 two elements is drawn between their instances, each joined to the nearest
@@ -422,6 +448,9 @@ replication, are written between nodes and instances inside the
   around them when that is needed to tell them apart.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
+- An element named in `rank` means each of its instances; one deployed
+  nowhere is a warning.
+- As in LikeC4, a deployment view takes no `global` style or predicate.
 
 ## global
 
@@ -527,10 +556,10 @@ dropped silently.
 Views:
 
 - manual layout, and `ortho` line routing (lines are drawn as curves)
+- a third distance in `autoLayout`, between a box and what is around it
+- `notes` on a box or a line in `with { }` (a step's notes are shown)
 - `order` (views are listed in the order they are written)
-- links on a view
-- `multiple` on a `group`
-- `metadata` on a step of a dynamic view
+- `multiple`, `size`, `padding` and `textSize` on a `group`
 
 Styles:
 
@@ -538,18 +567,14 @@ Styles:
 - `sizing fixed` (a box grows to fit its text)
 - `iconColor`
 - LikeC4's bundled icons (`tech:rust`, `aws:lambda`) and `@/` image aliases
-- a tag's own color
 
 Model:
 
 - `diff` blocks
 - `multiple` on a relationship (relationships between the same two boxes
   are drawn as one line)
-- links on a kind
 
 Deployment:
 
 - naming something inside an instance: `vm.db.log` is read as the instance
   `vm.db`
-- an element, rather than an instance, in a deployment view's `rank`
-- `global` rules in a deployment view

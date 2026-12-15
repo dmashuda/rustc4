@@ -38,8 +38,12 @@ pub(super) fn parse_color(value: &str) -> Option<(String, bool)> {
     Some((format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), solid))
 }
 
+/// Said where a view gives a box or a line `notes`.
+const NOTES: &str =
+    "Notes on a box or a line in a view are not supported yet; they are not shown. A step's notes are.";
+
 impl Builder<'_> {
-    fn color(&mut self, value: &str, span: Span) -> Option<String> {
+    pub(super) fn color(&mut self, value: &str, span: Span) -> Option<String> {
         if THEME_COLORS.contains(&value) || self.model.colors.contains_key(value) {
             return Some(value.to_string());
         }
@@ -208,6 +212,7 @@ impl Builder<'_> {
                 "description" | "summary" => with.description = Some(value.clone()),
                 "technology" => with.technology = Some(value.clone()),
                 "notation" => with.notation = Some(value.clone()),
+                "notes" => self.warn(*span, NOTES.into()),
                 // Whether there is such a view is seen when it is drawn.
                 "navigateTo" => with.navigate_to = Some(value.clone()),
                 _ => self.element_prop(&mut with.look, key, value, *span),
@@ -227,8 +232,9 @@ impl Builder<'_> {
                 "title" => with.title = Some(value.trim().to_string()),
                 "technology" => with.technology = Some(value.trim().to_string()),
                 "notation" => with.notation = Some(value.trim().to_string()),
+                "notes" => self.warn(*span, NOTES.into()),
                 // Read, and not drawn.
-                "description" | "notes" => {}
+                "description" => {}
                 _ => self.relation_prop(&mut with.look, key, value, *span),
             }
         }

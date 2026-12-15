@@ -83,6 +83,9 @@ fn opens_on_the_landscape() {
     let screen = ui.screen();
     assert_eq!((screen.title.as_str(), screen.view.as_str()), ("Landscape", "index"));
     assert_eq!(screen.description, "The shop and everything around it");
+    let link =
+        Link { url: "https://example.com/shop/architecture".into(), text: "Architecture notes".into() };
+    assert_eq!(screen.links, [link]);
     assert_eq!(
         texts(&screen.views),
         [
@@ -159,7 +162,10 @@ fn selecting_an_element_says_what_it_is() {
     );
 
     // From a row to another element, to another view, and it stays selected there.
-    assert_eq!(ui.tap("node.shop.fulfilment").details.unwrap().tags, ["next"]);
+    // A tag is shown in the color its specification gives it.
+    let tags = ui.tap("node.shop.fulfilment").details.unwrap().tags;
+    let swatch = c4_layout::theme::element("amber", &Default::default());
+    assert_eq!(tags, [Tag { name: "next".into(), fill: swatch.fill, text: swatch.text }]);
     let screen = ui.tap("view.orders");
     assert_eq!(screen.selected, "node.shop.fulfilment");
     // Not where it does not show.
@@ -357,6 +363,7 @@ fn the_screen_is_json_without_the_diagram() {
             "empty",
             "exports",
             "legend",
+            "links",
             "notice",
             "pins",
             "problems",
@@ -401,6 +408,11 @@ fn a_step_of_a_dynamic_view_says_which_it_is() {
     assert_eq!(details.subtitle, "Step 4");
     assert_eq!(said(&details.description), "charges the card");
     assert_eq!(details.sections[0].title, "Relationships");
+    assert_eq!(details.sections[1].title, "Metadata");
+    assert_eq!(
+        (details.sections[1].rows[0].text.as_str(), details.sections[1].rows[0].detail.as_str()),
+        ("timeout", "30s")
+    );
     // Nothing in the model goes from the provider back to the shop.
     let details = ui.tap("edge.payments->shop.api.orders#5").details.expect("details");
     assert_eq!(details.sections.len(), 1);

@@ -1,13 +1,13 @@
 //! The views: each one written, what it extends, its rules and its steps,
 //! and the views nobody wrote.
 
-use crate::ast::{self, GlobalKind, StepWord, ViewDef, ViewRule};
+use crate::ast::{self, GlobalKind, Ref, StepWord, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::model::{Step, View};
 use crate::style::RelationStyle;
 use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
-use super::{Builder, Scope, TreeKind, tidy};
+use super::{Builder, Scope, TreeKind, links, tidy};
 use crate::text::tidy_text;
 
 /// Which step comes next: `3`, or `3.1`, `3.2` for those at once.
@@ -151,10 +151,17 @@ impl Builder<'_> {
             fragment.sections.retain(|s| s.first < s.end);
         }
         fragments.retain(|f| !f.sections.is_empty());
+        let mut description = def.description.clone();
+        if description.is_none()
+            && let Some((path, span)) = &def.description_file
+        {
+            description = self.description_file(path, *span);
+        }
         self.model.views.push(View {
             id,
             title,
-            description: tidy_text(def.description.as_ref()),
+            description: tidy_text(description.as_ref()),
+            links: links(&def.links).collect(),
             of,
             origin: Some(self.origin(def.span, def.end)),
             shared: Vec::new(),
@@ -166,6 +173,38 @@ impl Builder<'_> {
             include_ancestors: def.include_ancestors,
         });
         Some(self.model.views.len() - 1)
+    }
+
+    /// The element a name in a deployment view's `rank` means, if it means
+    /// one: what names no node or instance there, or names only one of its
+    /// instances by the element's own name, as an unnamed `instanceOf`
+    /// is called, which stands for all of them.
+    fn ranks_element(&self, target: &Ref, scope: Scope) -> Option<usize> {
+        let element = self.model.logical.resolve(&target.parts, None)?;
+        match self.model.deployment.resolve(&target.parts, scope.inside) {
+            None => Some(element),
+            Some(d)
+                if target.parts.len() == 1
+                    && self.model.deployment.elements[d].instance_of == Some(element) =>
+            {
+                Some(element)
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// Every instance of an element, by its full name, as if written where
+    /// the element is named.
+    fn instances_of(&self, element: usize, span: Span) -> Vec<Ref> {
+        let tree = &self.model.deployment;
+        tree.elements
+            .iter()
+            .filter(|d| d.instance_of == Some(element))
+            .map(|d| {
+                let parts: Vec<String> = d.fqn.split('.').map(str::to_string).collect();
+                Ref { spans: vec![span; parts.len()], parts, span }
+            })
+            .collect()
     }
 
     /// The rules of the view at `at`, once every view is known and has
@@ -182,7 +221,7 @@ impl Builder<'_> {
             let mut found = Vec::new();
             without_globals(&mut rules, &mut found);
             for span in found {
-                self.warn(span, "Global styles and predicates in a deployment view are not supported yet; this one is ignored.".into(),
+                self.warn(span, "LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.".into(),
                 );
             }
         }
@@ -334,10 +373,10 @@ impl Builder<'_> {
             match self.rel_kinds.get(kind) {
                 Some(spec) => {
                     style = spec.style.clone();
-                    if let Some(t) = &spec.technology {
+                    if let Some(t) = &spec.words.technology {
                         technology = t.clone();
                     }
-                    notation = spec.notation.clone().unwrap_or_default();
+                    notation = spec.words.notation.clone().unwrap_or_default();
                 }
                 None => self.error(
                     def.span,
@@ -362,6 +401,7 @@ impl Builder<'_> {
             title,
             technology,
             notes: tidy_text(def.notes.as_ref()),
+            metadata: def.metadata.clone(),
             notation,
             style,
             navigate_to,
@@ -399,6 +439,14 @@ impl Builder<'_> {
                         "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
                     );
                 }
+                for (key, _, span) in
+                    style.0.iter().filter(|(key, ..)| ["size", "padding", "textSize"].contains(&key.as_str()))
+                {
+                    self.warn(
+                        *span,
+                        format!("'{key}' on a group is not supported yet; its frame is drawn the same size as any other."),
+                    );
+                }
                 let style = self.element_patch(style);
                 let mut inside = Vec::new();
                 for inner in rules {
@@ -414,22 +462,30 @@ impl Builder<'_> {
                 Rule::Group { title: title.clone(), style, rules: inside }
             }
             ViewRule::Rank { rank, targets } => {
+                let mut named = Vec::new();
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
                     if scope.tree == TreeKind::Deployment
-                        && self.model.deployment.resolve(&target.parts, scope.inside).is_none()
-                        && self.model.logical.resolve(&target.parts, None).is_some()
+                        && let Some(element) = self.ranks_element(target, scope)
                     {
-                        self.warn(target.span, format!(
-                                "An element in a deployment view's 'rank' ('{}') is not supported yet; name its instances.",
-                                target.text()
-                            ),
-                        );
+                        self.refer(TreeKind::Logical, target, element);
+                        let instances = self.instances_of(element, target.span);
+                        if instances.is_empty() {
+                            self.warn(
+                                target.span,
+                                format!(
+                                    "'{}' has no instance of its own: in a deployment view, 'rank' puts an element's instances in a row. Name the instances to put in it, or deploy it with 'instanceOf'.",
+                                    target.text()
+                                ),
+                            );
+                        }
+                        named.extend(instances);
                         continue;
                     }
                     self.find(target, scope);
+                    named.push(target.clone());
                 }
-                Rule::Rank { rank: *rank, targets: targets.clone() }
+                Rule::Rank { rank: *rank, targets: named }
             }
             ViewRule::Global { name, kind, span } => {
                 if !self.model.globals.contains_key(&(*kind, name.clone())) {

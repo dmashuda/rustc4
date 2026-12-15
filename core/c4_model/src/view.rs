@@ -62,6 +62,8 @@ pub struct ViewEdge {
     pub title: String,
     /// What a step's `notes` say.
     pub notes: Text,
+    /// A step's `metadata`; empty for any other line.
+    pub metadata: Vec<(String, String)>,
     /// What a legend says a line that looks like this is; empty for none.
     pub notation: String,
     /// A view that shows more of what goes on along this line, to go to
@@ -701,6 +703,7 @@ impl<'a> Computing<'a> {
                 step: step.number.clone(),
                 title: step.title.clone(),
                 notes: step.notes.clone(),
+                metadata: step.metadata.clone(),
                 notation: step.notation.clone(),
                 navigate_to: step.navigate_to.clone().filter(|id| self.goes(id)),
             });

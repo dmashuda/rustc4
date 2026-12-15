@@ -37,7 +37,7 @@ specification {
   }
   deploymentNode host
 
-  tag next
+  tag next { color amber }
 }
 
 model {
@@ -124,6 +124,7 @@ views {
   view index {
     title 'Landscape'
     description 'The shop and everything around it'
+    link https://example.com/shop/architecture 'Architecture notes'
     // A frame around what is not ours: a group is of the view, not the model.
     group 'Run by others' {
       include payments, mail
@@ -155,7 +156,9 @@ views {
     customer -> shop.web 'presses Buy'
     shop.web -> shop.api.orders 'places the order'
     shop.api.orders -> shop.api.catalogue
-    shop.api.orders -> payments 'charges the card'
+    shop.api.orders -> payments 'charges the card' {
+      metadata { timeout '30s' }
+    }
     shop.api.orders <- payments 'approved'
     parallel {
       shop.api.orders -> shop.db 'saves the order'

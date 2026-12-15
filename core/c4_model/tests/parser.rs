@@ -95,7 +95,7 @@ fn what_is_read_and_not_drawn_is_a_warning_and_the_rest_an_error() {
         0,
         "views {
             view index {
-                link https://example.com
+                routing ortho
                 include *
                 autoLayout sideways
             }

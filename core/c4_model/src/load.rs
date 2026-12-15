@@ -2,13 +2,14 @@
 //! part of it works on. What is read from the specification, the two
 //! trees, how things look and the views each have a file beside this one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, Ref};
 use crate::lexer::Span;
 use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, TreeKind, Workspace};
 use crate::parser;
 
+mod extend;
 mod files;
 mod look;
 mod specification;
@@ -51,6 +52,9 @@ struct Builder<'a> {
     /// Every `navigateTo` of a relationship or a step, and where it is
     /// written: checked once every view is known.
     goes_to: Vec<(String, Span)>,
+    /// Which words each element, node and relationship says itself, or an
+    /// `extend` of it said: an extend may give only those not said.
+    said: BTreeSet<(extend::Owner, usize, extend::Given)>,
 }
 
 /// Reads every source into one model. A source named as an image (`.svg`,
@@ -68,6 +72,7 @@ pub fn load(sources: &[Source]) -> Workspace {
         references: Vec::new(),
         wanted: Vec::new(),
         goes_to: Vec::new(),
+        said: BTreeSet::new(),
     };
     let files = b.parse();
     b.colors(&files);
@@ -97,6 +102,26 @@ fn add_tags(tags: &mut Vec<String>, more: &[String]) {
             tags.push(tag.clone());
         }
     }
+}
+
+/// Metadata a kind gives, and what something of the kind gives itself: a
+/// key of its own is instead of the kind's.
+fn merged(kind: &[(String, String)], own: &[(String, String)]) -> Vec<(String, String)> {
+    let mut all: Vec<(String, String)> =
+        kind.iter().filter(|(key, _)| !own.iter().any(|(k, _)| k == key)).cloned().collect();
+    all.extend(own.iter().cloned());
+    all
+}
+
+/// What an `extend` gives in metadata, added to what something has: a key
+/// it gives is instead of the kind's, as one the thing gives itself is.
+fn extend_metadata(
+    metadata: &mut Vec<(String, String)>,
+    kind: &[(String, String)],
+    more: &[(String, String)],
+) {
+    metadata.retain(|pair| !(more.iter().any(|(k, _)| *k == pair.0) && kind.contains(pair)));
+    metadata.extend(more.iter().cloned());
 }
 
 /// Links as the model has them: one written with no title has an empty one.
