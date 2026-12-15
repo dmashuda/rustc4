@@ -362,8 +362,9 @@ impl C4Ui {
     /// Reads the sources again and keeps as much of what was showing as
     /// still exists.
     fn reload(&mut self) {
+        // Where the view showing is listed, to open its folders if that changes.
+        let where_it_was = self.where_listed();
         self.workspace = c4_model::load(&self.sources);
-        let before = self.view.clone();
         let model = &self.workspace.model;
         self.history.retain(|id| model.view_def(id).is_some());
         if model.view_def(&self.view).is_none() {
@@ -374,7 +375,7 @@ impl C4Ui {
                 .or_else(|| model.views.first().map(|v| v.id.clone()))
                 .unwrap_or_default();
         }
-        if self.view != before {
+        if self.where_listed() != where_it_was {
             self.open_folders_of_view();
         }
         self.compare_all();
@@ -823,7 +824,11 @@ impl C4Ui {
             .views_showing(tree, fqn)
             .into_iter()
             .filter(|v| v.id != self.view)
-            .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(whole.words(&v.description)))
+            .map(|v| {
+                Item::new(format!("view.{}", v.id), &v.title)
+                    .detail(v.folder_path())
+                    .hint(whole.words(&v.description))
+            })
             .collect();
         if !in_views.is_empty() {
             sections.push(Section { title: "Also in".into(), rows: in_views });

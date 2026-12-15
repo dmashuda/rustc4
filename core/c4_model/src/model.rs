@@ -323,12 +323,22 @@ pub struct Kind {
     pub origin: Origin,
 }
 
+/// Names one in another, as a view's title says them: `Payments / Checkout`.
+fn path<'a>(parts: impl Iterator<Item = &'a String>) -> String {
+    parts.map(|part| part.replace('/', "\\/")).collect::<Vec<_>>().join(" / ")
+}
+
 impl View {
     /// Its folders and title, for where a view is named in a line of text:
     /// `Payments / Checkout`, a slash in a name written `\/` as in a title.
     pub fn path(&self) -> String {
-        let parts = self.folder.iter().chain(std::iter::once(&self.title));
-        parts.map(|part| part.replace('/', "\\/")).collect::<Vec<_>>().join(" / ")
+        path(self.folder.iter().chain(std::iter::once(&self.title)))
+    }
+
+    /// Its folders alone, written as [`View::path`] writes them: empty for
+    /// none.
+    pub fn folder_path(&self) -> String {
+        path(self.folder.iter())
     }
 
     /// A view nobody wrote: `include *`, of an element or of the model.

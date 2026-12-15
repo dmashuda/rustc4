@@ -111,3 +111,22 @@ fn names_are_in_natural_order() {
     names.sort_by(|a, b| natural(a, b));
     assert_eq!(names, ["A", "area 9", "Area 10", "b", "x007", "x7a", "x08"]);
 }
+
+#[test]
+fn a_view_moved_into_a_folder_while_it_shows_is_shown_in_the_list() {
+    let mut ui = ui(TEXT);
+    ui.tap("view.slash");
+    let screen = ui.set_source(0, &TEXT.replace("'Read \\/ Write'", "'Area 2 / Read \\/ Write'"));
+    // In the order written: `two` comes before `slash`.
+    assert_eq!(list(&screen)[..3], ["- Area 2", "  Two", "  Read / Write"]);
+    assert!(screen.folders[0].views[1].selected);
+}
+
+#[test]
+fn a_view_elsewhere_says_its_folders() {
+    let mut ui = ui(TEXT);
+    let details = ui.tap("node.a").details.unwrap();
+    let also = details.sections.iter().find(|s| s.title == "Also in").unwrap();
+    let rows: Vec<_> = also.rows.iter().map(|r| (r.text.as_str(), r.detail.as_str())).collect();
+    assert_eq!(rows, [("Debit", "Payments / Cards"), ("Ten", "Area 10"), ("Two", "Area 2")]);
+}

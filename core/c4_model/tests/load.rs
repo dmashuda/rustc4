@@ -957,3 +957,29 @@ views {
     assert_eq!(paths[1], "Payments / Cards / Refunds / Partial and whole");
     assert_eq!(paths[3], r"Read \/ Write / Both");
 }
+
+#[test]
+fn a_slash_in_a_name_survives_other_escapes_lines_and_kinds_of_view() {
+    // Escapes beside a `\/`, a title over two lines, spaces inside a name,
+    // and the titles of a dynamic and a deployment view.
+    let text = r"specification { element box; deploymentNode node }
+model { a = box; b = box }
+deployment { n = node { instanceOf a } }
+views {
+  dynamic view flow { title 'Say \'hi\' \/ bye\t/ Area  2'; a -> b }
+  deployment view prod { title 'Ops
+    \/ live / Prod'; include * }
+  view plain { title 'No / slash \n here'; include * }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let views: Vec<_> = ws.model.views.iter().map(|v| (v.folder.clone(), v.title.as_str())).collect();
+    assert_eq!(
+        views,
+        [
+            (vec!["Say 'hi' / bye".to_string()], "Area  2"),
+            (vec!["Ops / live".to_string()], "Prod"),
+            (vec!["No".to_string()], "slash here"),
+        ]
+    );
+}

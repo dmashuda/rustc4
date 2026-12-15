@@ -164,7 +164,10 @@ fn escaped(c: char) -> char {
 /// has it. `None` when there is none to keep, or the string is in three
 /// quotes, where `\` escapes nothing.
 pub(crate) fn slashes_kept(text: &str, token: &Token) -> Option<String> {
-    if !matches!(token.tok, Tok::Str(_)) || token.markdown {
+    // A `\/` reads as a slash: without one, there is nothing to look for,
+    // and the source is not read again.
+    let Tok::Str(value) = &token.tok else { return None };
+    if token.markdown || !value.contains('/') {
         return None;
     }
     let (mut line, mut col) = (1, 1);
@@ -178,8 +181,9 @@ pub(crate) fn slashes_kept(text: &str, token: &Token) -> Option<String> {
         }
         (line, col) = if c == '\n' { (line + 1, 1) } else { (line, col + 1) };
     }
-    // Inside its quotes.
-    let inside = written.get(1..written.len().saturating_sub(1))?;
+    // Inside its quotes; one never closed runs to the end.
+    let (quote, rest) = written.split_first()?;
+    let inside = rest.strip_suffix(&[*quote]).unwrap_or(rest);
     if !inside.windows(2).any(|w| w == ['\\', '/']) {
         return None;
     }

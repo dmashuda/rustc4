@@ -37,7 +37,7 @@ pub(crate) struct Baseline {
     hidden: bool,
     /// The views that differ, by id.
     views: BTreeMap<String, ViewChange>,
-    /// The views that are gone, by title.
+    /// The views that are gone, by their paths: `Payments / Checkout`.
     gone: Vec<String>,
 }
 
@@ -79,7 +79,7 @@ impl C4Ui {
             };
         }
         let gone = before.views.iter().filter(|v| now.view_def(&v.id).is_none());
-        self.against.gone = gone.map(|v| v.title.clone()).collect();
+        self.against.gone = gone.map(c4_model::View::path).collect();
         self.against.views = views;
         // The marks were taken off what differed then. With nothing
         // differing there is nothing to bring them back from, so whatever

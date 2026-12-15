@@ -58,8 +58,9 @@ fn without_globals(rules: &mut Vec<ViewRule>, found: &mut Vec<Span>) {
 }
 
 /// The parts of a path of folders, as LikeC4 reads a view's title and the
-/// folder of a `views "…"` block: split at each `/`, each part on one line,
-/// and empty ones left out. A `\/` is a slash in a part's name.
+/// folder of a `views "…"` block: split at each `/`, each part trimmed and
+/// on one line, and empty ones left out. A `\/` is a slash in a part's
+/// name.
 fn folders(path: &str) -> Vec<String> {
     let mut parts = vec![String::new()];
     let mut chars = path.chars().peekable();
@@ -73,7 +74,7 @@ fn folders(path: &str) -> Vec<String> {
     }
     parts
         .iter()
-        .map(|p| p.split_whitespace().collect::<Vec<_>>().join(" "))
+        .map(|p| p.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" "))
         .filter(|p| !p.is_empty())
         .collect()
 }

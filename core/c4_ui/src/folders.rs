@@ -125,6 +125,12 @@ impl C4Ui {
         }
     }
 
+    /// The view showing and the folders it is in; `None` for none.
+    pub(crate) fn where_listed(&self) -> Option<(String, Vec<String>)> {
+        let view = self.workspace.model.view_def(&self.view)?;
+        Some((view.id.clone(), view.folder.clone()))
+    }
+
     /// Opens the folders the view showing is in, so that it is seen in the
     /// list.
     pub(crate) fn open_folders_of_view(&mut self) {
