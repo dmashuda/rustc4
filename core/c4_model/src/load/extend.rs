@@ -73,11 +73,7 @@ impl Builder<'_> {
                 // dropped, and its body with it, and an instance has nothing
                 // inside it.
                 ModelItem::Element(def) if def.instance_of.is_none() => {
-                    let origin = self.origin(def.span, def.end);
-                    let tree = self.model.tree(scope.tree);
-                    let found =
-                        tree.child(scope.inside, &def.name).filter(|&i| tree.elements[i].origin == origin);
-                    if let Some(i) = found {
+                    if let Some(i) = self.put_in(def, scope) {
                         self.extend_elements(&def.items, scope.within(i));
                     }
                 }

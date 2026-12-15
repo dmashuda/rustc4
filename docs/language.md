@@ -429,8 +429,8 @@ properties, and can be extended with `extend`.
 after the element unless you name it (`primary = instanceOf shop.db`). It
 looks like the element except where it says otherwise: `title`,
 `description`, `technology`, `style` and `icon` replace the element's, its
-tags and links are added to the element's, and its `metadata` replaces the
-element's.
+tags and links are added to the element's, and a key of `metadata` it
+gives replaces the element's.
 
 **Relationships** come from two places. A relationship in the model between
 two elements is drawn between their instances, each joined to the nearest

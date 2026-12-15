@@ -168,6 +168,14 @@ impl Builder<'_> {
         self.elements(&def.items, scope.within(index));
     }
 
+    /// What `def` put in the tree, inside `scope`: nothing for a duplicate,
+    /// which was reported and dropped, and its body with it.
+    pub(super) fn put_in(&self, def: &ElementDef, scope: Scope) -> Option<usize> {
+        let tree = self.model.tree(scope.tree);
+        let origin = self.origin(def.span, def.end);
+        tree.child(scope.inside, &def.name).filter(|&i| tree.elements[i].origin == origin)
+    }
+
     /// Puts an element in a tree, under its parent, and notes that its
     /// name, as written, means it.
     fn add(&mut self, kind: TreeKind, def: &ElementDef, element: Element) -> usize {
@@ -244,8 +252,8 @@ impl Builder<'_> {
             notation: said(&def.words.notation, &base.notation),
             tags,
             links: all_links,
-            // Metadata of its own is instead of the element's.
-            metadata: if def.metadata.is_empty() { base.metadata.clone() } else { def.metadata.clone() },
+            // A key of its own is instead of the element's.
+            metadata: merged(&base.metadata, &def.metadata),
             parent,
             children: Vec::new(),
             style,
@@ -334,8 +342,7 @@ impl Builder<'_> {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    // A duplicate was reported and dropped, and its body with it.
-                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
+                    if let Some(i) = self.put_in(def, scope) {
                         self.relations(&def.items, scope.within(i));
                     }
                 }
@@ -435,7 +442,7 @@ impl Builder<'_> {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
-                    if let Some(i) = self.model.tree(scope.tree).child(scope.inside, &def.name) {
+                    if let Some(i) = self.put_in(def, scope) {
                         self.extend_relations(&def.items, scope.within(i));
                     }
                 }

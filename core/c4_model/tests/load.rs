@@ -892,3 +892,29 @@ views {
     let view = ws.model.compute_view("d").unwrap();
     assert_eq!(view.ranks[0].nodes, ["one.api", "two.api2", "two.i"]);
 }
+
+#[test]
+fn an_instance_adds_to_its_metadata_and_a_dropped_duplicate_relates_nothing() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { element system { metadata { owner 'platform' } }; deploymentNode vm }
+model {
+  a = system
+  b = system
+  a = system { -> b 'from the duplicate' }
+}
+deployment {
+  vm n { instanceOf a { metadata { region 'eu' } } }
+}"
+        .into(),
+    }]);
+    let messages = said(&ws);
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(messages[0].starts_with("5:There is already an element 'a'."), "{messages:#?}");
+    // What is inside the duplicate is dropped with it.
+    assert!(ws.model.relations.is_empty());
+    let tree = &ws.model.deployment;
+    let instance = &tree.elements[tree.index_of("n.a").unwrap()];
+    let pairs: Vec<String> = instance.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    assert_eq!(pairs, ["owner=platform", "region=eu"]);
+}
