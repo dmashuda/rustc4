@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Target;
+use crate::model::{Target, View};
 use crate::view::tests::{FLEET, deployed};
 
 const TEXT: &str = "specification {
@@ -917,4 +917,43 @@ deployment {
     let instance = &tree.elements[tree.index_of("n.a").unwrap()];
     let pairs: Vec<String> = instance.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
     assert_eq!(pairs, ["owner=platform", "region=eu"]);
+}
+
+#[test]
+fn a_view_is_listed_in_the_folders_its_block_and_title_name() {
+    let text = r"specification { element box }
+model { a = box 'A' }
+views ' Payments /  Cards ' {
+  view one { title 'Checkout'; include * }
+  view two { title 'Refunds / Partial
+    and whole'; include * }
+  view of a { include * }
+}
+views {
+  view three { title 'Read \/ Write / Both'; include * }
+  view four { title ' / '; include * }
+  view five { title '''Markdown \/ stays'''; include * }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let views: Vec<_> =
+        ws.model.views.iter().map(|v| (v.id.as_str(), v.folder.clone(), v.title.as_str())).collect();
+    let folder = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        views,
+        [
+            ("one", folder(&["Payments", "Cards"]), "Checkout"),
+            ("two", folder(&["Payments", "Cards", "Refunds"]), "Partial and whole"),
+            // Named after what it is of, in its block's folder.
+            ("a", folder(&["Payments", "Cards"]), "A"),
+            ("three", folder(&["Read / Write"]), "Both"),
+            // A title of nothing but slashes names nothing.
+            ("four", folder(&[]), "four"),
+            // In three quotes, a `\/` is as written: a slash in a name.
+            ("five", folder(&[]), "Markdown / stays"),
+        ]
+    );
+    let paths: Vec<_> = ws.model.views.iter().map(View::path).collect();
+    assert_eq!(paths[1], "Payments / Cards / Refunds / Partial and whole");
+    assert_eq!(paths[3], r"Read \/ Write / Both");
 }

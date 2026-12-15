@@ -13,9 +13,8 @@ pub struct File {
     /// them, and relationships between those.
     pub deployment: Vec<ModelItem>,
     pub views: Vec<ViewDef>,
-    /// For each `views` block, the `style` rules written directly in it:
-    /// they apply to every view in that block, and no other.
-    pub view_styles: Vec<Vec<ViewRule>>,
+    /// Each `views` block, for what it says of all the views in it.
+    pub views_blocks: Vec<ViewsBlock>,
     /// What `global { }` blocks define, for views to ask for by name.
     pub globals: Vec<GlobalDef>,
     /// `import { a, b } from 'project'`: each name, where it was written.
@@ -267,6 +266,17 @@ pub(crate) fn any_of(words: &[&str], quote: &str) -> String {
     }
 }
 
+/// A `views "folder" { }` block, for what it says of every view in it and
+/// of no other.
+#[derive(Debug, Default)]
+pub struct ViewsBlock {
+    /// The folder its views are listed in, as written: `Payments / Cards`.
+    /// Empty for none.
+    pub folder: String,
+    /// The `style` rules written directly in it.
+    pub styles: Vec<ViewRule>,
+}
+
 #[derive(Debug)]
 pub struct ViewDef {
     pub id: Option<String>,
@@ -275,8 +285,10 @@ pub struct ViewDef {
     pub span: Span,
     /// The line of its closing `}`.
     pub end: u32,
-    /// Which `views` block of the file it is in: see [`File::view_styles`].
+    /// Which `views` block of the file it is in: see [`File::views_blocks`].
     pub block: usize,
+    /// As written, but for the escapes in it: a `\/` stays one, a slash
+    /// that does not separate folders (see `load/views.rs`).
     pub title: Option<String>,
     pub description: Option<Text>,
     /// `descriptionFile ./a.md`: where its description is kept instead.

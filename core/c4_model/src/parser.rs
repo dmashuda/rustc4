@@ -2,18 +2,20 @@
 //! line and carries on, so one typo does not hide the rest of the file.
 
 use crate::ast::*;
-use crate::lexer::{Problem, Tok, Token, lex};
+use crate::lexer::{Problem, Tok, Token, lex, slashes_kept};
 use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);
-    let mut p = Parser { tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
+    let mut p = Parser { text, tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
     p.file();
     p.errors.sort_by_key(|e| (e.span.line, e.span.col));
     (p.out, p.errors)
 }
 
-struct Parser {
+struct Parser<'a> {
+    /// The source, for a string wanted as it is written.
+    text: &'a str,
     tokens: Vec<Token>,
     at: usize,
     errors: Vec<Problem>,
@@ -29,7 +31,7 @@ type Res<T> = Result<T, Failed>;
 /// Said wherever a view asks for lines with corners.
 const ORTHO: &str = "'ortho' routing is not supported yet; lines are drawn as curves.";
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> &Tok {
         &self.tokens[self.at].tok
     }
@@ -151,7 +153,7 @@ impl Parser {
     }
 
     /// `{ item* }`, each item recovering on its own.
-    fn block(&mut self, mut item: impl FnMut(&mut Parser) -> Res<()>) -> Res<()> {
+    fn block(&mut self, mut item: impl FnMut(&mut Self) -> Res<()>) -> Res<()> {
         self.expect(Tok::LBrace)?;
         loop {
             while self.eat(&Tok::Semi) || self.eat(&Tok::Comma) {}
@@ -197,7 +199,7 @@ impl Parser {
                 Tok::Ident(word) => match word.as_str() {
                     "specification" => {
                         self.next();
-                        self.block(Parser::spec_item)
+                        self.block(Self::spec_item)
                     }
                     "model" => {
                         self.next();
@@ -217,13 +219,13 @@ impl Parser {
                     }
                     "views" => {
                         self.next();
-                        self.opt_string();
-                        self.out.view_styles.push(Vec::new());
-                        self.block(Parser::views_item)
+                        let folder = self.opt_string().unwrap_or_default();
+                        self.out.views_blocks.push(ViewsBlock { folder, styles: Vec::new() });
+                        self.block(Self::views_item)
                     }
                     "global" => {
                         self.next();
-                        self.block(Parser::global_item)
+                        self.block(Self::global_item)
                     }
                     // `import { a, b } from 'project'`. Names are global
                     // here, so there is nothing to bring in: only to check
@@ -739,12 +741,12 @@ impl Parser {
         let span = self.span();
         if self.eat_word("style") {
             let rule = self.style_rule()?;
-            self.out.view_styles.last_mut().expect("inside a views block").push(rule);
+            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
             return Ok(());
         }
         if self.eat_word("global") {
             let rule = self.global_rule()?;
-            self.out.view_styles.last_mut().expect("inside a views block").push(rule);
+            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
             return Ok(());
         }
         // Where this block's folder comes among the others.
@@ -765,7 +767,7 @@ impl Parser {
             extends: None,
             span,
             end: span.line,
-            block: self.out.view_styles.len() - 1,
+            block: self.out.views_blocks.len() - 1,
             title: None,
             description: None,
             description_file: None,
@@ -821,7 +823,8 @@ impl Parser {
                 self.eat(&Tok::Colon);
                 let value = self.text("a string")?;
                 if word == "title" {
-                    view.title = Some(value.to_string());
+                    let written = slashes_kept(self.text, &self.tokens[self.at - 1]);
+                    view.title = Some(written.unwrap_or_else(|| value.to_string()));
                 } else {
                     view.description = Some(value);
                 }

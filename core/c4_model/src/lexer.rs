@@ -150,6 +150,55 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
     (lexer.tokens, lexer.errors, lexer.comments)
 }
 
+/// What a character after a `\` in a string stands for.
+fn escaped(c: char) -> char {
+    match c {
+        'n' => '\n',
+        't' => '\t',
+        other => other,
+    }
+}
+
+/// A string token as it is written, but for its escapes, a `\/` kept: in a
+/// view's title that is a slash that does not separate folders, as LikeC4
+/// has it. `None` when there is none to keep, or the string is in three
+/// quotes, where `\` escapes nothing.
+pub(crate) fn slashes_kept(text: &str, token: &Token) -> Option<String> {
+    if !matches!(token.tok, Tok::Str(_)) || token.markdown {
+        return None;
+    }
+    let (mut line, mut col) = (1, 1);
+    let mut written = Vec::new();
+    for c in text.chars() {
+        if (line, col) >= (token.end.line, token.end.col) {
+            break;
+        }
+        if (line, col) >= (token.span.line, token.span.col) {
+            written.push(c);
+        }
+        (line, col) = if c == '\n' { (line + 1, 1) } else { (line, col + 1) };
+    }
+    // Inside its quotes.
+    let inside = written.get(1..written.len().saturating_sub(1))?;
+    if !inside.windows(2).any(|w| w == ['\\', '/']) {
+        return None;
+    }
+    let mut s = String::new();
+    let mut chars = inside.iter();
+    while let Some(&c) = chars.next() {
+        if c != '\\' {
+            s.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('/') => s.push_str("\\/"),
+            Some(&d) => s.push(escaped(d)),
+            None => {}
+        }
+    }
+    Some(s)
+}
+
 /// The text, how far into it the reading is, and what was read so far.
 struct Lexer {
     file: usize,
@@ -326,11 +375,7 @@ impl Lexer {
             }
             if d == '\\' && self.i + 1 < self.chars.len() {
                 self.advance();
-                s.push(match self.chars[self.i] {
-                    'n' => '\n',
-                    't' => '\t',
-                    other => other,
-                });
+                s.push(escaped(self.chars[self.i]));
                 self.advance();
                 continue;
             }

@@ -302,7 +302,7 @@ fn views(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     let o = options(args)?;
     let (_, ws, failed) = read(&o.paths, err)?;
     for view in &ws.model.views {
-        let _ = writeln!(out, "{}\t{}", view.id, view.title);
+        let _ = writeln!(out, "{}\t{}", view.id, view.path());
     }
     Ok(i32::from(failed))
 }

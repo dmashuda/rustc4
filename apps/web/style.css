@@ -125,6 +125,42 @@ button {
   font-weight: 600;
 }
 
+/* A folder of views: a chevron that turns when it opens, and what is in
+   it set in under it. Open is not chosen: it is not drawn as a view is. */
+#views button.folder,
+#views button.folder[data-selected="true"] {
+  background: none;
+  color: var(--soft);
+  font-weight: 600;
+}
+
+#views button.folder:hover {
+  background: var(--bg);
+}
+
+#views button.folder::before {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 0;
+  margin: 0 8px 2px 2px;
+  vertical-align: middle;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 5px solid currentColor;
+  transition: transform 0.1s;
+}
+
+#views button.folder[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+#views .in-folder {
+  margin-left: 9px;
+  padding-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
 .status {
   padding: 12px 16px;
   border-top: 1px solid var(--line);
@@ -861,6 +897,11 @@ button {
   #views button {
     width: auto;
     white-space: nowrap;
+  }
+  /* In a row, what is in a folder follows it. */
+  #views div.folder,
+  #views .in-folder {
+    display: contents;
   }
   .edit {
     max-height: 38vh;

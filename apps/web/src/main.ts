@@ -15,6 +15,8 @@ await init({ module_or_path: new URL("./rustc4_bg.wasm", import.meta.url) });
 
 type Item = { id: string; text: string; detail: string; hint: string; selected: boolean; enabled: boolean };
 type Section = { title: string; rows: Item[] };
+// A folder of views: what is in it comes only while it is open.
+type Folder = { item: Item; folders: Folder[]; views: Item[] };
 // A text at length, as c4_ui read it (core/c4_ui/src/text.rs): blocks, one
 // under another, each of spans. No Markdown reaches here.
 type Span =
@@ -71,6 +73,7 @@ type Screen = {
   links: Link[];
   view: string;
   viewsTitle: string;
+  folders: Folder[];
   views: Item[];
   back: Item | null;
   legend: Item | null;
@@ -801,6 +804,15 @@ function counted(item: Item): HTMLButtonElement {
   return node;
 }
 
+/// A folder of views, and under it what is in it: its folders, then its views.
+function drawFolder(folder: Folder): HTMLDivElement {
+  const toggle = counted(folder.item);
+  toggle.classList.add("folder");
+  toggle.setAttribute("aria-expanded", String(folder.item.selected));
+  const inside = el("div", { className: "in-folder" }, ...folder.folders.map(drawFolder), ...folder.views.map(counted));
+  return el("div", { className: "folder" }, toggle, inside);
+}
+
 /// A link out of the viewer: it opens beside it.
 function drawLink(link: Link): HTMLAnchorElement {
   return el("a", { href: link.url, textContent: link.text, target: "_blank", rel: "noreferrer noopener" });
@@ -812,7 +824,7 @@ function draw(screen: Screen) {
   $("description").textContent = screen.description;
   $("view-links").replaceChildren(...screen.links.map(drawLink));
   $("views-title").textContent = screen.viewsTitle;
-  $("views").replaceChildren(...screen.views.map(counted));
+  $("views").replaceChildren(...screen.folders.map(drawFolder), ...screen.views.map(counted));
   $("status").textContent = screen.status;
   $("back").replaceChildren(...(screen.back ? [button(screen.back)] : []));
   $("review").replaceChildren(...(screen.review ? [counted(screen.review)] : []));

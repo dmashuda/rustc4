@@ -67,11 +67,11 @@ pub fn changes(before: &Model, now: &Model) -> String {
                 }
             }
             Some(_) => {}
-            None => whole.push(format!("{} ({}) is a new view.", view.id, view.title)),
+            None => whole.push(format!("{} ({}) is a new view.", view.id, view.path())),
         }
     }
     for view in before.views.iter().filter(|v| now.view_def(&v.id).is_none()) {
-        whole.push(format!("{} ({}) is gone: the view was removed.", view.id, view.title));
+        whole.push(format!("{} ({}) is gone: the view was removed.", view.id, view.path()));
     }
     let mut parts: Vec<String> = Vec::new();
     if !differing.is_empty() {

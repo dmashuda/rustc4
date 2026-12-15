@@ -127,7 +127,11 @@ pub struct Relation {
 #[derive(Debug, Default)]
 pub struct View {
     pub id: String,
+    /// What it is called in its folder: `Checkout` of `Payments / Checkout`.
     pub title: String,
+    /// The folders it is listed in, the outermost first: those of its
+    /// `views "…"` block, then those its title names. Empty for none.
+    pub folder: Vec<String>,
     pub description: Text,
     /// (url, title): where more about it is.
     pub links: Vec<(String, String)>,
@@ -320,6 +324,13 @@ pub struct Kind {
 }
 
 impl View {
+    /// Its folders and title, for where a view is named in a line of text:
+    /// `Payments / Checkout`, a slash in a name written `\/` as in a title.
+    pub fn path(&self) -> String {
+        let parts = self.folder.iter().chain(std::iter::once(&self.title));
+        parts.map(|part| part.replace('/', "\\/")).collect::<Vec<_>>().join(" / ")
+    }
+
     /// A view nobody wrote: `include *`, of an element or of the model.
     pub(crate) fn of_everything(id: String, title: String, of: Option<usize>) -> View {
         let everything = Predicate::Element { expr: ast::ElementExpr::Wildcard, cond: None, with: None };

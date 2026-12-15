@@ -235,6 +235,30 @@ starts from everything view `a` contains. A view's description can be kept
 in a file: `descriptionFile ./views/index.md`. A view's links are shown
 under its title in the viewer, and by `rustc4 query`.
 
+### Folders
+
+The viewer lists views in folders, as LikeC4 does. A view's title is a
+path: its last part is what the view is called, and the parts before it
+are folders, the outermost first. A `views` block can name a folder for
+every view in it, outside any its titles name.
+
+```
+views 'Payments' {
+  view cards { title 'Cards / Checkout'; include * }  // Payments / Cards
+  view refunds { include * }                          // Payments
+}
+views {
+  view io { title 'Read \/ Write'; include * }        // no folder
+}
+```
+
+`\/` in a title is a slash in a name, not between folders. In each folder,
+its folders come first, in the order of their names (`Area 2` before
+`Area 10`), then its views, in the order they are written. A folder opens
+when the view showing is in it. `rustc4 views`, `rustc4 query`, the MCP
+server and the language server name a view by its whole path:
+`Payments / Cards / Checkout`.
+
 Any element with children that has no written view gets a generated one,
 so the viewer can open it. Its id is the element's name with `_` in place
 of `.`.

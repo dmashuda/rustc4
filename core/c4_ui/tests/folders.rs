@@ -1,0 +1,113 @@
+use super::*;
+use crate::Screen;
+use c4_model::Source;
+
+const TEXT: &str = "specification { element box }
+    model { a = box 'A'; b = box 'B' }
+    views 'Payments' {
+        view cards { title 'Cards / Debit'; include a }
+        view refunds { include b }
+    }
+    views {
+        view index { title 'Landscape'; include * }
+        view ten { title 'Area 10 / Ten'; include a }
+        view two { title 'Area 2 / Two'; include a }
+        view slash { title 'Read \\/ Write'; include b }
+    }";
+
+fn ui(text: &str) -> C4Ui {
+    C4Ui::new(vec![Source { name: "m.c4".into(), text: text.into() }], false)
+}
+
+/// The list as it shows, one row each, indented by how deep: a folder's
+/// name after `+` while closed and `-` while open.
+fn list(screen: &Screen) -> Vec<String> {
+    fn folder(f: &Folder, depth: usize, rows: &mut Vec<String>) {
+        let mark = if f.item.selected { '-' } else { '+' };
+        rows.push(format!("{}{mark} {}", "  ".repeat(depth), f.item.text));
+        for inner in &f.folders {
+            folder(inner, depth + 1, rows);
+        }
+        rows.extend(f.views.iter().map(|v| format!("{}{}", "  ".repeat(depth + 1), v.text)));
+    }
+    let mut rows = Vec::new();
+    for f in &screen.folders {
+        folder(f, 0, &mut rows);
+    }
+    rows.extend(screen.views.iter().map(|v| v.text.clone()));
+    rows
+}
+
+#[test]
+fn folders_come_first_in_natural_order_and_start_closed() {
+    let screen = ui(TEXT).screen();
+    assert_eq!(list(&screen), ["+ Area 2", "+ Area 10", "+ Payments", "Landscape", "Read / Write"]);
+    let payments = &screen.folders[2].item;
+    assert_eq!((payments.id.as_str(), payments.hint.as_str()), ("folder.Payments", "2 views"));
+}
+
+#[test]
+fn a_folder_opens_and_closes_on_a_tap() {
+    let mut ui = ui(TEXT);
+    let screen = ui.tap("folder.Payments");
+    assert_eq!(
+        list(&screen),
+        ["+ Area 2", "+ Area 10", "- Payments", "  + Cards", "  refunds", "Landscape", "Read / Write"]
+    );
+    let screen = ui.tap("folder.Payments/Cards");
+    assert_eq!(list(&screen)[3..6], ["  - Cards", "    Debit", "  refunds"]);
+    assert_eq!(screen.folders[2].folders[0].views[0].id, "view.cards");
+    // Closed, it keeps what is open inside it for when it opens again.
+    assert_eq!(list(&ui.tap("folder.Payments"))[2], "+ Payments");
+    assert_eq!(list(&ui.tap("folder.Payments"))[3], "  - Cards");
+    // A folder no view is in is not opened.
+    ui.tap("folder.Nowhere");
+    assert!(!ui.open.contains(&"Nowhere".to_string()));
+}
+
+#[test]
+fn the_folders_of_the_view_showing_open() {
+    let mut ui = ui(TEXT);
+    let screen = ui.tap("view.cards");
+    assert_eq!(list(&screen)[2..5], ["- Payments", "  - Cards", "    Debit"]);
+    assert!(screen.folders[2].folders[0].views[0].selected);
+    assert_eq!(screen.title, "Debit");
+    // Closed by hand, it stays closed while the view shows and is edited.
+    ui.tap("folder.Payments");
+    let screen = ui.set_source(0, &format!("{TEXT}\n"));
+    assert_eq!(list(&screen)[2], "+ Payments");
+    // Coming back to it opens it again.
+    ui.tap("view.index");
+    assert_eq!(list(&ui.tap("back"))[2], "- Payments");
+}
+
+#[test]
+fn a_view_opened_first_is_shown_in_the_list() {
+    let only_in_a_folder = "specification { element box }
+        model { a = box }
+        views 'Team' { view first { include * } }";
+    assert_eq!(list(&ui(only_in_a_folder).screen()), ["- Team", "  first"]);
+}
+
+#[test]
+fn a_closed_folder_says_a_view_in_it_differs() {
+    let before = "specification { element box }
+        model { a = box; b = box }
+        views 'Team' { view one { include a }; view two { include b } }";
+    let mut ui = ui(before);
+    ui.set_baseline(vec![Source { name: "m.c4".into(), text: before.into() }]);
+    let screen = ui.set_source(0, &before.replace("include b }", "include a, b }"));
+    assert_eq!(
+        screen.folders[0].views.iter().map(|v| v.detail.as_str()).collect::<Vec<_>>(),
+        ["", "changed"]
+    );
+    let screen = ui.tap("folder.Team");
+    assert_eq!((screen.folders[0].item.selected, screen.folders[0].item.detail.as_str()), (false, "changed"));
+}
+
+#[test]
+fn names_are_in_natural_order() {
+    let mut names = ["b", "Area 10", "area 9", "A", "x007", "x7a", "x08"];
+    names.sort_by(|a, b| natural(a, b));
+    assert_eq!(names, ["A", "area 9", "Area 10", "b", "x007", "x7a", "x08"]);
+}

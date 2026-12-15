@@ -522,7 +522,7 @@ pub fn views(model: &Model) -> String {
         .views
         .iter()
         .map(|v| {
-            let mut line = format!("- {}: {}", v.id, v.title);
+            let mut line = format!("- {}: {}", v.id, v.path());
             if v.kind.is_dynamic() {
                 line.push_str(" (dynamic: steps in order)");
             }
@@ -554,7 +554,8 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let Some(view) = model.compute_view(id.trim()) else {
         return Err(format!("There is no view '{id}'. The views are:\n{}", views(model)));
     };
-    let mut out = format!("{}: {}", view.id, view.title);
+    let path = model.view_def(&view.id).map_or_else(|| view.title.clone(), |v| v.path());
+    let mut out = format!("{}: {path}", view.id);
     if !view.description.is_empty() {
         out.push_str(&format!("\n{}", view.description.replace('\n', " ")));
     }
