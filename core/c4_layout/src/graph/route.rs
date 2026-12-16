@@ -2,6 +2,8 @@
 //! others leave room for, turned to the direction asked for; and a box for
 //! everything, starting at the margin.
 
+use std::ops::Range;
+
 use c4_model::Direction;
 
 use super::build::{Inputs, Placed};
@@ -77,14 +79,30 @@ struct Draft {
     /// The corners it keeps whatever else it may leave out.
     kept: Vec<usize>,
     /// The placeholder with its words, and that one's corners.
-    words: Option<(usize, Vec<usize>)>,
-    label: Option<Rect>,
+    words: Option<(usize, Range<usize>)>,
 }
 
-/// A line straight across a row, and where its words went.
-struct Across {
-    pts: Vec<(f64, f64)>,
-    words: Option<(usize, Bounds)>,
+/// A shortcut and the label it would move. Only the winner changes
+/// the obstacles for subsequent lines.
+struct Candidate {
+    pts: Vec<Point>,
+    label: Option<Placement>,
+}
+
+/// The words as drawn and the space kept clear for them.
+struct Placement {
+    text: Bounds,
+    reserved: Bounds,
+}
+
+impl Placement {
+    fn beside(node: &super::Node, x: f64) -> Self {
+        let right = x + node.wr;
+        Self {
+            text: Bounds { left: x + LABEL_GAP, right: right - LABEL_GAP, ..node.bounds() },
+            reserved: Bounds { left: x + 2.0, right, ..node.bounds() },
+        }
+    }
 }
 
 /// A group owns its border and header separately. A line to a member
@@ -141,7 +159,7 @@ impl<'a> Router<'a> {
             match n.kind {
                 Kind::Real => boxes.push((n.bounds().grown(CLEAR_BOX), i)),
                 // The words of a line, beside it.
-                Kind::Label => boxes.push((Bounds { left: n.x + 2.0, ..n.bounds() }, i)),
+                Kind::Label => boxes.push((Placement::beside(n, n.x).reserved, i)),
                 _ => {}
             }
         }
@@ -183,6 +201,16 @@ impl<'a> Router<'a> {
         )
     }
 
+    fn crossings(&self, at: usize, p: Point, q: Point) -> usize {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(i, line)| {
+                *i != at && line.windows(2).any(|pair| path::intersect(p, q, pair[0], pair[1]))
+            })
+            .count()
+    }
+
     /// Find a clear alternative only for obstructed spans, after the
     /// label is fixed. Keep the ports and the original draft if there is
     /// no safe alternative. A detour may double back, so label placement
@@ -191,15 +219,6 @@ impl<'a> Router<'a> {
         let first = pts.windows(2).position(|w| self.obstacles(a, b, None).any(|r| enters(w[0], w[1], r)))?;
         let obstacles: Vec<_> = self.obstacles(a, b, None).collect();
         let blocked = |p, q| obstacles.iter().any(|&r| enters(p, q, r));
-        let crossings = |p, q| {
-            self.lines
-                .iter()
-                .enumerate()
-                .filter(|(i, line)| {
-                    *i != at && line.windows(2).any(|pair| path::intersect(p, q, pair[0], pair[1]))
-                })
-                .count()
-        };
         let mut result = pts[..=first].to_vec();
         let mut i = first;
         while i + 1 < pts.len() {
@@ -208,7 +227,7 @@ impl<'a> Router<'a> {
                 while j + 1 < pts.len() && blocked(pts[j], pts[j]) {
                     j += 1;
                 }
-                result.extend(path::detour(pts[i], pts[j], &obstacles, crossings)?);
+                result.extend(path::detour(pts[i], pts[j], &obstacles, |p, q| self.crossings(at, p, q))?);
             }
             result.push(pts[j]);
             i = j;
@@ -235,89 +254,76 @@ impl<'a> Router<'a> {
                 .all(|(other, line)| other == at || line.windows(2).all(|w| !crosses(w[0], w[1], pad)))
     }
 
-    /// Between two boxes of one row with nothing between them: straight
-    /// across, from the side of one to the facing side of the other, with
-    /// its words over the middle. `None` where something is in the way, the
-    /// boxes hardly share a height, a loop is on the side it would leave
-    /// from, or the words have no room.
-    fn across(&self, at: usize, input: usize, a: usize, b: usize, words: Option<usize>) -> Option<Across> {
-        let g = self.g;
-        let (ba, bb) = (g.nodes[a].bounds(), g.nodes[b].bounds());
+    /// All straight routes have the same length and no bends. Prefer
+    /// fewer crossings, then the middle. Parallel edges keep their lanes.
+    fn across(&self, at: usize, d: &Draft, words: Option<usize>) -> Option<Candidate> {
+        let (a, b) = (d.a, d.b);
+        let (l, r) = (&self.g.nodes[a], &self.g.nodes[b]);
+        let (ba, bb) = (l.bounds(), r.bounds());
         let shared = Interval::new(ba.top.max(bb.top), ba.bottom.min(bb.bottom))?;
-        if shared.width() < 2.0 * STUB {
-            return None;
-        }
-        // Several lines between the same two boxes: side by side, apart.
-        let (k, count) = self.along[input];
-        let offset = k as f64 - (count - 1) as f64 / 2.0;
-        let y = shared.middle() + offset * APART;
-        if y < shared.lo + STUB / 2.0 || y > shared.hi - STUB / 2.0 {
-            return None;
-        }
-        // Loops are to the right of a box: the one on the left must have none.
         let (from, to, left) =
             if ba.left < bb.left { (ba.right, bb.left, a) } else { (ba.left, bb.right, b) };
-        if self.room[left] > 0.0 || (to - from).abs() < STUB {
+        // Loops use the right side of the box on the left.
+        if shared.width() < 2.0 * STUB || self.room[left] > 0.0 || (from - to).abs() < STUB {
             return None;
         }
-        let (p, q) = ((from, y), (to, y));
-        // Clear of every box and group, and of every group's title, even
-        // one it goes into: before turning to run left or right, a row
-        // crosses the titled side of a group.
-        if self.obstacles(a, b, words).any(|r| enters(p, q, r)) {
-            return None;
-        }
-        let Some(m) = words else {
-            return Some(Across { pts: vec![p, q], words: None });
+        let (k, count) = self.along[d.input];
+        let lane = (k as f64 - (count - 1) as f64 / 2.0) * APART;
+        let flipped = matches!(self.turn.0, Direction::BottomTop | Direction::RightLeft);
+        let side = if lane < 0.0 || (lane == 0.0 && !flipped) { -1.0 } else { 1.0 };
+        let cuts = (1..self.g.clusters.len())
+            .filter(|&c| self.g.around(c, l.cluster) != self.g.around(c, r.cluster))
+            .flat_map(|c| [self.groups[c - 1].border.left, self.groups[c - 1].border.right]);
+        let span = Interval { lo: from.min(to), hi: from.max(to) };
+        let gaps = words.map(|_| span.gaps(cuts)).unwrap_or_default();
+        // Try the preferred side of the widest gap first. Only a lone
+        // line can switch sides without putting text on its neighbour.
+        let place = |m: usize, y: f64| {
+            let node = &self.g.nodes[m];
+            let half = node.wr / 2.0 - LABEL_GAP;
+            for gap in gaps.iter().take_while(|g| g.width() + 0.01 >= node.wr) {
+                let x = gap.middle();
+                for sign in [side, -side].into_iter().take(if count == 1 { 2 } else { 1 }) {
+                    let top = if sign < 0.0 { y - LABEL_GAP - node.h } else { y + LABEL_GAP };
+                    let rect = Bounds { left: x - half, right: x + half, top, bottom: top + node.h };
+                    if self.fits(at, &[m, a, b], rect) {
+                        return Some(Placement { text: rect, reserved: rect });
+                    }
+                }
+            }
+            None
         };
-        let node = &g.nodes[m];
-        // A label's placeholder reaches `LABEL_GAP` past its words either
-        // side: the words go between the boxes and the borders the line
-        // crosses, in the widest stretch, that far from each end of it.
-        let space = self.widest_stretch(from.min(to), from.max(to), a, b);
-        // Room is made for exactly them: allow for rounding.
-        if node.wr > space.width() + 0.01 {
-            return None;
-        }
-        let (half, middle) = (node.wr / 2.0 - LABEL_GAP, space.middle());
-        // Over the line as drawn, or to its left: before turning, under it
-        // where the drawing is turned upside down or to the left. Of lines
-        // side by side, the words of each are on its own side of them.
-        let over = match self.turn.0 {
-            Direction::TopBottom | Direction::LeftRight => offset <= 0.0,
-            Direction::BottomTop | Direction::RightLeft => offset < 0.0,
-        };
-        let (top, bottom) = if over {
-            (y - LABEL_GAP - node.h, y - LABEL_GAP)
-        } else {
-            (y + LABEL_GAP, y + LABEL_GAP + node.h)
-        };
-        let place = Bounds { left: middle - half, top, right: middle + half, bottom };
-        self.fits(at, &[m, a, b], place).then(|| Across { pts: vec![p, q], words: Some((m, place)) })
-    }
 
-    /// The widest stretch of `from..to`, across a row between `a` and `b`,
-    /// that no border of a group around one of them and not the other is in.
-    fn widest_stretch(&self, from: f64, to: f64, a: usize, b: usize) -> Interval {
-        let g = self.g;
-        let (ca, cb) = (g.nodes[a].cluster, g.nodes[b].cluster);
-        let cuts = (1..g.clusters.len())
-            .filter(|&c| g.around(c, ca) != g.around(c, cb))
-            .flat_map(|c| [g.clusters[c].left, g.clusters[c].right]);
-        Interval { lo: from, hi: to }.widest(cuts)
+        let candidate = |offset: f64| {
+            let y = shared.middle() + offset;
+            let (p, q) = ((from, y), (to, y));
+            if offset.abs() > (shared.width() - STUB) / 2.0
+                || self.obstacles(a, b, words).any(|r| enters(p, q, r))
+            {
+                return None;
+            }
+            let label = match words {
+                Some(m) => Some(place(m, y)?),
+                None => None,
+            };
+            Some((self.crossings(at, p, q), Candidate { pts: vec![p, q], label }))
+        };
+        match candidate(lane) {
+            Some((0, route)) => Some(route),
+            center if count > 1 => center.map(|(_, route)| route),
+            center => center
+                .into_iter()
+                .chain([-APART, APART].into_iter().filter_map(candidate))
+                .min_by_key(|c| c.0)
+                .map(|(_, route)| route),
+        }
     }
 
     /// Between two corners it keeps a line goes as straight as it can
     /// without crossing a fixed obstacle. Only its own label may move.
-    fn straighten(
-        &self,
-        pts: &[(f64, f64)],
-        kept: &[usize],
-        a: usize,
-        b: usize,
-        moving: Option<usize>,
-    ) -> Vec<(f64, f64)> {
-        let clear = |p, q| !self.obstacles(a, b, moving).any(|r| enters(p, q, r));
+    fn straighten(&self, d: &Draft, moving: Option<usize>) -> Vec<Point> {
+        let (pts, kept) = (&d.pts, &d.kept);
+        let clear = |p, q| !self.obstacles(d.a, d.b, moving).any(|r| enters(p, q, r));
         let mut straight = vec![pts[0]];
         let mut i = 0;
         while i + 1 < pts.len() {
@@ -329,56 +335,45 @@ impl<'a> Router<'a> {
         straight
     }
 
+    /// Keep the original label fixed unless a clear shortcut can carry it.
+    fn shortcut(&self, at: usize, d: &Draft) -> Option<Candidate> {
+        let own = d.words.as_ref().map(|w| w.0);
+        if d.flat {
+            return self.across(at, d, own);
+        }
+        let m = own?;
+        let node = &self.g.nodes[m];
+        let pts = self.straighten(d, own);
+        let Bounds { top, bottom, .. } = node.bounds();
+        let label = Placement::beside(node, x_at(&pts, top).max(x_at(&pts, bottom)));
+        self.fits(at, &[m], label.reserved).then_some(Candidate { pts, label: Some(label) })
+    }
+
     /// The line as it is drawn, and the input edge it draws.
-    fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
-        let Draft { input, a, b, flat, reversed, mut pts, mut kept, words, mut label } = draft;
-        // Between two boxes of one row: straight across where it can,
-        // round under them where it cannot.
-        //
-        // Any other line turns a little at every row through its
-        // placeholders. Between two corners it keeps it goes as straight as
-        // it can without coming near a box or its words, or into a group
-        // neither of its ends is in.
-        let own = words.as_ref().map(|w| w.0);
-        let across = if flat { self.across(at, input, a, b, own) } else { None };
-        let mut changed = None;
-        if let Some(Across { pts: straight, words: placed }) = across {
-            pts = straight;
-            changed = placed;
-            label = placed.map(|(_, place)| self.turn.rect(place));
-        } else if !flat {
-            // Its words go with it, beside wherever it now passes their
-            // row, if there is room for them there, clear of every other
-            // line; if not, the line keeps to where its words are.
-            let mut moved = None;
-            if let Some((m, _)) = &words {
-                let node = &self.g.nodes[*m];
-                let free = self.straighten(&pts, &kept, a, b, Some(*m));
-                let (top, bottom) = (node.y - node.h / 2.0, node.y + node.h / 2.0);
-                let x = x_at(&free, top).max(x_at(&free, bottom));
-                let place = Bounds { left: x + 2.0, top, right: x + node.wr, bottom };
-                if self.fits(at, &[*m], place) {
-                    moved = Some((free, *m, place));
-                    let words = Bounds { left: x + LABEL_GAP, top, right: x + node.wr - LABEL_GAP, bottom };
-                    label = Some(self.turn.rect(words));
+    fn settle(&mut self, at: usize, mut draft: Draft) -> (usize, Route) {
+        let Draft { input, a, b, flat, reversed, .. } = draft;
+        let mut label = draft.words.as_ref().map(|&(m, _)| {
+            let n = &self.g.nodes[m];
+            Placement::beside(n, n.x).text
+        });
+        let mut pts = if let Some(candidate) = self.shortcut(at, &draft) {
+            if let (Some((m, _)), Some(place)) = (draft.words, candidate.label) {
+                label = Some(place.text);
+                if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| *n == m) {
+                    entry.0 = place.reserved;
                 }
             }
-            if let Some((free, m, place)) = moved {
-                pts = free;
-                changed = Some((m, place));
-            } else {
-                if let Some((_, corners)) = &words {
-                    kept.extend(corners);
-                    kept.sort_unstable();
-                }
-                pts = self.straighten(&pts, &kept, a, b, None);
+            candidate.pts
+        } else if flat {
+            draft.pts
+        } else {
+            if let Some((_, corners)) = draft.words.take() {
+                draft.kept.extend(corners);
+                draft.kept.sort_unstable();
             }
-        }
-        if let Some((m, place)) = changed
-            && let Some(entry) = self.boxes.iter_mut().find(|(_, n)| *n == m)
-        {
-            entry.0 = place;
-        }
+            self.straighten(&draft, None)
+        };
+        let label = label.map(|r| self.turn.rect(r));
         if let Some(safe) = self.avoid(&pts, a, b, at) {
             pts = rounded(&safe, STUB / 2.0);
         } else if !flat {
@@ -520,11 +515,11 @@ impl Graph {
                 kept.push(pts.len() - 1);
             }
         }
-        let mut label = None;
         // The placeholder with the line's words, and its corners.
-        let mut words: Option<(usize, Vec<usize>)> = None;
+        let mut words = None;
         for &m in &chain[1..chain.len() - 1] {
             let node = &self.nodes[m];
+            let from = pts.len();
             let (top, bottom) = bands[node.rank as usize];
             if bottom - top > 0.5 && !flat {
                 // Straight down through a row that has boxes in it.
@@ -534,14 +529,7 @@ impl Graph {
                 pts.push((node.x, node.y));
             }
             if node.kind == Kind::Label {
-                let from = if bottom - top > 0.5 && !flat { pts.len() - 2 } else { pts.len() - 1 };
-                words = Some((m, (from..pts.len()).collect()));
-                let all = node.bounds();
-                label = Some(turn.rect(Bounds {
-                    left: node.x + LABEL_GAP,
-                    right: node.x + node.wr - LABEL_GAP,
-                    ..all
-                }));
+                words = Some((m, from..pts.len()));
             }
         }
         if flat {
@@ -564,7 +552,7 @@ impl Graph {
         }
         pts.push(end);
         kept.push(pts.len() - 1);
-        Draft { input, a, b, flat, reversed: edge.reversed, pts, kept, words, label }
+        Draft { input, a, b, flat, reversed: edge.reversed, pts, kept, words }
     }
 
     /// Where each line is among those on the same side of the same box,

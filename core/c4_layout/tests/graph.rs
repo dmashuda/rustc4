@@ -267,13 +267,8 @@ fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
 }
 
 #[test]
-fn a_line_along_a_row_goes_round_under_where_its_words_would_be_on_a_title() {
-    // Two short boxes just under their group's title, which is longer than
-    // the least room a group keeps for it: words over the line between
-    // them, past where that room ends, would be on the title. A title is
-    // along the top of its group, whichever way lines run; bottom to top,
-    // the row kept for the words is between the title and the boxes, and
-    // the line can go straight.
+fn a_straight_line_can_move_its_words_to_the_other_side_to_clear_a_title() {
+    // When there is no room above the line, there is still room below it.
     let nodes = [
         container(None, 200.0, 500.0),
         InNode { parent: Some(0), w: 200.0, h: 30.0, header: None },
@@ -289,8 +284,11 @@ fn a_line_along_a_row_goes_round_under_where_its_words_would_be_on_a_title() {
         let title = Rect { x: group.x, y: group.y, w: group.w, h: GROUP_PAD_TITLE };
         let label = out.edges[0].label.expect("its words have a place");
         assert!(!overlap(&label, &title), "{direction:?}: {label:?} on {title:?}");
+        let pts = &out.edges[0].points;
+        assert_eq!(pts.len(), 2, "{direction:?}: {pts:?}");
+        assert_eq!(pts[0].1, pts[1].1);
         if direction == Direction::TopBottom {
-            assert!(out.edges[0].points.len() > 2, "round under, not straight across");
+            assert!(label.y > pts[0].1);
         }
         assert!(n[1].x + n[1].w < n[2].x || n[2].x + n[2].w < n[1].x);
     }
