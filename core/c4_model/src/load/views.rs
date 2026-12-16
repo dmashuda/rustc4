@@ -57,6 +57,33 @@ fn without_globals(rules: &mut Vec<ViewRule>, found: &mut Vec<Span>) {
     });
 }
 
+/// What the views that extend another leave unsaid, by their places among
+/// the views, in order: as in LikeC4, they say what that one says.
+#[derive(Default)]
+struct Unsaid {
+    /// No title, and no folder of their own: called what it is, in its
+    /// folder.
+    title: Vec<usize>,
+    /// No description, nor a file of one.
+    description: Vec<usize>,
+}
+
+impl Unsaid {
+    /// Notes what the view at `at`, as written in a `views` block of
+    /// `folder`, leaves unsaid, if it extends another.
+    fn note(&mut self, at: usize, def: &ViewDef, folder: &str) {
+        if def.extends.is_none() {
+            return;
+        }
+        if def.title.is_none() && folders(folder).is_empty() {
+            self.title.push(at);
+        }
+        if def.description.is_none() && def.description_file.is_none() {
+            self.description.push(at);
+        }
+    }
+}
+
 /// The parts of a path of folders, as LikeC4 reads a view's title and the
 /// folder of a `views "…"` block: split at each `/`, each part trimmed and
 /// on one line, and empty ones left out. A `\/` is a slash in a part's
@@ -102,23 +129,19 @@ impl Builder<'_> {
         // rule names is looked for from the element its view is of, which a
         // view that extends another may have from that one.
         let mut written: Vec<Vec<(usize, &ViewDef)>> = Vec::new();
-        // The views that extend another and say nothing of what they are
-        // called: as in LikeC4, they are called what it is, in its folder.
-        let mut untitled = Vec::new();
+        let mut unsaid = Unsaid::default();
         for file in files {
             let mut views = Vec::new();
             for def in &file.views {
                 let folder = &file.views_blocks[def.block].folder;
                 if let Some(at) = self.view(def, folder) {
                     views.push((at, def));
-                    if def.extends.is_some() && def.title.is_none() && folders(folder).is_empty() {
-                        untitled.push(at);
-                    }
+                    unsaid.note(at, def, folder);
                 }
             }
             written.push(views);
         }
-        self.extends(&untitled);
+        self.extends(&unsaid);
         for (file, views) in files.iter().zip(&written) {
             // What each `views` block says of all its views.
             let shared: Vec<Vec<Rule>> = file
@@ -578,21 +601,26 @@ impl Builder<'_> {
 
     /// `view b extends a`: b shows what a does, then applies its own rules
     /// (the rules are joined when the view is computed). Here: check the
-    /// base exists, and take over what it is a view of, and for a view in
-    /// `untitled` (by its place, in order) its folder and title.
-    fn extends(&mut self, untitled: &[usize]) {
-        for _ in 0..self.model.views.len() {
-            for i in 0..self.model.views.len() {
-                let Some((base, _)) = self.model.views[i].extends.clone() else { continue };
-                let Some(base) = self.model.view_def(&base) else { continue };
-                let (base_of, folder, title) = (base.of, base.folder.clone(), base.title.clone());
-                let view = &mut self.model.views[i];
-                if view.of.is_none() {
-                    view.of = base_of;
+    /// base exists, and give each view what it has of its base, the base
+    /// first, so that what a view has comes down a chain of them. A view in
+    /// a cycle of them has nothing of the others.
+    fn extends(&mut self, unsaid: &Unsaid) {
+        let mut done = vec![false; self.model.views.len()];
+        for i in 0..self.model.views.len() {
+            // From this view down to one done, one that extends none, or
+            // one already on the way: a cycle.
+            let mut chain = Vec::new();
+            let mut at = Some(i);
+            while let Some(v) = at.filter(|&v| !done[v] && !chain.contains(&v)) {
+                chain.push(v);
+                at = self.base(v);
+            }
+            let cycle = at.and_then(|v| chain.iter().position(|&c| c == v));
+            for (k, &v) in chain.iter().enumerate().rev() {
+                if cycle.is_none_or(|from| k < from) {
+                    self.take_from_base(v, unsaid);
                 }
-                if untitled.binary_search(&i).is_ok() {
-                    (view.folder, view.title) = (folder, title);
-                }
+                done[v] = true;
             }
         }
         for i in 0..self.model.views.len() {
@@ -602,5 +630,32 @@ impl Builder<'_> {
                 self.error(span, format!("The view '{id}' extends '{base}', which does not exist."));
             }
         }
+    }
+    /// The place of the view that the view at `at` extends, if it exists.
+    fn base(&self, at: usize) -> Option<usize> {
+        let (base, _) = self.model.views[at].extends.as_ref()?;
+        self.model.views.iter().position(|v| v.id == *base)
+    }
+
+    /// What the view at `at` has of the one it extends, which has all it
+    /// will have: what it is a view of, and what it leaves unsaid, as in
+    /// LikeC4; the base's links before its own.
+    fn take_from_base(&mut self, at: usize, unsaid: &Unsaid) {
+        let Some(base) = self.base(at) else { return };
+        let base = &self.model.views[base];
+        let (of, folder, title) = (base.of, base.folder.clone(), base.title.clone());
+        let (description, mut links) = (base.description.clone(), base.links.clone());
+        let view = &mut self.model.views[at];
+        if view.of.is_none() {
+            view.of = of;
+        }
+        if unsaid.title.binary_search(&at).is_ok() {
+            (view.folder, view.title) = (folder, title);
+        }
+        if unsaid.description.binary_search(&at).is_ok() {
+            view.description = description;
+        }
+        links.append(&mut view.links);
+        view.links = links;
     }
 }

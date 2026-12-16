@@ -1018,3 +1018,41 @@ views 'Elsewhere' {
         ]
     );
 }
+
+#[test]
+fn a_view_that_extends_another_has_its_description_and_links() {
+    let text = r"specification { element box }
+model { a = box 'A' }
+views {
+  view grandchild extends child { link https://example.com/grandchild }
+  view child extends base { link https://example.com/child }
+  view base of a {
+    description 'All of A'
+    link https://example.com/base 'Base'
+    include *
+  }
+  view described extends base { description 'Its own' }
+  view x extends y { link https://example.com/x }
+  view y extends x { }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id: &str| ws.model.view_def(id).unwrap();
+    let said = |id: &str| ws.model.words(&view(id).description);
+    let links = |id: &str| view(id).links.iter().map(|(url, _)| url.as_str()).collect::<Vec<_>>();
+    // Down a chain, written in any order: the base's first, then each one's own.
+    assert_eq!(said("grandchild"), "All of A");
+    assert_eq!(
+        links("grandchild"),
+        ["https://example.com/base", "https://example.com/child", "https://example.com/grandchild"]
+    );
+    assert_eq!(view("grandchild").of, view("base").of);
+    assert_eq!(view("grandchild").title, "A");
+    // What a view says itself, it keeps.
+    assert_eq!(said("described"), "Its own");
+    assert_eq!(links("described"), ["https://example.com/base"]);
+    // In a cycle, neither has anything of the other.
+    assert_eq!(links("x"), ["https://example.com/x"]);
+    assert!(links("y").is_empty());
+    assert_eq!(view("y").title, "y");
+}
