@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use c4_model::{ComputedView, IconPosition, Shape, Size, ViewEdge, ViewNode, ViewSection};
 
-use crate::{graph, sequence, text};
+use crate::{TextRole, graph, sequence, text};
 
 pub(crate) const TITLE_SIZE: f64 = 15.0;
 pub(crate) const TITLE_LINE: f64 = 19.0;
@@ -20,6 +20,7 @@ pub(crate) const PAD_Y: f64 = 16.0;
 pub(crate) const MIN_W: f64 = 150.0;
 pub(crate) const MIN_H: f64 = 76.0;
 
+pub(crate) const GROUP_BASELINE: f64 = 27.0;
 pub(crate) const GROUP_TITLE_SIZE: f64 = 13.0;
 pub(crate) const EDGE_LABEL_SIZE: f64 = 12.0;
 pub(crate) const EDGE_LABEL_LINE: f64 = 15.0;
@@ -83,59 +84,65 @@ pub(crate) fn icon_side(size: Size) -> f64 {
     }
 }
 
-/// A box's text, wrapped, and the size the box needs for it.
-pub(crate) struct Sized {
-    /// Of the shape itself: a stack takes `STACK` more each way.
-    pub(crate) w: f64,
-    pub(crate) h: f64,
-    /// What its type is multiplied by.
-    pub(crate) scale: f64,
-    pub(crate) title: Vec<String>,
-    pub(crate) technology: String,
-    pub(crate) description: Vec<String>,
-    pub(crate) text_w: f64,
-    pub(crate) text_h: f64,
-    /// The side of its icon's square, or zero.
-    pub(crate) icon: f64,
-    /// Its words and icon together.
-    pub(crate) content_w: f64,
-    pub(crate) content_h: f64,
-    /// Parts of the shape text keeps out of: left, right, top, bottom.
-    pub(crate) inset: [f64; 4],
+/// A block of wrapped text in local coordinates. Adding a line advances
+/// the cursor and records its baseline together, including any leading gap.
+#[derive(Default)]
+pub(crate) struct TextBlock {
+    pub lines: Vec<Line>,
+    pub w: f64,
+    pub h: f64,
 }
 
-pub(crate) fn size(node: &ViewNode) -> Sized {
-    let look = &node.style;
-    let (big, pad, scale) = (size_scale(look.size), padding_scale(look.padding), text_scale(look.text_size));
-    // A bigger box, or bigger type, has longer lines before they break.
-    let text_max = TEXT_MAX * big * scale;
-    let title = text::clamp_lines(text::wrap(&node.title, text_max, TITLE_SIZE * scale, true), 3);
-    // The smallest says only what it is called.
-    let terse = look.size == Size::XSmall;
-    let technology = match terse {
-        true => String::new(),
-        false => text::fit(node.technology.trim(), text_max, TECH_SIZE * scale, false),
-    };
-    let description = match terse {
-        true => Vec::new(),
-        false => text::clamp_lines(text::wrap(&node.description, text_max, DESC_SIZE * scale, false), 4),
-    };
-    let mut text_h = title.len() as f64 * TITLE_LINE * scale;
-    if !technology.is_empty() {
-        text_h += 2.0 + TECH_LINE * scale;
+pub(crate) struct Line {
+    pub text: String,
+    pub role: TextRole,
+    pub size: f64,
+    pub baseline: f64,
+    pub width: f64,
+}
+
+impl TextBlock {
+    fn push(&mut self, text: String, role: TextRole, size: f64, height: f64, gap: f64) {
+        if text.is_empty() {
+            return;
+        }
+        let width = text::width(&text, size, role == TextRole::Title);
+        self.w = self.w.max(width);
+        self.h += gap;
+        let baseline = self.h + height / 2.0 + size * 0.35;
+        self.lines.push(Line { text, role, size, baseline, width });
+        self.h += height;
     }
-    if !description.is_empty() {
-        text_h += 6.0 + description.len() as f64 * DESC_LINE * scale;
+}
+
+fn box_text(node: &ViewNode) -> TextBlock {
+    let mut block = TextBlock::default();
+    let scale = text_scale(node.style.text_size);
+    let width = TEXT_MAX * size_scale(node.style.size) * scale;
+    let wrap =
+        |value: &str, size, bold, count| text::clamp_lines(text::wrap(value, width, size, bold), count);
+    for line in wrap(&node.title, TITLE_SIZE * scale, true, 3) {
+        block.push(line, TextRole::Title, TITLE_SIZE * scale, TITLE_LINE * scale, 0.0);
     }
-    let mut text_w: f64 = 0.0;
-    for line in &title {
-        text_w = text_w.max(text::width(line, TITLE_SIZE * scale, true));
+    if node.style.size != Size::XSmall {
+        let tech = text::fit(node.technology.trim(), width, TECH_SIZE * scale, false);
+        block.push(tech, TextRole::Technology, TECH_SIZE * scale, TECH_LINE * scale, 2.0);
+        for (i, line) in wrap(&node.description, DESC_SIZE * scale, false, 4).into_iter().enumerate() {
+            block.push(
+                line,
+                TextRole::Description,
+                DESC_SIZE * scale,
+                DESC_LINE * scale,
+                if i == 0 { 6.0 } else { 0.0 },
+            );
+        }
     }
-    text_w = text_w.max(text::width(&technology, TECH_SIZE * scale, false));
-    for line in &description {
-        text_w = text_w.max(text::width(line, DESC_SIZE * scale, false));
-    }
-    let inset = match look.shape {
+    block
+}
+
+/// Space the outline reserves around its content, left, right, top and bottom.
+fn insets(shape: Shape) -> [f64; 4] {
+    match shape {
         Shape::Rectangle => [0.0, 0.0, 0.0, 0.0],
         // A head above the shoulders.
         Shape::Person => [0.0, 0.0, 34.0, 0.0],
@@ -155,29 +162,56 @@ pub(crate) fn size(node: &ViewNode) -> Sized {
         Shape::Bucket => [14.0, 14.0, 20.0, 6.0],
         // An ear on each side and an antenna above.
         Shape::Agent => [10.0, 10.0, 16.0, 0.0],
-    };
-    let icon = if look.icon.is_some() { icon_side(look.icon_scale()) } else { 0.0 };
-    let (content_w, content_h) = match look.icon_position {
-        _ if icon == 0.0 => (text_w, text_h),
-        IconPosition::Left | IconPosition::Right => (icon + ICON_GAP + text_w, text_h.max(icon)),
-        IconPosition::Top | IconPosition::Bottom => (text_w.max(icon), icon + ICON_GAP + text_h),
-    };
-    let w = (content_w + 2.0 * PAD_X * pad).max(MIN_W * big) + inset[0] + inset[1];
-    let h = (content_h + 2.0 * PAD_Y * pad).max(MIN_H * big) + inset[2] + inset[3];
-    Sized {
-        w: w.ceil(),
-        h: h.ceil(),
-        scale,
-        title,
-        technology,
-        description,
-        text_w,
-        text_h,
-        icon,
-        content_w,
-        content_h,
-        inset,
     }
+}
+
+/// The front shape, its text origin (middle, top) and its icon, all
+/// relative to its top left. The graph can now place them as a unit.
+pub(crate) struct Sized {
+    pub w: f64,
+    pub h: f64,
+    pub words: TextBlock,
+    pub centre: f64,
+    pub top: f64,
+    pub icon: Option<graph::Rect>,
+}
+
+pub(crate) fn size(node: &ViewNode) -> Sized {
+    let look = &node.style;
+    let words = box_text(node);
+    let big = size_scale(look.size);
+    let pad = padding_scale(look.padding);
+    let [left, right, above, below] = insets(look.shape);
+    let side = if look.icon.is_some() { icon_side(look.icon_scale()) } else { 0.0 };
+    let beside = matches!(look.icon_position, IconPosition::Left | IconPosition::Right);
+    let space = if side == 0.0 { 0.0 } else { side + ICON_GAP };
+    let (cw, ch) =
+        if beside { (words.w + space, words.h.max(side)) } else { (words.w.max(side), words.h + space) };
+    let w = ((cw + 2.0 * PAD_X * pad).max(MIN_W * big) + left + right).ceil();
+    let h = ((ch + 2.0 * PAD_Y * pad).max(MIN_H * big) + above + below).ceil();
+    let (x, y) = ((w + left - right) / 2.0, (h + above - below) / 2.0);
+    let mut centre = x;
+    let mut top = y - words.h / 2.0;
+    let icon = look.icon.as_ref().map(|_| {
+        let sign = match look.icon_position {
+            IconPosition::Left | IconPosition::Top => 1.0,
+            IconPosition::Right | IconPosition::Bottom => -1.0,
+        };
+        let (mut ix, mut iy) = (x - side / 2.0, y - side / 2.0);
+        if beside {
+            centre += sign * space / 2.0;
+            ix -= sign * (words.w + ICON_GAP) / 2.0;
+        } else {
+            top += sign * space / 2.0;
+            iy -= sign * (words.h + ICON_GAP) / 2.0;
+        }
+        graph::Rect { x: ix, y: iy, w: side, h: side }
+    });
+    Sized { w, h, words, centre, top, icon }
+}
+
+pub(crate) fn group_prefix(node: &ViewNode) -> f64 {
+    if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 }
 }
 
 /// What the layout is told of each node: how big a box is, with room for
@@ -202,7 +236,7 @@ pub(crate) fn boxes(
                     // Room for at least the start of the title; all of it
                     // is drawn where there is room.
                     let title = text::width(&node.title, GROUP_TITLE_SIZE, true);
-                    let icon = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
+                    let icon = group_prefix(node);
                     graph::InNode {
                         parent,
                         group: true,
@@ -217,26 +251,17 @@ pub(crate) fn boxes(
 }
 
 /// The words beside a line, and the room they take.
-pub(crate) struct EdgeText {
-    pub(crate) lines: Vec<String>,
-    pub(crate) technology: String,
-    pub(crate) w: f64,
-    pub(crate) h: f64,
-}
-
-pub(crate) fn edge_text(edge: &ViewEdge) -> EdgeText {
-    let lines = text::clamp_lines(text::wrap(&edge.label, EDGE_LABEL_MAX, EDGE_LABEL_SIZE, false), 3);
-    let technology = if edge.technology.trim().is_empty() {
-        String::new()
-    } else {
-        text::fit(&format!("[{}]", edge.technology.trim()), EDGE_LABEL_MAX, EDGE_TECH_SIZE, false)
-    };
-    let mut w: f64 = text::width(&technology, EDGE_TECH_SIZE, false);
-    for line in &lines {
-        w = w.max(text::width(line, EDGE_LABEL_SIZE, false));
+pub(crate) fn edge_text(edge: &ViewEdge) -> TextBlock {
+    let mut block = TextBlock::default();
+    for line in text::clamp_lines(text::wrap(&edge.label, EDGE_LABEL_MAX, EDGE_LABEL_SIZE, false), 3) {
+        block.push(line, TextRole::EdgeLabel, EDGE_LABEL_SIZE, EDGE_LABEL_LINE, 0.0);
     }
-    let h = (lines.len() + usize::from(!technology.is_empty())) as f64 * EDGE_LABEL_LINE;
-    EdgeText { lines, technology, w: w.ceil(), h }
+    if !edge.technology.trim().is_empty() {
+        let tech = text::fit(&format!("[{}]", edge.technology.trim()), EDGE_LABEL_MAX, EDGE_TECH_SIZE, false);
+        block.push(tech, TextRole::EdgeLabel, EDGE_TECH_SIZE, EDGE_LABEL_LINE, 0.0);
+    }
+    block.w = block.w.ceil();
+    block
 }
 
 /// What one part of a frame says: its word, then when it happens.
