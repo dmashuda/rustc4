@@ -275,11 +275,12 @@ fn a_thread_whose_subject_is_gone_is_unattached() {
 fn a_view_says_what_a_subject_is_called() {
     let source = "specification { element box }
         model { a = box 'Storefront'; b = box 'API'; a -> b }
-        views { view index { title 'Landscape'; group 'Ours' { include a }; include b } }";
+        views 'Shop' { view index { title 'Landscape'; group 'Ours' { include a }; include b } }";
     let model = c4_model::load(&[Source { name: "m.c4".into(), text: source.into() }]).model;
     let view = model.compute_view("index").unwrap();
     let name = |id: &str| called(&view, &Subject::parse(id).unwrap());
-    assert_eq!(name("view").as_deref(), Some("Landscape"));
+    // A view by its folders too: another may be called the same elsewhere.
+    assert_eq!(name("view").as_deref(), Some("Shop / Landscape"));
     assert_eq!(name("node.a").as_deref(), Some("Storefront"));
     assert_eq!(name("edge.a->b").as_deref(), Some("Storefront → API"));
     assert_eq!((name("node.c"), name("edge.b->a")), (None, None));

@@ -56,7 +56,8 @@ Reads the model and reports problems. Use it in CI.
 rustc4 views examples/shop.c4
 ```
 
-Lists each view's id and title, separated by a tab. The ids are what
+Lists each view's id and title, separated by a tab. A view in a folder has
+the folder's path before its title: `Payments / Checkout`. The ids are what
 `--view` takes.
 
 ## export

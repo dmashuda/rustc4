@@ -57,6 +57,28 @@ fn without_globals(rules: &mut Vec<ViewRule>, found: &mut Vec<Span>) {
     });
 }
 
+/// The parts of a path of folders, as LikeC4 reads a view's title and the
+/// folder of a `views "…"` block: split at each `/`, each part trimmed and
+/// on one line, and empty ones left out. A `\/` is a slash in a part's
+/// name.
+fn folders(path: &str) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut chars = path.chars().peekable();
+    while let Some(c) = chars.next() {
+        let part = parts.last_mut().expect("one part at least");
+        match c {
+            '\\' => part.push(chars.next_if_eq(&'/').unwrap_or('\\')),
+            '/' => parts.push(String::new()),
+            c => part.push(c),
+        }
+    }
+    parts
+        .iter()
+        .map(|p| p.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" "))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
 impl Builder<'_> {
     /// What each `global` names.
     pub(super) fn globals(&mut self, files: &[ast::File]) {
@@ -80,16 +102,29 @@ impl Builder<'_> {
         // rule names is looked for from the element its view is of, which a
         // view that extends another may have from that one.
         let mut written: Vec<Vec<(usize, &ViewDef)>> = Vec::new();
+        // The views that extend another and say nothing of what they are
+        // called: as in LikeC4, they are called what it is, in its folder.
+        let mut untitled = Vec::new();
         for file in files {
-            written.push(file.views.iter().filter_map(|def| Some((self.view(def)?, def))).collect());
+            let mut views = Vec::new();
+            for def in &file.views {
+                let folder = &file.views_blocks[def.block].folder;
+                if let Some(at) = self.view(def, folder) {
+                    views.push((at, def));
+                    if def.extends.is_some() && def.title.is_none() && folders(folder).is_empty() {
+                        untitled.push(at);
+                    }
+                }
+            }
+            written.push(views);
         }
-        self.extends();
+        self.extends(&untitled);
         for (file, views) in files.iter().zip(&written) {
             // What each `views` block says of all its views.
             let shared: Vec<Vec<Rule>> = file
-                .view_styles
+                .views_blocks
                 .iter()
-                .map(|block| block.iter().map(|rule| self.rule(rule, Scope::ELEMENTS)).collect())
+                .map(|block| block.styles.iter().map(|rule| self.rule(rule, Scope::ELEMENTS)).collect())
                 .collect();
             for &(at, def) in views {
                 self.view_rules(at, def, &shared[def.block]);
@@ -121,8 +156,9 @@ impl Builder<'_> {
     }
 
     /// A view as it is written, but for its rules (see `view_rules`): its
-    /// place among the views, unless it cannot be one of them.
-    fn view(&mut self, def: &ViewDef) -> Option<usize> {
+    /// place among the views, unless it cannot be one of them. `folder` is
+    /// that of the `views` block it is in.
+    fn view(&mut self, def: &ViewDef, folder: &str) -> Option<usize> {
         let of = match &def.of {
             Some(reference) => Some(self.find(reference, Scope::ELEMENTS)?),
             None => None,
@@ -137,12 +173,15 @@ impl Builder<'_> {
             self.error(def.span, format!("There is already a view '{id}'."));
             return None;
         }
-        let title = match (&def.title, of) {
-            (Some(title), _) => tidy(title),
+        // A title is a path, its last part what the view is called.
+        let mut path: Vec<String> = def.title.as_deref().map(folders).unwrap_or_default();
+        let title = match (path.pop(), of) {
+            (Some(title), _) => title,
             (None, Some(i)) => self.model.elements[i].title.clone(),
             (None, None) if id == "index" && !def.kind.is_deployment() => "Landscape".to_string(),
             (None, None) => id.clone(),
         };
+        let folder = folders(folder).into_iter().chain(path).collect();
         let mut steps = Vec::new();
         let mut fragments = Vec::new();
         self.step_items(&def.steps, &mut steps, &mut fragments, &mut Numbers::default(), None, 0);
@@ -160,6 +199,7 @@ impl Builder<'_> {
         self.model.views.push(View {
             id,
             title,
+            folder,
             description: tidy_text(description.as_ref()),
             links: links(&def.links).collect(),
             of,
@@ -538,14 +578,20 @@ impl Builder<'_> {
 
     /// `view b extends a`: b shows what a does, then applies its own rules
     /// (the rules are joined when the view is computed). Here: check the
-    /// base exists, and take over what it is a view of.
-    fn extends(&mut self) {
+    /// base exists, and take over what it is a view of, and for a view in
+    /// `untitled` (by its place, in order) its folder and title.
+    fn extends(&mut self, untitled: &[usize]) {
         for _ in 0..self.model.views.len() {
             for i in 0..self.model.views.len() {
                 let Some((base, _)) = self.model.views[i].extends.clone() else { continue };
-                let base_of = self.model.view_def(&base).and_then(|v| v.of);
-                if self.model.views[i].of.is_none() {
-                    self.model.views[i].of = base_of;
+                let Some(base) = self.model.view_def(&base) else { continue };
+                let (base_of, folder, title) = (base.of, base.folder.clone(), base.title.clone());
+                let view = &mut self.model.views[i];
+                if view.of.is_none() {
+                    view.of = base_of;
+                }
+                if untitled.binary_search(&i).is_ok() {
+                    (view.folder, view.title) = (folder, title);
                 }
             }
         }

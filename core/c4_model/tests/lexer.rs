@@ -98,3 +98,30 @@ fn a_dot_after_a_space_is_spaced() {
     assert_eq!(found[1], (LexemeKind::Dot, true));
     assert_eq!(found[2], (LexemeKind::Word("uses".into()), false));
 }
+
+#[test]
+fn a_string_keeps_its_escaped_slashes_on_the_side() {
+    let kept = |text: &str| lex(0, text).0[0].slashes_kept.clone();
+    // Only a string with a `\/` has them; its value is as always.
+    assert_eq!(kept(r"'a / b'"), None);
+    assert_eq!(kept(r"'''a \/ b'''"), None);
+    assert_eq!(lex(0, r"'a \/ b'").0[0].tok, Tok::Str("a / b".into()));
+    // Other escapes are read as in the value; an escaped backslash is one.
+    assert_eq!(kept(r"'it\'s \/ x\ty \\/ z'").as_deref(), Some("it's \\/ x\ty \\/ z"));
+    // A string never closed keeps all of what it has.
+    assert_eq!(kept(r"'open \/ end").as_deref(), Some(r"open \/ end"));
+}
+
+#[test]
+fn a_title_in_three_quotes_has_its_escapes_read_as_likec4_reads_them() {
+    assert_eq!(unescaped(r"a \/ b"), "a / b");
+    // An escaped backslash before a slash is a slash in a name, read later.
+    assert_eq!(unescaped(r"a \\/ b \t"), "a \\/ b \t");
+    assert_eq!(unescaped(r"none"), "none");
+}
+
+#[test]
+fn escapes_are_those_likec4_reads() {
+    assert_eq!(toks(r"'a\rb\0c\vd\fe\bf'")[0], Tok::Str("a\rb\0c\u{b}d\u{c}e\u{8}f".into()));
+    assert_eq!(unescaped(r"A\rB"), "A\rB");
+}

@@ -362,6 +362,7 @@ fn the_screen_is_json_without_the_diagram() {
             "editor",
             "empty",
             "exports",
+            "folders",
             "legend",
             "links",
             "notice",

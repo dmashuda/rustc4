@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 
 use c4_layout::Diagram;
-use c4_model::{Text, plural};
+use c4_model::{Text, View, plural};
 use c4_review::{Author, Change, Delivery, Review, Subject, Thread, Turn};
 use serde::Serialize;
 
@@ -399,7 +399,7 @@ impl C4Ui {
     fn conversation(&self, thread: &Thread) -> Conversation {
         let title = if self.unattached(thread) {
             let model = &self.workspace.model;
-            let view = model.view_def(&thread.view).map_or(thread.view.as_str(), |v| v.title.as_str());
+            let view = model.view_def(&thread.view).map_or_else(|| thread.view.clone(), View::named);
             match &thread.on {
                 Subject::View => format!("#{} · was on “{view}”, which is gone", thread.id),
                 _ => format!("#{} · was on “{}” in “{view}”", thread.id, thread.about),
@@ -521,7 +521,7 @@ impl C4Ui {
             .filter(elsewhere)
             .filter(|t| t.view != self.view)
             .map(|t| {
-                let title = model.view_def(&t.view).map_or(t.view.as_str(), |v| v.title.as_str());
+                let title = model.view_def(&t.view).map_or_else(|| t.view.clone(), View::named);
                 // One on a view as a whole is already called by the view.
                 match t.on {
                     Subject::View => row(t, status(t).to_string()),

@@ -87,6 +87,10 @@ pub struct Token {
     pub spaced: bool,
     /// A string in three quotes: Markdown.
     pub markdown: bool,
+    /// A string with a `\/` in it, as it is with that kept: in a view's
+    /// title a slash that does not separate folders, as LikeC4 has it.
+    /// `None` for any other token.
+    pub slashes_kept: Option<String>,
 }
 
 /// A comment, from its first character to just after its last.
@@ -138,6 +142,7 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
         col: 1,
         spaced: true,
         markdown: false,
+        slashes_kept: None,
         tokens: Vec::new(),
         errors: Vec::new(),
         comments: Vec::new(),
@@ -146,8 +151,37 @@ pub fn lex_with_comments(file: usize, text: &str) -> (Vec<Token>, Vec<Problem>, 
         lexer.token();
     }
     let end = lexer.here();
-    lexer.tokens.push(Token { tok: Tok::Eof, span: end, end, spaced: true, markdown: false });
+    let eof = Token { tok: Tok::Eof, span: end, end, spaced: true, markdown: false, slashes_kept: None };
+    lexer.tokens.push(eof);
     (lexer.tokens, lexer.errors, lexer.comments)
+}
+
+/// A string in three quotes with its escapes read, as LikeC4 reads a
+/// view's title there: `\/` a slash between folders, `\\/` one in a name.
+pub(crate) fn unescaped(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => out.extend(chars.next().map(escaped)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// What a character after a `\` in a string stands for, as LikeC4 reads it.
+fn escaped(c: char) -> char {
+    match c {
+        'n' => '\n',
+        't' => '\t',
+        'r' => '\r',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'v' => '\u{b}',
+        '0' => '\0',
+        other => other,
+    }
 }
 
 /// The text, how far into it the reading is, and what was read so far.
@@ -161,6 +195,8 @@ struct Lexer {
     spaced: bool,
     /// Whether the string just read was in three quotes.
     markdown: bool,
+    /// The string just read with its `\/` kept, if it had one.
+    slashes_kept: Option<String>,
     tokens: Vec<Token>,
     errors: Vec<Problem>,
     comments: Vec<Comment>,
@@ -209,7 +245,8 @@ impl Lexer {
     /// where the lexer is.
     fn push(&mut self, tok: Tok, span: Span) {
         let markdown = std::mem::take(&mut self.markdown);
-        self.tokens.push(Token { tok, span, end: self.here(), spaced: self.spaced, markdown });
+        let slashes_kept = self.slashes_kept.take();
+        self.tokens.push(Token { tok, span, end: self.here(), spaced: self.spaced, markdown, slashes_kept });
         self.spaced = false;
     }
 
@@ -309,6 +346,8 @@ impl Lexer {
             self.advance();
         }
         let mut s = String::new();
+        // The same with a `\/` kept as it is, once there is one.
+        let mut kept: Option<String> = None;
         let mut closed = false;
         while self.more() {
             let d = self.chars[self.i];
@@ -326,11 +365,12 @@ impl Lexer {
             }
             if d == '\\' && self.i + 1 < self.chars.len() {
                 self.advance();
-                s.push(match self.chars[self.i] {
-                    'n' => '\n',
-                    't' => '\t',
-                    other => other,
-                });
+                let e = escaped(self.chars[self.i]);
+                if e == '/' {
+                    kept.get_or_insert_with(|| s.clone()).push('\\');
+                }
+                s.push(e);
+                kept.iter_mut().for_each(|k| k.push(e));
                 self.advance();
                 continue;
             }
@@ -340,11 +380,13 @@ impl Lexer {
                 break;
             }
             s.push(d);
+            kept.iter_mut().for_each(|k| k.push(d));
         }
         if !closed {
             self.errors.push(Problem::error(span, "This string is never closed."));
         }
         self.markdown = triple;
+        self.slashes_kept = kept;
         Tok::Str(s)
     }
 

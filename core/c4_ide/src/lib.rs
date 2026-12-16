@@ -87,7 +87,7 @@ pub fn outline(model: &Model, file: &str, text: &str) -> Vec<Symbol> {
         let Some(origin) = view.origin.as_ref().filter(|o| o.file == file) else { continue };
         symbols.push(Symbol {
             name: view.id.clone(),
-            detail: if view.title == view.id { String::new() } else { view.title.clone() },
+            detail: Some(view.path()).filter(|path| *path != view.id).unwrap_or_default(),
             kind: SymbolKind::View,
             range: lines_range(&lines, origin.line, origin.end),
             selection: name_on(&lines, origin.line, &view.id),

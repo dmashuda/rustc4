@@ -23,7 +23,7 @@ pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use load::load;
 pub use model::{
     Diagnostic, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree, TreeKind,
-    View, Workspace,
+    View, Workspace, named,
 };
 pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
 pub use text::{Linked, Text};

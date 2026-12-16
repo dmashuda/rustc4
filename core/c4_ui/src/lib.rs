@@ -12,6 +12,7 @@
 //! | id | what a tap does |
 //! | --- | --- |
 //! | `view.<view>` | shows that view |
+//! | `folder.<path>` | opens or closes that folder of views (`Payments/Cards`) |
 //! | `node.<element>` | selects the element (in a diagram or a list) |
 //! | `node.<node>` | in a deployment view, selects the deployment node or instance |
 //! | `node.@group<n>` | the frame of a view's `group`: nothing |
@@ -51,15 +52,19 @@
 //! | `reply.<n>` | adds to a thread |
 
 mod compare;
+mod folders;
 mod review;
 mod spot;
 mod text;
+
+use std::collections::BTreeSet;
 
 use c4_layout::Diagram;
 use c4_model::{Severity, Source, Text, TreeKind, Workspace, plural};
 use serde::Serialize;
 
 pub use c4_review::Author;
+pub use folders::Folder;
 pub use review::{Compose, Conversation, Discussion, Pin, Said};
 pub use spot::Spot;
 pub use text::{Block, Span};
@@ -246,8 +251,11 @@ pub struct Screen {
     /// The showing view's id, for a front end that keeps it somewhere (a
     /// URL): pass it back as `view.<id>` to return here.
     pub view: String,
-    /// The heading over `views`.
+    /// The heading over the list of views.
     pub views_title: String,
+    /// The folders of views at the top of the list, to draw before `views`.
+    pub folders: Vec<Folder>,
+    /// The views in no folder.
     pub views: Vec<Item>,
     /// To the view before this one; `None` when there is none.
     pub back: Option<Item>,
@@ -314,6 +322,11 @@ pub struct C4Ui {
     workspace: Workspace,
     editable: bool,
     view: String,
+    /// The folders of views open in the list, by their ids.
+    open: BTreeSet<String>,
+    /// Of `open`, those opened only because the view showing is in them:
+    /// closed again when it leaves them, its title edited.
+    opened_for_view: BTreeSet<String>,
     /// Views shown before this one, most recent last.
     history: Vec<String>,
     selected: Selection,
@@ -337,6 +350,8 @@ impl C4Ui {
             workspace: Workspace::default(),
             editable,
             view: String::new(),
+            open: BTreeSet::new(),
+            opened_for_view: BTreeSet::new(),
             history: Vec::new(),
             selected: Selection::Nothing,
             file: 0,
@@ -353,6 +368,8 @@ impl C4Ui {
     /// Reads the sources again and keeps as much of what was showing as
     /// still exists.
     fn reload(&mut self) {
+        // Where the view showing is listed, to open its folders if that changes.
+        let where_it_was = self.where_listed();
         self.workspace = c4_model::load(&self.sources);
         let model = &self.workspace.model;
         self.history.retain(|id| model.view_def(id).is_some());
@@ -363,6 +380,10 @@ impl C4Ui {
                 .or_else(|| model.view_def("index").map(|v| v.id.clone()))
                 .or_else(|| model.views.first().map(|v| v.id.clone()))
                 .unwrap_or_default();
+        }
+        if self.where_listed() != where_it_was {
+            let left = where_it_was.map(|(_, folder)| folder).unwrap_or_default();
+            self.follow_view_moved(&left);
         }
         self.compare_all();
         self.layout();
@@ -408,6 +429,7 @@ impl C4Ui {
             }
         }
         self.view = view.to_string();
+        self.list_view_showing();
         self.layout();
         // An element stays selected if the new view shows it too.
         let keeps = match &self.selected {
@@ -450,6 +472,7 @@ impl C4Ui {
     pub fn tap(&mut self, id: &str) -> Screen {
         match id.split_once('.') {
             Some(("view", view)) => self.show(view),
+            Some(("folder", folder)) => self.tap_folder(folder),
             Some(("node", fqn)) => {
                 if self.workspace.model.tree_of(&self.view).element(fqn).is_some() {
                     self.selected = Selection::Node(fqn.to_string());
@@ -499,6 +522,7 @@ impl C4Ui {
             None if id == "back" => {
                 if let Some(view) = self.history.pop() {
                     self.view = view;
+                    self.list_view_showing();
                     self.layout();
                     self.drop_stale_selection();
                 }
@@ -538,25 +562,24 @@ impl C4Ui {
         self.screen()
     }
 
+    /// A view in the list.
+    fn view_item(&self, view: &c4_model::View) -> Item {
+        let mut item = Item::new(format!("view.{}", view.id), &view.title)
+            .hint(self.workspace.model.words(&view.description))
+            .detail(self.view_change(&view.id));
+        item.selected = view.id == self.view;
+        item
+    }
+
     pub fn screen(&self) -> Screen {
         let model = &self.workspace.model;
         let showing = model.view_def(&self.view);
-        let views = model
-            .views
-            .iter()
-            .map(|v| {
-                let mut item = Item::new(format!("view.{}", v.id), &v.title)
-                    .hint(model.words(&v.description))
-                    .detail(self.view_change(&v.id));
-                item.selected = v.id == self.view;
-                item
-            })
-            .collect();
+        let (folders, views) = self.listed();
         let back = self
             .history
             .last()
             .and_then(|id| model.view_def(id))
-            .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.title)));
+            .map(|v| Item::new("back", "Back").hint(format!("Back to {}", v.named())));
         let errors = self.workspace.errors().count();
         Screen {
             title: showing.map(|v| v.title.clone()).unwrap_or_default(),
@@ -566,6 +589,7 @@ impl C4Ui {
                 .unwrap_or_default(),
             view: self.view.clone(),
             views_title: "Views".into(),
+            folders,
             views,
             back,
             legend: self.legend_item(),
@@ -778,7 +802,7 @@ impl C4Ui {
         let here = self.diagram.as_ref().and_then(|d| d.nodes.iter().find(|n| n.id == fqn));
         if let Some(view) = here.and_then(|n| n.navigate_to.as_deref()).and_then(|id| whole.view_def(id)) {
             actions.push(
-                Item::new(format!("open.{fqn}"), format!("Open “{}”", view.title))
+                Item::new(format!("open.{fqn}"), format!("Open “{}”", view.named()))
                     .hint("A closer view of this element"),
             );
         }
@@ -807,7 +831,11 @@ impl C4Ui {
             .views_showing(tree, fqn)
             .into_iter()
             .filter(|v| v.id != self.view)
-            .map(|v| Item::new(format!("view.{}", v.id), &v.title).hint(whole.words(&v.description)))
+            .map(|v| {
+                Item::new(format!("view.{}", v.id), &v.title)
+                    .detail(v.folder.join(" / "))
+                    .hint(whole.words(&v.description))
+            })
             .collect();
         if !in_views.is_empty() {
             sections.push(Section { title: "Also in".into(), rows: in_views });
@@ -891,7 +919,7 @@ impl C4Ui {
             .as_deref()
             .and_then(|view| whole.view_def(view))
             .map(|view| {
-                Item::new(format!("open.{id}"), format!("Open “{}”", view.title))
+                Item::new(format!("open.{id}"), format!("Open “{}”", view.named()))
                     .hint("A view of what goes on along this line")
             })
             .into_iter()

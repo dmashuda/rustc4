@@ -493,7 +493,7 @@ impl Review {
 pub fn called(view: &ComputedView, on: &Subject) -> Option<String> {
     let title = |id: &str| view.nodes.iter().find(|n| n.id == id && !n.frame).map(|n| n.title.as_str());
     match on {
-        Subject::View => Some(view.title.clone()),
+        Subject::View => Some(view.named()),
         Subject::Node(node) => title(node).map(str::to_string),
         Subject::Edge(edge) => {
             let edge = view.edges.iter().find(|e| e.id == *edge)?;

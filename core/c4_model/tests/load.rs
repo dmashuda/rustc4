@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Target;
+use crate::model::{Target, View};
 use crate::view::tests::{FLEET, deployed};
 
 const TEXT: &str = "specification {
@@ -917,4 +917,104 @@ deployment {
     let instance = &tree.elements[tree.index_of("n.a").unwrap()];
     let pairs: Vec<String> = instance.metadata.iter().map(|(k, v)| format!("{k}={v}")).collect();
     assert_eq!(pairs, ["owner=platform", "region=eu"]);
+}
+
+#[test]
+fn a_view_is_listed_in_the_folders_its_block_and_title_name() {
+    let text = r"specification { element box }
+model { a = box 'A' }
+views ' Payments /  Cards ' {
+  view one { title 'Checkout'; include * }
+  view two { title 'Refunds / Partial
+    and whole'; include * }
+  view of a { include * }
+}
+views {
+  view three { title 'Read \/ Write / Both'; include * }
+  view four { title ' / '; include * }
+  view five { title '''Markdown \/ stays'''; include * }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let views: Vec<_> =
+        ws.model.views.iter().map(|v| (v.id.as_str(), v.folder.clone(), v.title.as_str())).collect();
+    let folder = |parts: &[&str]| parts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        views,
+        [
+            ("one", folder(&["Payments", "Cards"]), "Checkout"),
+            ("two", folder(&["Payments", "Cards", "Refunds"]), "Partial and whole"),
+            // Named after what it is of, in its block's folder.
+            ("a", folder(&["Payments", "Cards"]), "A"),
+            ("three", folder(&["Read / Write"]), "Both"),
+            // A title of nothing but slashes names nothing.
+            ("four", folder(&[]), "four"),
+            // In three quotes, as in LikeC4, `\/` is read as `/`: a slash
+            // between folders.
+            ("five", folder(&["Markdown"]), "stays"),
+        ]
+    );
+    let paths: Vec<_> = ws.model.views.iter().map(View::path).collect();
+    assert_eq!(paths[1], "Payments / Cards / Refunds / Partial and whole");
+    assert_eq!(paths[3], r"Read \/ Write / Both");
+}
+
+#[test]
+fn a_slash_in_a_name_survives_other_escapes_lines_and_kinds_of_view() {
+    // Escapes beside a `\/`, a title over two lines, spaces inside a name,
+    // and the titles of a dynamic and a deployment view.
+    let text = r"specification { element box; deploymentNode node }
+model { a = box; b = box }
+deployment { n = node { instanceOf a } }
+views {
+  dynamic view flow { title 'Say \'hi\' \/ bye\t/ Area  2'; a -> b }
+  deployment view prod { title 'Ops
+    \/ live / Prod'; include * }
+  view plain { title 'No / slash \n here'; include * }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let views: Vec<_> = ws.model.views.iter().map(|v| (v.folder.clone(), v.title.as_str())).collect();
+    assert_eq!(
+        views,
+        [
+            (vec!["Say 'hi' / bye".to_string()], "Area  2"),
+            (vec!["Ops / live".to_string()], "Prod"),
+            (vec!["No".to_string()], "slash here"),
+        ]
+    );
+}
+
+#[test]
+fn a_view_that_extends_another_and_is_not_titled_is_called_what_it_is() {
+    let text = r"specification { element box }
+model { a = box 'A' }
+views {
+  view base { title 'Payments / Base'; include * }
+  view child extends base { }
+  view grandchild extends child { }
+  view titled extends base { title 'Own' }
+  view of_a of a { include * }
+  view of_child extends of_a { }
+}
+views 'Elsewhere' {
+  view foldered extends base { }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let paths: Vec<_> = ws.model.views.iter().map(|v| (v.id.as_str(), v.path())).collect();
+    let paths: Vec<_> = paths.iter().map(|(id, path)| (*id, path.as_str())).collect();
+    assert_eq!(
+        paths,
+        [
+            ("base", "Payments / Base"),
+            ("child", "Payments / Base"),
+            ("grandchild", "Payments / Base"),
+            ("titled", "Own"),
+            ("of_a", "A"),
+            ("of_child", "A"),
+            // In a folder of its own, it is named there, as LikeC4 has it.
+            ("foldered", "Elsewhere / foldered"),
+        ]
+    );
 }

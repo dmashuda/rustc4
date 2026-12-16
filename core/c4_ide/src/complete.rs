@@ -497,7 +497,7 @@ impl Out<'_> {
     fn views(&mut self) {
         let model = self.model;
         for view in &model.views {
-            let title = if view.title == view.id { String::new() } else { view.title.clone() };
+            let title = Some(view.path()).filter(|path| *path != view.id).unwrap_or_default();
             self.add(&view.id, CompletionKind::View, title);
         }
     }

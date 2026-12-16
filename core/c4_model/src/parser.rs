@@ -2,7 +2,7 @@
 //! line and carries on, so one typo does not hide the rest of the file.
 
 use crate::ast::*;
-use crate::lexer::{Problem, Tok, Token, lex};
+use crate::lexer::{Problem, Tok, Token, lex, unescaped};
 use crate::text::Text;
 
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
@@ -151,7 +151,7 @@ impl Parser {
     }
 
     /// `{ item* }`, each item recovering on its own.
-    fn block(&mut self, mut item: impl FnMut(&mut Parser) -> Res<()>) -> Res<()> {
+    fn block(&mut self, mut item: impl FnMut(&mut Self) -> Res<()>) -> Res<()> {
         self.expect(Tok::LBrace)?;
         loop {
             while self.eat(&Tok::Semi) || self.eat(&Tok::Comma) {}
@@ -197,7 +197,7 @@ impl Parser {
                 Tok::Ident(word) => match word.as_str() {
                     "specification" => {
                         self.next();
-                        self.block(Parser::spec_item)
+                        self.block(Self::spec_item)
                     }
                     "model" => {
                         self.next();
@@ -217,13 +217,13 @@ impl Parser {
                     }
                     "views" => {
                         self.next();
-                        self.opt_string();
-                        self.out.view_styles.push(Vec::new());
-                        self.block(Parser::views_item)
+                        let folder = self.opt_string().unwrap_or_default();
+                        self.out.views_blocks.push(ViewsBlock { folder, styles: Vec::new() });
+                        self.block(Self::views_item)
                     }
                     "global" => {
                         self.next();
-                        self.block(Parser::global_item)
+                        self.block(Self::global_item)
                     }
                     // `import { a, b } from 'project'`. Names are global
                     // here, so there is nothing to bring in: only to check
@@ -739,12 +739,12 @@ impl Parser {
         let span = self.span();
         if self.eat_word("style") {
             let rule = self.style_rule()?;
-            self.out.view_styles.last_mut().expect("inside a views block").push(rule);
+            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
             return Ok(());
         }
         if self.eat_word("global") {
             let rule = self.global_rule()?;
-            self.out.view_styles.last_mut().expect("inside a views block").push(rule);
+            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
             return Ok(());
         }
         // Where this block's folder comes among the others.
@@ -765,7 +765,7 @@ impl Parser {
             extends: None,
             span,
             end: span.line,
-            block: self.out.view_styles.len() - 1,
+            block: self.out.views_blocks.len() - 1,
             title: None,
             description: None,
             description_file: None,
@@ -821,7 +821,13 @@ impl Parser {
                 self.eat(&Tok::Colon);
                 let value = self.text("a string")?;
                 if word == "title" {
-                    view.title = Some(value.to_string());
+                    // As LikeC4 reads a title, for the folders in it.
+                    let token = &self.tokens[self.at - 1];
+                    view.title = Some(match &token.slashes_kept {
+                        Some(kept) => kept.clone(),
+                        None if token.markdown => unescaped(&value.to_string()),
+                        None => value.to_string(),
+                    });
                 } else {
                     view.description = Some(value);
                 }

@@ -67,15 +67,15 @@ impl C4Ui {
             _ => None,
         };
         let (on, label, detail) = match described {
-            Some((on, called, false, detail)) => (on, format!("{called} · {}", view.title), detail),
+            Some((on, called, false, detail)) => (on, format!("{called} · {}", view.named()), detail),
             Some((on, called, true, detail)) => (
                 on,
-                format!("{called} (removed) · {}", view.title),
+                format!("{called} (removed) · {}", view.named()),
                 format!("{detail} It has been removed since the design was last accepted."),
             ),
             None => (
                 Subject::View,
-                format!("{} (the whole view)", view.title),
+                format!("{} (the whole view)", view.named()),
                 format!("View {} as a whole.", view.id),
             ),
         };

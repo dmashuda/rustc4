@@ -127,7 +127,11 @@ pub struct Relation {
 #[derive(Debug, Default)]
 pub struct View {
     pub id: String,
+    /// What it is called in its folder: `Checkout` of `Payments / Checkout`.
     pub title: String,
+    /// The folders it is listed in, the outermost first: those of its
+    /// `views "…"` block, then those its title names. Empty for none.
+    pub folder: Vec<String>,
     pub description: Text,
     /// (url, title): where more about it is.
     pub links: Vec<(String, String)>,
@@ -319,7 +323,26 @@ pub struct Kind {
     pub origin: Origin,
 }
 
+/// A view's folders and title as a reader is shown them, in a sentence or
+/// a row: `Payments / Checkout`. A slash in a name is shown as it is; text
+/// to be read back says it as a title does, with [`View::path`].
+pub fn named(folder: &[String], title: &str) -> String {
+    folder.iter().map(String::as_str).chain([title]).collect::<Vec<_>>().join(" / ")
+}
+
 impl View {
+    /// Its folders and title, for where a view is named in a line of text:
+    /// `Payments / Checkout`, a slash in a name written `\/` as in a title.
+    pub fn path(&self) -> String {
+        let parts = self.folder.iter().chain([&self.title]);
+        parts.map(|part| part.replace('/', "\\/")).collect::<Vec<_>>().join(" / ")
+    }
+
+    /// Its folders and title as the viewer shows them: see [`named`].
+    pub fn named(&self) -> String {
+        named(&self.folder, &self.title)
+    }
+
     /// A view nobody wrote: `include *`, of an element or of the model.
     pub(crate) fn of_everything(id: String, title: String, of: Option<usize>) -> View {
         let everything = Predicate::Element { expr: ast::ElementExpr::Wildcard, cond: None, with: None };

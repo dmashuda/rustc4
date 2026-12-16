@@ -37,7 +37,7 @@ pub(crate) struct Baseline {
     hidden: bool,
     /// The views that differ, by id.
     views: BTreeMap<String, ViewChange>,
-    /// The views that are gone, by title.
+    /// The views that are gone, by their folders and titles: `Payments / Checkout`.
     gone: Vec<String>,
 }
 
@@ -79,7 +79,7 @@ impl C4Ui {
             };
         }
         let gone = before.views.iter().filter(|v| now.view_def(&v.id).is_none());
-        self.against.gone = gone.map(|v| v.title.clone()).collect();
+        self.against.gone = gone.map(c4_model::View::named).collect();
         self.against.views = views;
         // The marks were taken off what differed then. With nothing
         // differing there is nothing to bring them back from, so whatever
@@ -139,6 +139,21 @@ impl C4Ui {
                 self.drop_stale_selection();
             }
             _ => {}
+        }
+    }
+
+    /// What a closed folder says of how the views in it differ: `new` if
+    /// every one that differs is new, `changed` if another differs, and
+    /// nothing if none does.
+    pub(crate) fn views_change(&self, views: &[&c4_model::View]) -> &'static str {
+        let differing: Vec<&ViewChange> =
+            views.iter().filter_map(|v| self.against.views.get(&v.id)).collect();
+        if differing.is_empty() {
+            ""
+        } else if differing.iter().all(|change| matches!(change, ViewChange::New)) {
+            "new"
+        } else {
+            "changed"
         }
     }
 
