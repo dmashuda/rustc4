@@ -632,6 +632,22 @@ fn one_line_into_a_box_under_a_title_with_little_room_past_it_keeps_off_it() {
 }
 
 #[test]
+fn a_line_into_a_box_a_title_reaches_past_stays_on_the_box() {
+    // A small box under a title longer than the box reaches: no room past
+    // the title on the box, and the line comes in where it would without
+    // one, on the box.
+    let nodes = [
+        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, group: true, w: 600.0, h: 0.0, title: 600.0 },
+        InNode { parent: Some(1), group: false, w: 100.0, h: 60.0, title: 0.0 },
+    ];
+    let out = layout(&nodes, &[line(0, 2)], Direction::TopBottom);
+    let (target, pts) = (&out.nodes[2], &out.edges[0].points);
+    let end = pts[pts.len() - 1];
+    assert!(target.x < end.0 && end.0 < target.x + target.w, "{end:?} on {target:?}");
+}
+
+#[test]
 fn lines_into_a_box_under_a_title_with_little_room_past_it_keep_apart() {
     // Past the title there is room for the lines, but not apart: they come
     // in where they would without a title.

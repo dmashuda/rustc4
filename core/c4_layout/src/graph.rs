@@ -35,6 +35,8 @@ const RANK_SEP: f64 = 72.0;
 /// Inside a group's border; more at the top, where its title is.
 pub(crate) const GROUP_PAD: f64 = 24.0;
 pub(crate) const GROUP_PAD_TITLE: f64 = 46.0;
+/// How far in from a group's border its title is drawn, along its top.
+pub(crate) const GROUP_TITLE_INSET: f64 = 16.0;
 const MARGIN: f64 = 24.0;
 /// How far a line runs straight out of a box before it may turn.
 const STUB: f64 = 14.0;
@@ -910,8 +912,8 @@ impl Graph {
 
     fn place_x(&mut self) {
         let n = self.nodes.len();
-        let left_of = |c: usize| n + 2 * c;
-        let right_of = |c: usize| n + 2 * c + 1;
+        let left_of = |c: usize| left_border(n, c);
+        let right_of = |c: usize| right_border(n, c);
         let vars = n + 2 * self.clusters.len();
 
         let cons = self.separations();
@@ -1052,8 +1054,8 @@ impl Graph {
     /// over the nodes and then each group's two borders.
     fn separations(&self) -> Vec<(usize, usize, f64)> {
         let n = self.nodes.len();
-        let left_of = |c: usize| n + 2 * c;
-        let right_of = |c: usize| n + 2 * c + 1;
+        let left_of = |c: usize| left_border(n, c);
+        let right_of = |c: usize| right_border(n, c);
         let mut cons: Vec<(usize, usize, f64)> = Vec::new();
         for c in 1..self.clusters.len() {
             let cluster = &self.clusters[c];
@@ -1126,16 +1128,14 @@ impl Graph {
                 let (left, reach_l) = if ca == shared {
                     (a, self.nodes[a].wr)
                 } else {
-                    (n + 2 * self.child_toward(shared, ca) + 1, 0.0)
+                    (right_border(n, self.child_toward(shared, ca)), 0.0)
                 };
                 let (right, reach_r) = if cb == shared {
                     (b, self.nodes[b].wl)
                 } else {
-                    (n + 2 * self.child_toward(shared, cb), 0.0)
+                    (left_border(n, self.child_toward(shared, cb)), 0.0)
                 };
-                let words = self.nodes[m].wr;
-                let between = if ca == cb { words } else { words.max(GROUP_SEP) };
-                cons.push((left, right, reach_l + between + reach_r));
+                cons.push((left, right, reach_l + self.nodes[m].wr + reach_r));
             }
         }
     }
@@ -1263,6 +1263,17 @@ impl Graph {
 /// something on its left is joined to it in a block that moves as one, to
 /// the weighted mean of where its members want to be; the block may then be
 /// too close to something further left, and joins that in turn.
+/// Where a group's left border is among what x placement solves for: after
+/// the `n` nodes, two to a group.
+fn left_border(n: usize, c: usize) -> usize {
+    n + 2 * c
+}
+
+/// And its right border.
+fn right_border(n: usize, c: usize) -> usize {
+    n + 2 * c + 1
+}
+
 fn project(
     cons: &[(usize, usize, f64)],
     ins: &[Vec<usize>],

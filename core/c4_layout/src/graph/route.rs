@@ -6,8 +6,8 @@ use c4_model::Direction;
 
 use super::build::{Inputs, Placed};
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, FAN_GAP, GROUP_PAD, GROUP_PAD_TITLE, Graph, InEdge, Kind,
-    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, FAN_GAP, GROUP_PAD, GROUP_PAD_TITLE, GROUP_TITLE_INSET,
+    Graph, InEdge, Kind, LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
 };
 
 /// Everything is worked out as if lines ran top to bottom: this turns it
@@ -196,9 +196,9 @@ impl<'a> Router<'a> {
             Direction::BottomTop | Direction::RightLeft => offset < 0.0,
         };
         let (top, bottom) = if over {
-            (y - LABEL_GAP / 2.0 - node.h, y - LABEL_GAP / 2.0)
+            (y - LABEL_GAP - node.h, y - LABEL_GAP)
         } else {
-            (y + LABEL_GAP / 2.0, y + LABEL_GAP / 2.0 + node.h)
+            (y + LABEL_GAP, y + LABEL_GAP + node.h)
         };
         let place = Bounds { left: middle - half, top, right: middle + half, bottom };
         self.fits(at, &[m, a, b], place).then(|| Across { pts: vec![p, q], words: Some((m, place)) })
@@ -248,12 +248,13 @@ impl<'a> Router<'a> {
     /// The line as it is drawn, and the input edge it draws.
     fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
         let Draft { input, a, b, flat, reversed, mut pts, mut kept, words, mut label } = draft;
-        // Through its placeholders a line turns a little at every row.
-        // Between two corners it keeps it goes as straight as it can
-        // without coming near a box or its words, or into a group neither
-        // of its ends is in.
         // Between two boxes of one row: straight across where it can,
         // round under them where it cannot.
+        //
+        // Any other line turns a little at every row through its
+        // placeholders. Between two corners it keeps it goes as straight as
+        // it can without coming near a box or its words, or into a group
+        // neither of its ends is in.
         let across = if flat { self.across(at, input, a, b, words.as_ref().map(|w| w.0)) } else { None };
         if let Some(Across { pts: straight, words: placed }) = across {
             pts = straight;
@@ -423,7 +424,7 @@ impl Graph {
             if bottom > start.1 + STUB + 1.0 {
                 pts.push((start.0, bottom));
             }
-            if let Some(edge) = out_through.filter(|_| !flat) {
+            if let Some(edge) = out_through {
                 pts.push((start.0, edge));
                 kept.push(pts.len() - 1);
             }
@@ -551,9 +552,14 @@ impl Graph {
     pub(super) fn title_band(&self, c: usize, turn: Turn) -> Bounds {
         let g = &self.clusters[c];
         let wide = if turn.0.is_horizontal() { g.bottom - g.top } else { g.right - g.left };
-        // A title is drawn 16 in from the border, a cut one to 16 short of
-        // the other: the band reaches 8 past the words either way.
-        let along = (g.title - GROUP_PAD).min(wide - 8.0).max(0.0);
+        // A title is drawn `GROUP_TITLE_INSET` in from the border, a cut
+        // one to as far short of the other, and its group keeps `GROUP_PAD`
+        // either side of it: the band reaches past the words by the
+        // difference, either way.
+        let past = GROUP_PAD - GROUP_TITLE_INSET;
+        let along = (g.title - 2.0 * GROUP_PAD + GROUP_TITLE_INSET + past)
+            .min(wide - GROUP_TITLE_INSET + past)
+            .max(0.0);
         match turn.0 {
             Direction::TopBottom => {
                 Bounds { left: g.left, top: g.top, right: g.left + along, bottom: g.top + GROUP_PAD_TITLE }
