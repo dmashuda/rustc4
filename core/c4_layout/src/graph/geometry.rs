@@ -26,19 +26,14 @@ impl Interval {
         (count == 1 || step >= gap).then_some(self.lo + step * (index + 1) as f64)
     }
 
-    /// The leftmost widest interval between cuts strictly inside this span.
-    pub fn widest(self, cuts: impl Iterator<Item = f64>) -> Self {
-        let mut ends: Vec<_> = cuts.filter(|&x| self.lo < x && x < self.hi).collect();
+    /// Gaps between cuts, widest first. Ties keep left-to-right order.
+    pub fn gaps(self, cuts: impl Iterator<Item = f64>) -> Vec<Self> {
+        let mut ends = vec![self.lo, self.hi];
+        ends.extend(cuts.filter(|&x| self.lo < x && x < self.hi));
         ends.sort_by(f64::total_cmp);
-        let mut best = Self { lo: self.lo, hi: self.lo };
-        let mut lo = self.lo;
-        for hi in ends.into_iter().chain([self.hi]) {
-            if hi - lo > best.width() {
-                best = Self { lo, hi };
-            }
-            lo = hi;
-        }
-        best
+        let mut gaps: Vec<_> = ends.windows(2).map(|w| Self { lo: w[0], hi: w[1] }).collect();
+        gaps.sort_by(|a, b| b.width().total_cmp(&a.width()));
+        gaps
     }
 }
 
