@@ -37,10 +37,11 @@ fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
 fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
     // A group's icon is before its title.
     let before = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
-    let icon = picture(node, rect.x + 16.0, rect.y + 27.0 - 12.5, GROUP_ICON);
-    let room = (rect.w - 2.0 * 16.0 - before).max(20.0);
+    let inset = graph::GROUP_TITLE_INSET;
+    let icon = picture(node, rect.x + inset, rect.y + 27.0 - 12.5, GROUP_ICON);
+    let room = (rect.w - 2.0 * inset - before).max(20.0);
     let title = Label {
-        x: rect.x + 16.0 + before,
+        x: rect.x + inset + before,
         y: rect.y + 27.0,
         text: text::fit(&node.title, room, GROUP_TITLE_SIZE, true),
         size: GROUP_TITLE_SIZE,

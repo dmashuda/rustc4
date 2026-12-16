@@ -196,13 +196,20 @@ pub(crate) fn boxes(
                 Some(s) => {
                     // Room for the ones behind, so nothing is laid over them.
                     let behind = if node.style.multiple { STACK } else { 0.0 };
-                    graph::InNode { parent, group: false, w: s.w + behind, h: s.h + behind }
+                    graph::InNode { parent, group: false, w: s.w + behind, h: s.h + behind, title: 0.0 }
                 }
                 None => {
-                    // Room for at least the start of the title.
-                    let title = text::width(&node.title, GROUP_TITLE_SIZE, true).min(TEXT_MAX);
+                    // Room for at least the start of the title; all of it
+                    // is drawn where there is room.
+                    let title = text::width(&node.title, GROUP_TITLE_SIZE, true);
                     let icon = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
-                    graph::InNode { parent, group: true, w: icon + title + 2.0 * graph::GROUP_PAD, h: 0.0 }
+                    graph::InNode {
+                        parent,
+                        group: true,
+                        w: icon + title.min(TEXT_MAX) + 2.0 * graph::GROUP_PAD,
+                        h: 0.0,
+                        title: icon + title + 2.0 * graph::GROUP_PAD,
+                    }
                 }
             }
         })
