@@ -197,6 +197,71 @@ fn a_title_cut_short_keeps_nothing_off_past_its_group() {
 }
 
 #[test]
+fn room_for_words_out_of_a_group_leaves_the_group_in_line() {
+    // A chain down a group, the box above wider than the one below, and a
+    // line with words from the lower one out to a box beside the group:
+    // the room for the words is past the group's border, which the wider
+    // box sets, and the chain stays in line.
+    let nodes = [
+        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 },
+        InNode { parent: Some(2), group: false, w: 200.0, h: 60.0, title: 0.0 },
+        InNode { parent: Some(2), group: false, w: 120.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+    ];
+    let mut edges = vec![line(0, 3), line(1, 3), line(3, 4), line(1, 5), line(4, 5)];
+    edges[4].label_w = 70.0;
+    edges[4].label_h = 14.0;
+    let ranks = [InRank { rank: Rank::Same, nodes: vec![4, 5] }];
+    let out = layout_spaced(&nodes, &edges, Direction::TopBottom, None, None, &ranks);
+    let n = &out.nodes;
+    let middle = |i: usize| n[i].x + n[i].w / 2.0;
+    assert!((middle(3) - middle(4)).abs() < 0.5, "{n:?}");
+    let (along, label) = (&out.edges[4], out.edges[4].label.expect("its words have a place"));
+    assert_eq!(along.points.len(), 2, "{:?}", along.points);
+    assert!(!overlap(&label, &n[2]), "{label:?} {:?}", n[2]);
+}
+
+#[test]
+fn a_loop_out_of_the_box_on_the_right_leaves_the_way_across_open() {
+    // A loop is out of the right of a box: on the box to the left it is in
+    // the way of a line across, on the box to the right it is not.
+    for looped in [0, 1] {
+        let edges = [line(0, 1), line(looped, looped)];
+        let out = ranked(&boxes(2), &edges, Rank::Same, &[0, 1]);
+        let n = &out.nodes;
+        let left = if n[0].x < n[1].x { 0 } else { 1 };
+        let straight = out.edges[0].points.len() == 2;
+        assert_eq!(
+            straight,
+            looped != left,
+            "loop on {looped}, {left} on the left: {:?}",
+            out.edges[0].points
+        );
+    }
+}
+
+#[test]
+fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
+    // Where the layout keeps a group's title, turned the way lines run, is
+    // where it is drawn: at the group's top left, 16 in and as tall as the
+    // room kept for it, and to 8 past the words.
+    let nodes = [InNode { parent: None, group: true, w: 200.0, h: 0.0, title: 200.0 }];
+    for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
+    {
+        let (mut g, _) = Graph::build(&nodes, &[], direction, None, None);
+        let cluster = &mut g.clusters[1];
+        (cluster.left, cluster.top, cluster.right, cluster.bottom) = (40.0, 60.0, 440.0, 360.0);
+        let turn = route::Turn(direction);
+        let drawn = turn.rect(cluster.bounds());
+        let title = turn.rect(g.title_band(1, turn));
+        assert_eq!((title.x, title.y), (drawn.x, drawn.y), "{direction:?}: {title:?} in {drawn:?}");
+        assert_eq!((title.w, title.h), (200.0 - GROUP_PAD, GROUP_PAD_TITLE), "{direction:?}");
+    }
+}
+
+#[test]
 fn a_line_along_a_row_goes_round_under_where_its_words_would_be_on_a_title() {
     // Two short boxes just under their group's title, which is longer than
     // the least room a group keeps for it: words over the line between
@@ -561,6 +626,9 @@ fn one_line_into_a_box_under_a_title_with_little_room_past_it_keeps_off_it() {
     };
     let pts = &out.edges[0].points;
     assert!(pts.windows(2).all(|p| !crosses(p[0], p[1], title)), "{pts:?} {title:?}");
+    // In the middle of the room past the title, not at its edge.
+    let end = pts[pts.len() - 1].0;
+    assert!(end > title.right + CLEAR_BOX + 1.0, "{end} after {title:?}");
 }
 
 #[test]

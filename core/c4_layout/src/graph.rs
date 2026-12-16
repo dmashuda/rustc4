@@ -1114,20 +1114,28 @@ impl Graph {
             };
             let (l, r) = if i < j { (i, j) } else { (j, i) };
             if row[l + 1..r].iter().all(|&v| self.nodes[v].kind != Kind::Real) {
-                let (left, right) = (row[l], row[r]);
-                // Beyond the padding of each group the line leaves or enters,
-                // and as far apart as two groups side by side are.
-                let (cl, cr) = (self.nodes[left].cluster, self.nodes[right].cluster);
-                let shared = self.common(cl, cr);
-                let pads = |from: usize, side: usize| -> f64 {
-                    self.groups_from(from)
-                        .take_while(|&c| c != shared)
-                        .map(|c| self.clusters[c].pad[side])
-                        .sum()
+                // The words go between the borders the line crosses: room
+                // from the outermost border it leaves (or the box, where it
+                // leaves none) to the outermost it enters (or the box). The
+                // boxes themselves stay where the rest of their groups put
+                // them.
+                let (a, b) = (row[l], row[r]);
+                let (ca, cb) = (self.nodes[a].cluster, self.nodes[b].cluster);
+                let shared = self.common(ca, cb);
+                let n = self.nodes.len();
+                let (left, reach_l) = if ca == shared {
+                    (a, self.nodes[a].wr)
+                } else {
+                    (n + 2 * self.child_toward(shared, ca) + 1, 0.0)
+                };
+                let (right, reach_r) = if cb == shared {
+                    (b, self.nodes[b].wl)
+                } else {
+                    (n + 2 * self.child_toward(shared, cb), 0.0)
                 };
                 let words = self.nodes[m].wr;
-                let between = if cl == cr { words } else { pads(cl, 1) + words.max(GROUP_SEP) + pads(cr, 0) };
-                cons.push((left, right, self.nodes[left].wr + between + self.nodes[right].wl));
+                let between = if ca == cb { words } else { words.max(GROUP_SEP) };
+                cons.push((left, right, reach_l + between + reach_r));
             }
         }
     }

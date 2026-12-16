@@ -289,6 +289,42 @@ fn a_chain_in_a_group_lines_up_whatever_presses_on_the_group() {
 }
 
 #[test]
+fn a_line_with_words_out_of_a_group_along_its_row_goes_straight_across() {
+    // Room is made for the words past the group's border, to the width of
+    // the words exactly: the line goes straight across with them over it,
+    // and the boxes in the group stay in line.
+    let d = drawn(
+        "
+        specification { element block }
+        model {
+            t1 = block 'Top one'
+            t2 = block 'Top two'
+            g = block 'Group' {
+                x = block 'X'
+                y = block 'Y'
+                x -> y
+            }
+            z = block 'Zed'
+            t1 -> g.x
+            t2 -> g.x
+            t2 -> z
+            g.y -> z 'a label here'
+        }
+        views {
+            view index {
+                include *, g.*
+                rank same { g.y, z }
+            }
+        }",
+    );
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).expect(id);
+    let middle = |id: &str| node(id).x + node(id).width / 2.0;
+    assert!((middle("g.x") - middle("g.y")).abs() < 0.5);
+    let line = d.edges.iter().find(|e| e.id == "g.y->z").expect("the line");
+    assert!(line.path.iter().all(|p| p.y == line.path[0].y), "{:?}", line.path);
+}
+
+#[test]
 fn words_keep_off_a_title_longer_than_a_group_keeps_room_for() {
     // A title far longer than the least room a group keeps for one, drawn
     // whole: words over a line along the row under it are not on it.

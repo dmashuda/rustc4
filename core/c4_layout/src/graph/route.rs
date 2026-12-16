@@ -25,7 +25,7 @@ impl Turn {
         }
     }
 
-    fn rect(self, of: Bounds) -> Rect {
+    pub(super) fn rect(self, of: Bounds) -> Rect {
         let (ax, ay) = self.point(of.left, of.top);
         let (bx, by) = self.point(of.right, of.bottom);
         Rect { x: ax.min(bx), y: ay.min(by), w: (ax - bx).abs(), h: (ay - by).abs() }
@@ -183,7 +183,8 @@ impl<'a> Router<'a> {
         // side: the words go between the boxes and the borders the line
         // crosses, in the widest stretch, that far from each end of it.
         let (lo, hi) = self.widest_stretch(from.min(to), from.max(to), a, b);
-        if node.wr > hi - lo {
+        // Room is made for exactly them: allow for rounding.
+        if node.wr > hi - lo + 0.01 {
             return None;
         }
         let (half, middle) = (node.wr / 2.0 - LABEL_GAP, (lo + hi) / 2.0);
