@@ -20,7 +20,7 @@ pub(crate) const PAD_Y: f64 = 16.0;
 pub(crate) const MIN_W: f64 = 150.0;
 pub(crate) const MIN_H: f64 = 76.0;
 
-pub(crate) const GROUP_BASELINE: f64 = 27.0;
+const GROUP_BASELINE: f64 = 27.0;
 pub(crate) const GROUP_TITLE_SIZE: f64 = 13.0;
 pub(crate) const EDGE_LABEL_SIZE: f64 = 12.0;
 pub(crate) const EDGE_LABEL_LINE: f64 = 15.0;
@@ -70,8 +70,8 @@ pub(crate) fn text_scale(size: Size) -> f64 {
 /// Between an icon and the words it is with.
 pub(crate) const ICON_GAP: f64 = 12.0;
 /// Before a group's title: the icon's side, and the gap after it.
-pub(crate) const GROUP_ICON: f64 = 16.0;
-pub(crate) const GROUP_ICON_GAP: f64 = 6.0;
+const GROUP_ICON: f64 = 16.0;
+const GROUP_ICON_GAP: f64 = 6.0;
 
 /// The side of the square an icon is drawn in.
 pub(crate) fn icon_side(size: Size) -> f64 {
@@ -176,7 +176,7 @@ pub(crate) struct Sized {
     pub icon: Option<graph::Rect>,
 }
 
-pub(crate) fn size(node: &ViewNode) -> Sized {
+fn size(node: &ViewNode) -> Sized {
     let look = &node.style;
     let words = box_text(node);
     let big = size_scale(look.size);
@@ -210,8 +210,65 @@ pub(crate) fn size(node: &ViewNode) -> Sized {
     Sized { w, h, words, centre, top, icon }
 }
 
-pub(crate) fn group_prefix(node: &ViewNode) -> f64 {
-    if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 }
+pub(crate) enum Measured {
+    Box(Sized),
+    Group(Header),
+}
+
+/// A header is measured before its group has a width. Once the border
+/// is known, drawing and routing use the same space for its contents.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Header {
+    pub prefix: f64,
+    pub title: f64,
+    pub navigate: bool,
+}
+
+pub(crate) struct PlacedHeader {
+    pub icon: graph::Rect,
+    pub x: f64,
+    pub baseline: f64,
+    pub room: f64,
+    pub band: graph::Rect,
+    pub text: graph::Rect,
+    pub navigation: Option<graph::Rect>,
+}
+
+impl Header {
+    pub fn place(self, rect: graph::Rect) -> PlacedHeader {
+        use graph::Rect;
+        let inset = 16.0;
+        let gap = graph::GROUP_PAD - inset;
+        let right = rect.x + rect.w;
+        let navigation = self.navigate.then(|| {
+            let center = crate::diagram::navigation_center(right, rect.y, true);
+            let side = crate::Node::NAVIGATION_SIZE;
+            Rect { x: center.x - side / 2.0, y: center.y - side / 2.0, w: side, h: side }
+        });
+        let end = navigation.map_or(right - inset, |target| target.x - gap);
+        let x = rect.x + inset + self.prefix;
+        let room = (end - x).max(0.0);
+        let baseline = rect.y + GROUP_BASELINE;
+        let icon = Rect { x: rect.x + inset, y: baseline - 12.5, w: GROUP_ICON, h: GROUP_ICON };
+        let band = Rect { w: x - rect.x + self.title.min(room) + gap, h: graph::GROUP_PAD_TITLE, ..rect };
+        // Labels need the full band. Lines may use the padding above
+        // the type and below its descenders, up to the port stubs.
+        let top = baseline - GROUP_TITLE_SIZE - 6.0;
+        let text = Rect { y: top, h: baseline + 5.0 - top, ..band };
+        PlacedHeader { icon, x, baseline, room, band, text, navigation }
+    }
+}
+
+pub(crate) fn measure(node: &ViewNode) -> Measured {
+    if node.group {
+        Measured::Group(Header {
+            prefix: if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 },
+            title: text::width(&node.title, GROUP_TITLE_SIZE, true),
+            navigate: node.navigate_to.is_some(),
+        })
+    } else {
+        Measured::Box(size(node))
+    }
 }
 
 /// What the layout is told of each node: how big a box is, with room for
@@ -219,7 +276,7 @@ pub(crate) fn group_prefix(node: &ViewNode) -> f64 {
 pub(crate) fn boxes(
     view: &ComputedView,
     index: &BTreeMap<&str, usize>,
-    sized: &[Option<Sized>],
+    sized: &[Measured],
 ) -> Vec<graph::InNode> {
     view.nodes
         .iter()
@@ -227,24 +284,17 @@ pub(crate) fn boxes(
         .map(|(node, sized)| {
             let parent = node.parent.as_deref().and_then(|p| index.get(p).copied());
             match sized {
-                Some(s) => {
+                Measured::Box(s) => {
                     // Room for the ones behind, so nothing is laid over them.
                     let behind = if node.style.multiple { STACK } else { 0.0 };
-                    graph::InNode { parent, group: false, w: s.w + behind, h: s.h + behind, title: 0.0 }
+                    graph::InNode { parent, w: s.w + behind, h: s.h + behind, header: None }
                 }
-                None => {
-                    // Room for at least the start of the title; all of it
-                    // is drawn where there is room.
-                    let title = text::width(&node.title, GROUP_TITLE_SIZE, true);
-                    let icon = group_prefix(node);
-                    graph::InNode {
-                        parent,
-                        group: true,
-                        w: icon + title.min(TEXT_MAX) + 2.0 * graph::GROUP_PAD,
-                        h: 0.0,
-                        title: icon + title + 2.0 * graph::GROUP_PAD,
-                    }
-                }
+                Measured::Group(header) => graph::InNode {
+                    parent,
+                    w: header.prefix + header.title.min(TEXT_MAX) + 2.0 * graph::GROUP_PAD,
+                    h: 0.0,
+                    header: Some(*header),
+                },
             }
         })
         .collect()

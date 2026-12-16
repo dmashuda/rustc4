@@ -20,6 +20,7 @@
 //! Everything is worked out as if lines ran top to bottom; other directions
 //! turn the result at the end.
 
+use crate::measure::Header;
 use c4_model::{Direction, Rank};
 
 mod build;
@@ -39,8 +40,6 @@ const RANK_SEP: f64 = 72.0;
 /// Inside a group's border; more at the top, where its title is.
 pub(crate) const GROUP_PAD: f64 = 24.0;
 pub(crate) const GROUP_PAD_TITLE: f64 = 46.0;
-/// How far in from a group's border its title is drawn, along its top.
-pub(crate) const GROUP_TITLE_INSET: f64 = 16.0;
 const MARGIN: f64 = 24.0;
 /// How far a line runs straight out of a box before it may turn.
 const STUB: f64 = 14.0;
@@ -63,14 +62,10 @@ const LOOP: f64 = 26.0;
 pub(crate) struct InNode {
     /// Its group: an earlier node.
     pub parent: Option<usize>,
-    pub group: bool,
-    /// A box's size. For a group, `w` is the least width its title needs.
+    /// A box's size. For a group, w is the minimum width.
     pub w: f64,
     pub h: f64,
-    /// For a group, how far along its top its whole title reaches, from its
-    /// border, with as much again after it as before; the group may be too
-    /// narrow to show all of it. Nothing, for a box.
-    pub title: f64,
+    pub header: Option<Header>,
 }
 
 pub(crate) struct InEdge {
@@ -187,9 +182,7 @@ struct Cluster {
     /// Padding inside the border: left, right, top, bottom.
     pad: [f64; 4],
     min_w: f64,
-    /// How far its title reaches along its top as drawn, from its border,
-    /// with as much again after it as before.
-    title: f64,
+    header: Header,
     /// First and last row it has anything in.
     r1: i32,
     r2: i32,

@@ -2,14 +2,13 @@
 //! others leave room for, turned to the direction asked for; and a box for
 //! everything, starting at the margin.
 
-use crate::measure::{GROUP_BASELINE, GROUP_TITLE_SIZE};
 use c4_model::Direction;
 
 use super::build::{Inputs, Placed};
 use super::geometry::crosses;
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, FAN_GAP, GROUP_PAD, GROUP_PAD_TITLE, GROUP_TITLE_INSET,
-    Graph, InEdge, Kind, LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, FAN_GAP, GROUP_PAD_TITLE, Graph, InEdge, Kind, LABEL_GAP,
+    LOOP, MARGIN, Output, Rect, Route, STUB,
 };
 use super::{
     Interval,
@@ -94,18 +93,19 @@ struct Group {
     border: Bounds,
     header: Bounds,
     text: Bounds,
+    navigation: Option<Bounds>,
 }
 
 impl Group {
     fn new(g: &Graph, c: usize, turn: Turn) -> Self {
         let border = g.clusters[c].bounds();
-        let header = g.title_band(c, turn);
-        // Labels need the full header. A line may use the padding above
-        // and below the type and icon, including the gap before a port.
-        let band = turn.rect(header);
-        let top = GROUP_BASELINE - GROUP_TITLE_SIZE - CLEAR_GROUP;
-        let text = turn.unturn(Rect { y: band.y + top, h: GROUP_BASELINE + 5.0 - top, ..band });
-        Self { border, header, text }
+        let header = g.clusters[c].header.place(turn.rect(border));
+        Self {
+            border,
+            header: turn.unturn(header.band),
+            text: turn.unturn(header.text),
+            navigation: header.navigation.map(|r| turn.unturn(r)),
+        }
     }
 }
 
@@ -163,18 +163,24 @@ impl<'a> Router<'a> {
                 Some(r)
             }
         });
-        boxes.chain(self.groups.iter().enumerate().filter_map(move |(i, group)| {
-            let c = i + 1;
-            let ends = [&g.nodes[a], &g.nodes[b]];
-            if ends.iter().any(|n| n.cluster == c && matches!(n.kind, Kind::Anchor { .. })) {
-                // Clipped to the border before drawing.
-                None
-            } else if ends.iter().any(|n| g.around(c, n.cluster)) {
-                Some(group.text)
-            } else {
-                Some(group.border.grown(CLEAR_GROUP))
-            }
-        }))
+        boxes.chain(
+            self.groups
+                .iter()
+                .enumerate()
+                .flat_map(move |(i, group)| {
+                    let c = i + 1;
+                    let ends = [&g.nodes[a], &g.nodes[b]];
+                    if ends.iter().any(|n| n.cluster == c && matches!(n.kind, Kind::Anchor { .. })) {
+                        // Clipped to the border before drawing.
+                        [None, None]
+                    } else if ends.iter().any(|n| g.around(c, n.cluster)) {
+                        [Some(group.text), group.navigation]
+                    } else {
+                        [Some(group.border.grown(CLEAR_GROUP)), None]
+                    }
+                })
+                .flatten(),
+        )
     }
 
     /// Find a clear alternative only for obstructed spans, after the
@@ -220,6 +226,7 @@ impl<'a> Router<'a> {
                 let border = group.border;
                 (!place.overlaps(border.grown(4.0)) || place.within(border.grown(-4.0)))
                     && !place.overlaps(group.header)
+                    && group.navigation.is_none_or(|target| !place.overlaps(target))
             })
             && self
                 .lines
@@ -634,11 +641,8 @@ impl Graph {
     /// as far as the whole title, or as the group is wide where that is
     /// less and the title is cut short.
     pub(super) fn title_band(&self, c: usize, turn: Turn) -> Bounds {
-        let g = &self.clusters[c];
-        let rect = turn.rect(g.bounds());
-        let past = GROUP_PAD - GROUP_TITLE_INSET;
-        let width = (g.title - GROUP_PAD).min(rect.w - GROUP_TITLE_INSET + past).max(0.0);
-        turn.unturn(Rect { w: width, h: GROUP_PAD_TITLE, ..rect })
+        let group = &self.clusters[c];
+        turn.unturn(group.header.place(turn.rect(group.bounds())).band)
     }
 
     /// The loops: out of the side of a box and back.

@@ -58,8 +58,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         view.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
 
     // How big everything is.
-    let sized: Vec<Option<measure::Sized>> =
-        view.nodes.iter().map(|n| if n.group { None } else { Some(measure::size(n)) }).collect();
+    let sized: Vec<_> = view.nodes.iter().map(measure::measure).collect();
     let in_nodes = measure::boxes(view, &index, &sized);
     // A line with an end the view lost cannot be drawn; `compute_view`
     // never makes one.
@@ -108,7 +107,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         .nodes
         .iter()
         .enumerate()
-        .map(|(i, node)| draw::node(node, placed.nodes[i], sized[i].as_ref(), depth_of(i), colors))
+        .map(|(i, node)| draw::node(node, placed.nodes[i], &sized[i], depth_of(i), colors))
         .collect();
     // Words go over a step's line, centered, as under a line going across.
     let horizontal = sequence || view.direction.is_horizontal();

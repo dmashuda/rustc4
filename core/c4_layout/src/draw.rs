@@ -34,16 +34,13 @@ fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
 }
 
 /// What a group says at its top: its title, after its icon.
-fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
-    // A group's icon is before its title.
-    let before = group_prefix(node);
-    let inset = graph::GROUP_TITLE_INSET;
-    let icon = picture(node, rect.x + inset, rect.y + GROUP_BASELINE - 12.5, GROUP_ICON);
-    let room = (rect.w - 2.0 * inset - before).max(20.0);
+fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
+    let i = header.icon;
+    let icon = picture(node, i.x, i.y, i.w);
     let title = Label {
-        x: rect.x + inset + before,
-        y: rect.y + GROUP_BASELINE,
-        text: text::fit(&node.title, room, GROUP_TITLE_SIZE, true),
+        x: header.x,
+        y: header.baseline,
+        text: text::fit(&node.title, header.room, GROUP_TITLE_SIZE, true),
         size: GROUP_TITLE_SIZE,
         bold: true,
         color: swatch.fill.clone(),
@@ -81,33 +78,32 @@ fn labels<'a>(
 pub(crate) fn node(
     node: &ViewNode,
     mut rect: graph::Rect,
-    sized: Option<&Sized>,
+    sized: &Measured,
     depth: u32,
     colors: &BTreeMap<String, String>,
 ) -> Node {
     let mut behind = Vec::new();
-    if node.style.multiple && sized.is_some() {
-        // The one in front is up and to the left; the other shows past
-        // its right and bottom edges.
-        rect.w -= STACK;
-        rect.h -= STACK;
-        behind.push(Point { x: round(rect.x + STACK), y: round(rect.y + STACK) });
-    }
     let swatch = theme::element(&node.style.color, colors);
-    let (labels, icon) = match sized {
-        None => group_title(node, rect, &swatch),
-        Some(s) => {
+    let (labels, icon, fill_opacity, stroke) = match sized {
+        Measured::Group(header) => {
+            let (labels, icon) = group_title(node, header.place(rect), &swatch);
+            // A tint, so what is inside stays the subject.
+            let tint = if node.style.opacity < 1.0 { node.style.opacity } else { 0.07 };
+            (labels, icon, tint, swatch.fill.clone())
+        }
+        Measured::Box(s) => {
+            if node.style.multiple {
+                // The rear copy extends past the right and bottom edges.
+                rect.w -= STACK;
+                rect.h -= STACK;
+                behind.push(Point { x: round(rect.x + STACK), y: round(rect.y + STACK) });
+            }
             let words = labels(&s.words, rect.x + s.centre, rect.y + s.top, Anchor::Middle, |role| {
                 if role == TextRole::Title { &swatch.text } else { &swatch.text_soft }
             });
             let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
-            (words, icon)
+            (words, icon, 1.0, swatch.stroke)
         }
-    };
-    let (fill_opacity, stroke) = match sized {
-        // A tint, so what is inside stays the subject.
-        None => (if node.style.opacity < 1.0 { node.style.opacity } else { 0.07 }, swatch.fill.clone()),
-        Some(_) => (1.0, swatch.stroke.clone()),
     };
     Node {
         id: node.id.clone(),
