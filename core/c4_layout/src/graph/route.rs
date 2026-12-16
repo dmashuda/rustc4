@@ -90,6 +90,7 @@ struct Candidate {
 }
 
 /// The words as drawn and the space kept clear for them.
+#[derive(Clone, Copy)]
 struct Placement {
     text: Bounds,
     reserved: Bounds,
@@ -312,40 +313,53 @@ impl<'a> Router<'a> {
 
         let candidate = |offset: f64| {
             let y = shared.middle() + offset;
-            let (p, q) = ((from, y), (to, y));
-            if offset.abs() > (shared.width() - STUB) / 2.0
-                || self.obstacles(a, b, words).any(|r| enters(p, q, r))
-            {
+            if offset.abs() > (shared.width() - STUB) / 2.0 {
                 return None;
             }
             let label = match words {
                 Some(m) => Some(place(m, y)?),
                 None => None,
             };
-            Some(Candidate { pts: vec![p, q], label })
+            Some(Candidate { pts: vec![(from, y), (to, y)], label })
         };
         let offsets = [lane, -APART, APART].into_iter().take(if count == 1 { 3 } else { 1 });
-        let mut routes = offsets.filter_map(candidate);
-        Some(self.best(at, routes.next()?, routes))
+        self.best(at, d, offsets.filter_map(candidate))
     }
 
-    /// Keep the first route on ties. A straight line clear of other lines
-    /// cannot be improved by trying other ports on the same faces.
-    fn best(&self, at: usize, mut best: Candidate, rest: impl IntoIterator<Item = Candidate>) -> Candidate {
-        let score = |route: &Candidate| {
-            route.pts.windows(2).map(|p| path::leg(p[0], p[1]) + self.penalty(at, p[0], p[1])).sum::<f64>()
-        };
-        let mut cost = score(&best);
-        if let [a, b] = best.pts.as_slice()
-            && cost == path::leg(*a, *b)
-        {
-            return best;
-        }
-        for route in rest {
-            let next = score(&route);
-            if next < cost {
-                best = route;
-                cost = next;
+    /// Test each path against its proposed label in place of the placeholder.
+    /// Keep the first clear route on ties. If none is clear, repair the draft
+    /// along a row, or the preferred shortcut between rows.
+    fn best(&self, at: usize, d: &Draft, routes: impl IntoIterator<Item = Candidate>) -> Option<Candidate> {
+        let own = d.words.as_ref().map(|w| w.0);
+        let mut best = None;
+        let mut cost = f64::INFINITY;
+        for route in routes {
+            if route.pts.windows(2).any(|w| {
+                self.obstacles(d.a, d.b, own)
+                    .chain(route.label.iter().map(|p| p.reserved))
+                    .any(|r| enters(w[0], w[1], r))
+            }) {
+                if !d.flat {
+                    best.get_or_insert(route);
+                }
+                continue;
+            }
+            // A clear shortcut takes priority over widening the drawing.
+            if !d.flat && cost.is_finite() && route.label.is_some_and(|p| p.text.right > self.span.hi) {
+                continue;
+            }
+            let leg = |w: &[Point]| path::leg(w[0], w[1]) + self.penalty(at, w[0], w[1]);
+            let score = route.pts.windows(2).map(leg).sum::<f64>();
+            // All lanes along a row have the same length.
+            if d.flat
+                && let [a, b] = route.pts.as_slice()
+                && score == path::leg(*a, *b)
+            {
+                return Some(route);
+            }
+            if score < cost {
+                best = Some(route);
+                cost = score;
             }
         }
         best
@@ -385,41 +399,23 @@ impl<'a> Router<'a> {
         Some(Candidate { pts, label: Some(label) })
     }
 
-    /// Compare a moving label with the original placeholder. If both
-    /// paths need a detour, keep the preferred side for the repair pass.
     fn choose(&self, at: usize, mut d: Draft) -> Candidate {
         let own = d.words.as_ref().map(|w| w.0);
         let label = own.map(|m| Placement::right(&self.g.nodes[m], self.g.nodes[m].x));
         if d.flat {
             return self.across(at, &d, own).unwrap_or(Candidate { pts: d.pts, label });
         }
-        let Some((m, corners)) = d.words.take() else {
-            return Candidate { pts: self.straighten(&d, None), label };
-        };
-        let moving = self.movable(at, &d, m);
-        d.kept.extend(corners);
-        d.kept.sort_unstable();
+        let moving = own.and_then(|m| self.movable(at, &d, m));
+        if let Some((_, corners)) = &d.words {
+            d.kept.extend(corners.clone());
+            d.kept.sort_unstable();
+        }
         let fixed = Candidate { pts: self.straighten(&d, None), label };
-        let Some(free) = moving else { return fixed };
-        let clear = |route: &Candidate| {
-            route.pts.windows(2).all(|w| {
-                !self
-                    .obstacles(d.a, d.b, own)
-                    .chain(route.label.iter().map(|p| p.reserved))
-                    .any(|r| enters(w[0], w[1], r))
-            })
-        };
-        let Some(original) = &fixed.label else { return fixed };
-        if free.pts == fixed.pts || !self.fits(at, &[m], original.reserved) || !clear(&fixed) {
+        let (Some(free), Some(m), Some(original)) = (moving, own, label) else { return fixed };
+        if free.pts == fixed.pts || !self.fits(at, &[m], original.reserved) {
             return free;
         }
-        if !clear(&free) {
-            return fixed;
-        }
-        if original.text.right > self.span.hi {
-            return free;
-        }
-        self.best(at, free, [fixed])
+        self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
     }
 
     /// Commit only the winning label before routing the next line.
