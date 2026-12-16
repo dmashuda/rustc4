@@ -63,7 +63,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     let in_nodes = measure::boxes(view, &index, &sized);
     // A line with an end the view lost cannot be drawn; `compute_view`
     // never makes one.
-    let mut lines: Vec<(&ViewEdge, measure::EdgeText)> = Vec::new();
+    let mut lines: Vec<(&ViewEdge, measure::TextBlock)> = Vec::new();
     let mut in_edges: Vec<graph::InEdge> = Vec::new();
     for edge in &view.edges {
         let (Some(&source), Some(&target)) =

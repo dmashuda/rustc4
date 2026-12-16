@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{Arrow, ComputedView, IconPosition, Line, ViewEdge, ViewNode};
+use c4_model::{Arrow, ComputedView, Line, ViewEdge, ViewNode};
 
 use crate::diagram::{
     Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Marker, Node, Outline,
@@ -36,13 +36,13 @@ fn picture(node: &ViewNode, x: f64, y: f64, side: f64) -> Option<Icon> {
 /// What a group says at its top: its title, after its icon.
 fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (Vec<Label>, Option<Icon>) {
     // A group's icon is before its title.
-    let before = if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 };
+    let before = group_prefix(node);
     let inset = graph::GROUP_TITLE_INSET;
-    let icon = picture(node, rect.x + inset, rect.y + 27.0 - 12.5, GROUP_ICON);
+    let icon = picture(node, rect.x + inset, rect.y + GROUP_BASELINE - 12.5, GROUP_ICON);
     let room = (rect.w - 2.0 * inset - before).max(20.0);
     let title = Label {
         x: rect.x + inset + before,
-        y: rect.y + 27.0,
+        y: rect.y + GROUP_BASELINE,
         text: text::fit(&node.title, room, GROUP_TITLE_SIZE, true),
         size: GROUP_TITLE_SIZE,
         bold: true,
@@ -53,78 +53,28 @@ fn group_title(node: &ViewNode, rect: graph::Rect, swatch: &theme::Swatch) -> (V
     (vec![title], icon)
 }
 
-/// What a box says, a line under a line, and its icon beside or over them.
-fn box_words(
-    node: &ViewNode,
-    rect: graph::Rect,
-    s: &Sized,
-    swatch: &theme::Swatch,
-) -> (Vec<Label>, Option<Icon>) {
-    let mut labels = Vec::new();
-    let mut icon = None;
-    // The middle of what the shape leaves for words, and the
-    // words and icon together in the middle of that.
-    let mid_x = rect.x + s.inset[0] + (rect.w - s.inset[0] - s.inset[1]) / 2.0;
-    let mid_y = rect.y + s.inset[2] + (rect.h - s.inset[2] - s.inset[3]) / 2.0;
-    let (left, above) = (mid_x - s.content_w / 2.0, mid_y - s.content_h / 2.0);
-    let (mut cx, mut top) = (mid_x, mid_y - s.text_h / 2.0);
-    if s.icon > 0.0 {
-        let beside = s.icon + ICON_GAP;
-        match node.style.icon_position {
-            IconPosition::Left => {
-                icon = picture(node, left, mid_y - s.icon / 2.0, s.icon);
-                cx = left + beside + s.text_w / 2.0;
-            }
-            IconPosition::Right => {
-                icon = picture(node, left + s.text_w + ICON_GAP, mid_y - s.icon / 2.0, s.icon);
-                cx = left + s.text_w / 2.0;
-            }
-            IconPosition::Top => {
-                icon = picture(node, mid_x - s.icon / 2.0, above, s.icon);
-                top = above + beside;
-            }
-            IconPosition::Bottom => {
-                icon = picture(node, mid_x - s.icon / 2.0, above + s.text_h + ICON_GAP, s.icon);
-                top = above;
-            }
-        }
-    }
-    // (gap above, text, size, line height, bold, color, role)
-    let mut lines: Vec<(f64, &str, f64, f64, bool, &str, TextRole)> = Vec::new();
-    let m = s.scale;
-    for t in &s.title {
-        lines.push((0.0, t, TITLE_SIZE * m, TITLE_LINE * m, true, &swatch.text, TextRole::Title));
-    }
-    if !s.technology.is_empty() {
-        lines.push((
-            2.0,
-            &s.technology,
-            TECH_SIZE * m,
-            TECH_LINE * m,
-            false,
-            &swatch.text_soft,
-            TextRole::Technology,
-        ));
-    }
-    for (k, t) in s.description.iter().enumerate() {
-        let gap = if k == 0 { 6.0 } else { 0.0 };
-        lines.push((gap, t, DESC_SIZE * m, DESC_LINE * m, false, &swatch.text_soft, TextRole::Description));
-    }
-    for (gap, text, size, line_h, bold, color, role) in lines {
-        top += gap;
-        labels.push(Label {
-            x: round(cx),
-            y: baseline(top, line_h, size),
-            text: text.to_string(),
-            size: round(size),
-            bold,
-            color: color.to_string(),
-            anchor: Anchor::Middle,
-            role,
-        });
-        top += line_h;
-    }
-    (labels, icon)
+/// Translate measured baselines without repeating any of the spacing rules.
+fn labels<'a>(
+    block: &TextBlock,
+    x: f64,
+    top: f64,
+    anchor: Anchor,
+    color: impl Fn(TextRole) -> &'a str,
+) -> Vec<Label> {
+    block
+        .lines
+        .iter()
+        .map(|line| Label {
+            x: round(x),
+            y: round(top + line.baseline),
+            text: line.text.clone(),
+            size: round(line.size),
+            bold: line.role == TextRole::Title,
+            color: color(line.role).to_string(),
+            anchor,
+            role: line.role,
+        })
+        .collect()
 }
 
 /// One box where it was placed, or one group round what is in it.
@@ -146,7 +96,13 @@ pub(crate) fn node(
     let swatch = theme::element(&node.style.color, colors);
     let (labels, icon) = match sized {
         None => group_title(node, rect, &swatch),
-        Some(s) => box_words(node, rect, s, &swatch),
+        Some(s) => {
+            let words = labels(&s.words, rect.x + s.centre, rect.y + s.top, Anchor::Middle, |role| {
+                if role == TextRole::Title { &swatch.text } else { &swatch.text_soft }
+            });
+            let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
+            (words, icon)
+        }
     };
     let (fill_opacity, stroke) = match sized {
         // A tint, so what is inside stays the subject.
@@ -180,7 +136,7 @@ pub(crate) fn node(
 /// One line along its route, with its ends and its words.
 pub(crate) fn edge(
     edge: &ViewEdge,
-    words: &EdgeText,
+    words: &TextBlock,
     route: &graph::Route,
     horizontal: bool,
     colors: &BTreeMap<String, String>,
@@ -194,46 +150,19 @@ pub(crate) fn edge(
         points.reverse();
         markers.extend(end_mark(&mut points, edge.style.head));
     }
-    let mut labels = Vec::new();
-    if let Some(rect) = route.label {
-        // Beside a line going down, starting at the line; under a line
-        // going across, centered on its box.
+    let labels = route.label.map_or_else(Vec::new, |rect| {
         let (x, anchor) =
             if horizontal { (rect.x + rect.w / 2.0, Anchor::Middle) } else { (rect.x, Anchor::Start) };
-        let mut top = rect.y + (rect.h - words.h) / 2.0;
-        let label_color = theme::line_text(&edge.style.color, colors);
-        for line in &words.lines {
-            labels.push(Label {
-                x: round(x),
-                y: baseline(top, EDGE_LABEL_LINE, EDGE_LABEL_SIZE),
-                text: line.clone(),
-                size: EDGE_LABEL_SIZE,
-                bold: false,
-                color: label_color.clone(),
-                anchor,
-                role: TextRole::EdgeLabel,
-            });
-            top += EDGE_LABEL_LINE;
-        }
-        if !words.technology.is_empty() {
-            labels.push(Label {
-                x: round(x),
-                y: baseline(top, EDGE_LABEL_LINE, EDGE_TECH_SIZE),
-                text: words.technology.clone(),
-                size: EDGE_TECH_SIZE,
-                bold: false,
-                color: label_color.clone(),
-                anchor,
-                role: TextRole::EdgeLabel,
-            });
-        }
+        let top = rect.y + (rect.h - words.h) / 2.0;
+        let color = theme::line_text(&edge.style.color, colors);
         debug_assert!(words.w <= rect.w.max(rect.h) + 1.0);
-    }
+        labels(words, x, top, anchor, |_| &color)
+    });
     Edge {
         id: edge.id.clone(),
         source: edge.source.clone(),
         target: edge.target.clone(),
-        path: smooth(&points),
+        path: edge_path(&points, &labels, words),
         color,
         line: line_of(edge.style.line),
         markers,
@@ -359,13 +288,13 @@ pub(crate) fn lifelines(view: &ComputedView, lines_down: &[sequence::Lifeline]) 
         .collect()
 }
 
-/// Two decimals: plenty for a pixel, and short in SVG and JSON.
 /// Where the baseline of text of a size is, for it to stand in the middle
 /// of a line that starts at `top`.
 fn baseline(top: f64, line: f64, size: f64) -> f64 {
     round(top + line / 2.0 + size * 0.35)
 }
 
+/// Two decimals: plenty for a pixel, and short in SVG and JSON.
 pub(crate) fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
@@ -444,6 +373,61 @@ pub(crate) fn end_mark(points: &mut [(f64, f64)], arrow: Arrow) -> Option<Marker
     let cut = cut.min(len * 0.9);
     points[n - 1] = (tip.0 - ux * cut, tip.1 - uy * cut);
     Some(marker)
+}
+
+/// A cubic lies in the convex hull of its controls. Discard pieces whose
+/// bounding box misses the obstacle and subdivide the rest. This catches
+/// a thin title even when the curve spans hundreds of pixels.
+fn hits([a, b, c, d]: [Point; 4], rect: [f64; 4], depth: usize) -> bool {
+    let [l, t, r, bottom] = rect;
+    let pts = [a, b, c, d];
+    if pts.iter().all(|p| p.x <= l)
+        || pts.iter().all(|p| p.x >= r)
+        || pts.iter().all(|p| p.y <= t)
+        || pts.iter().all(|p| p.y >= bottom)
+    {
+        return false;
+    }
+    if depth == 0 || (l < a.x && a.x < r && t < a.y && a.y < bottom) {
+        return true;
+    }
+    let mid = |p: Point, q: Point| Point { x: (p.x + q.x) / 2.0, y: (p.y + q.y) / 2.0 };
+    let (ab, bc, cd) = (mid(a, b), mid(b, c), mid(c, d));
+    let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
+    let m = mid(abc, bcd);
+    hits([a, ab, abc, m], rect, depth - 1) || hits([m, bcd, cd, d], rect, depth - 1)
+}
+
+/// Check every cubic in the finished path. Fourteen subdivisions give
+/// subpixel accuracy even for a curve spanning several thousand pixels.
+pub(crate) fn path_hits(path: &[Point], rect: [f64; 4]) -> bool {
+    path.windows(4).step_by(3).any(|p| hits([p[0], p[1], p[2], p[3]], rect, 14))
+}
+
+/// A straight leg can clear its label while the rounded corner cuts
+/// into it. Halving the distance between controls tightens those turns
+/// without moving the ports, the label or the arrowheads.
+fn edge_path(points: &[(f64, f64)], labels: &[Label], words: &TextBlock) -> Vec<Point> {
+    let path = smooth(points);
+    let overlaps = labels.iter().zip(&words.lines).any(|(label, line)| {
+        let left = match label.anchor {
+            Anchor::Start => label.x,
+            Anchor::Middle => label.x - line.width / 2.0,
+        };
+        let rect = [left, label.y - label.size, left + line.width, label.y + label.size * 0.25];
+        path_hits(&path, rect)
+    });
+    if !overlaps {
+        return path;
+    }
+    let mut tight = Vec::with_capacity(2 * points.len());
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        tight.push(a);
+        tight.push(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
+    }
+    tight.extend(points.last());
+    smooth(&tight)
 }
 
 /// A smooth curve past the corners: a uniform B-spline, as cubic Béziers.

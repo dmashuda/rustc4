@@ -23,7 +23,11 @@
 use c4_model::{Direction, Rank};
 
 mod build;
+mod geometry;
+mod path;
 mod route;
+
+use geometry::{Bounds, Interval};
 
 /// Gap between two boxes in a row, and between a box and a line passing it.
 const NODE_SEP: f64 = 46.0;
@@ -96,39 +100,6 @@ impl Rect {
     fn contains(&self, p: (f64, f64)) -> bool {
         let e = 1e-6;
         p.0 >= self.x - e && p.0 <= self.x + self.w + e && p.1 >= self.y - e && p.1 <= self.y + self.h + e
-    }
-}
-
-/// A rectangle by its edges: how things are placed, before they are
-/// turned the way the lines run.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Bounds {
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
-}
-
-impl Bounds {
-    /// Bigger by `by` on every side; smaller, if it is less than nothing.
-    fn grown(self, by: f64) -> Bounds {
-        Bounds { left: self.left - by, top: self.top - by, right: self.right + by, bottom: self.bottom + by }
-    }
-
-    /// Whether any of it is over any of `other`.
-    fn overlaps(self, other: Bounds) -> bool {
-        self.left < other.right
-            && other.left < self.right
-            && self.top < other.bottom
-            && other.top < self.bottom
-    }
-
-    /// Whether all of it is inside `other`.
-    fn within(self, other: Bounds) -> bool {
-        self.left >= other.left
-            && self.right <= other.right
-            && self.top >= other.top
-            && self.bottom <= other.bottom
     }
 }
 
@@ -289,6 +260,20 @@ pub(crate) fn layout_spaced(
     let mut routes = g.routes(edges.len(), &inputs, &bands, turn);
     g.loops(edges, &inputs, horizontal, turn, &mut routes);
     route::fit(g.rects(&inputs, turn), routes)
+}
+
+/// A preference for a node to line up with its neighbours. Both positioning
+/// passes use the same weighted centre, with different limits on its motion.
+struct Alignment {
+    neighbours: Vec<(usize, f64)>,
+    weight: f64,
+}
+
+impl Alignment {
+    fn target(&self, x: &[f64]) -> Option<f64> {
+        (self.weight > 0.0)
+            .then(|| self.neighbours.iter().map(|&(other, w)| x[other] * w).sum::<f64>() / self.weight)
+    }
 }
 
 impl Graph {
@@ -946,10 +931,9 @@ impl Graph {
             // carries a move the whole length of a long line.
             let mut moved = x.clone();
             for &v in if sweep % 2 == 0 { &down_order } else { &up_order } {
-                let total: f64 = pulls[v].iter().map(|p| p.1).sum();
-                if total > 0.0 {
-                    moved[v] = pulls[v].iter().map(|&(other, w)| moved[other] * w).sum::<f64>() / total;
-                    weight[v] = total;
+                if let Some(target) = pulls[v].target(&moved) {
+                    moved[v] = target;
+                    weight[v] = pulls[v].weight;
                 } else {
                     weight[v] = 0.05;
                 }
@@ -1013,7 +997,7 @@ impl Graph {
     /// placeholder in turn to the middle of what pulls on it, as far as its
     /// neighbours in its row and its group's borders let it. What presses
     /// on a group from outside no longer pushes what is in it out of line.
-    fn settle_within(&self, cons: &[(usize, usize, f64)], pulls: &[Vec<(usize, f64)>], x: &mut [f64]) {
+    fn settle_within(&self, cons: &[(usize, usize, f64)], pulls: &[Alignment], x: &mut [f64]) {
         let n = self.nodes.len();
         // For each node: what it must be right of, and left of, and by how much.
         let mut after: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
@@ -1031,15 +1015,11 @@ impl Graph {
         for _ in 0..500 {
             let mut most = 0.0f64;
             for &v in self.ranks.iter().flatten() {
-                let total: f64 = pulls[v].iter().map(|p| p.1).sum();
-                if total <= 0.0 {
-                    continue;
-                }
-                let want = pulls[v].iter().map(|&(other, w)| x[other] * w).sum::<f64>() / total;
+                let Some(want) = pulls[v].target(x) else { continue };
                 let lo = after[v].iter().map(|&(l, gap)| x[l] + gap).fold(f64::MIN, f64::max);
                 let hi = before[v].iter().map(|&(r, gap)| x[r] - gap).fold(f64::MAX, f64::min);
-                if lo <= hi {
-                    let to = want.clamp(lo, hi);
+                if let Some(space) = Interval::new(lo, hi) {
+                    let to = want.clamp(space.lo, space.hi);
                     most = most.max((to - x[v]).abs());
                     x[v] = to;
                 }
@@ -1078,26 +1058,27 @@ impl Graph {
         for row in &self.ranks {
             for pair in row.windows(2) {
                 let (a, b) = (&self.nodes[pair[0]], &self.nodes[pair[1]]);
-                if a.cluster == b.cluster {
-                    cons.push((pair[0], pair[1], a.wr + (sep(a.kind) + sep(b.kind)) / 2.0 + b.wl));
-                    continue;
-                }
-                let shared = self.common(a.cluster, b.cluster);
-                let (left, reach_l) = if a.cluster == shared {
-                    (pair[0], a.wr)
-                } else {
-                    (right_of(self.child_toward(shared, a.cluster)), 0.0)
-                };
-                let (right, reach_r) = if b.cluster == shared {
-                    (pair[1], b.wl)
-                } else {
-                    (left_of(self.child_toward(shared, b.cluster)), 0.0)
-                };
-                cons.push((left, right, reach_l + GROUP_SEP + reach_r));
+                let gap = if a.cluster == b.cluster { (sep(a.kind) + sep(b.kind)) / 2.0 } else { GROUP_SEP };
+                cons.push(self.separate(pair[0], pair[1], gap));
             }
         }
         self.room_for_words(&mut cons);
         cons
+    }
+
+    /// Keep a gap between neighbours as seen from their common group.
+    /// A child group occupies its whole width, regardless of which member
+    /// happens to be in this row. Both ordinary gaps and labels use this.
+    fn separate(&self, a: usize, b: usize, gap: f64) -> (usize, usize, f64) {
+        let (l, r) = (&self.nodes[a], &self.nodes[b]);
+        let shared = self.common(l.cluster, r.cluster);
+        let border = |c| self.child_toward(shared, c);
+        let n = self.nodes.len();
+        let (left, before) =
+            if l.cluster == shared { (a, l.wr) } else { (right_border(n, border(l.cluster)), 0.0) };
+        let (right, after) =
+            if r.cluster == shared { (b, r.wl) } else { (left_border(n, border(r.cluster)), 0.0) };
+        (left, right, before + gap + after)
     }
 
     /// A line with words along a row, between two boxes with no box
@@ -1116,26 +1097,7 @@ impl Graph {
             };
             let (l, r) = if i < j { (i, j) } else { (j, i) };
             if row[l + 1..r].iter().all(|&v| self.nodes[v].kind != Kind::Real) {
-                // The words go between the borders the line crosses: room
-                // from the outermost border it leaves (or the box, where it
-                // leaves none) to the outermost it enters (or the box). The
-                // boxes themselves stay where the rest of their groups put
-                // them.
-                let (a, b) = (row[l], row[r]);
-                let (ca, cb) = (self.nodes[a].cluster, self.nodes[b].cluster);
-                let shared = self.common(ca, cb);
-                let n = self.nodes.len();
-                let (left, reach_l) = if ca == shared {
-                    (a, self.nodes[a].wr)
-                } else {
-                    (right_border(n, self.child_toward(shared, ca)), 0.0)
-                };
-                let (right, reach_r) = if cb == shared {
-                    (b, self.nodes[b].wl)
-                } else {
-                    (left_border(n, self.child_toward(shared, cb)), 0.0)
-                };
-                cons.push((left, right, reach_l + self.nodes[m].wr + reach_r));
+                cons.push(self.separate(row[l], row[r], self.nodes[m].wr));
             }
         }
     }
@@ -1143,7 +1105,7 @@ impl Graph {
     /// What pulls on what: lines, more strongly between two placeholders
     /// so long lines run straight. An anchor is drawn to the middle of
     /// its group without pulling back.
-    fn pulls(&self) -> Vec<Vec<(usize, f64)>> {
+    fn pulls(&self) -> Vec<Alignment> {
         let mut pulls: Vec<Vec<(usize, f64)>> = vec![Vec::new(); self.nodes.len()];
         let soft = Kind::on_a_line;
         let mut along: Vec<(usize, usize)> = Vec::new();
@@ -1190,6 +1152,9 @@ impl Graph {
             }
         }
         pulls
+            .into_iter()
+            .map(|neighbours| Alignment { weight: neighbours.iter().map(|p| p.1).sum(), neighbours })
+            .collect()
     }
 
     /// Top-to-bottom positions; returns each row's top and bottom.
@@ -1256,13 +1221,6 @@ impl Graph {
     }
 }
 
-/// The positions closest to `want` (by `weight`) that satisfy every
-/// `(left, right, gap)`: right at least `gap` past left.
-///
-/// Variables are taken left to right. One that would sit too close to
-/// something on its left is joined to it in a block that moves as one, to
-/// the weighted mean of where its members want to be; the block may then be
-/// too close to something further left, and joins that in turn.
 /// Where a group's left border is among what x placement solves for: after
 /// the `n` nodes, two to a group.
 fn left_border(n: usize, c: usize) -> usize {
@@ -1274,6 +1232,13 @@ fn right_border(n: usize, c: usize) -> usize {
     n + 2 * c + 1
 }
 
+/// The positions closest to `want` (by `weight`) that satisfy every
+/// `(left, right, gap)`: right at least `gap` past left.
+///
+/// Variables are taken left to right. One that would sit too close to
+/// something on its left is joined to it in a block that moves as one, to
+/// the weighted mean of where its members want to be; the block may then be
+/// too close to something further left, and joins that in turn.
 fn project(
     cons: &[(usize, usize, f64)],
     ins: &[Vec<usize>],
