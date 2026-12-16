@@ -45,13 +45,14 @@ pub(super) struct Inputs {
 
 impl Cluster {
     /// With nothing in it, nowhere yet.
-    fn new(parent: usize, depth: usize, pad: [f64; 4], min_w: f64, key: f64) -> Cluster {
+    fn new(parent: usize, depth: usize, pad: [f64; 4], min_w: f64, title: f64, key: f64) -> Cluster {
         Cluster {
             parent,
             children: Vec::new(),
             depth,
             pad,
             min_w,
+            title,
             r1: i32::MAX,
             r2: i32::MIN,
             left: 0.0,
@@ -74,7 +75,7 @@ impl Graph {
         let horizontal = direction.is_horizontal();
         let mut g = Graph {
             nodes: Vec::new(),
-            clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, 0.0)],
+            clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, 0.0, 0.0)],
             edges: Vec::new(),
             ranks: Vec::new(),
             rank_sep: rank_gap.unwrap_or(RANK_SEP),
@@ -97,7 +98,8 @@ impl Graph {
             placed.push(if input.group {
                 let index = g.clusters.len();
                 let min_w = if horizontal { 0.0 } else { input.w };
-                g.clusters.push(Cluster::new(parent, g.clusters[parent].depth + 1, pad, min_w, index as f64));
+                let depth = g.clusters[parent].depth + 1;
+                g.clusters.push(Cluster::new(parent, depth, pad, min_w, input.title, index as f64));
                 g.clusters[parent].children.push(index);
                 Placed::Group(index)
             } else {

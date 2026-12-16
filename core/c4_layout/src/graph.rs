@@ -47,6 +47,10 @@ const CLEAR_BOX: f64 = 10.0;
 const CLEAR_GROUP: f64 = 6.0;
 /// How far from a turn a straightened line starts to round it.
 const CORNER: f64 = 27.0;
+/// Lines along a row between the same two boxes: how far apart they are.
+const APART: f64 = 12.0;
+/// Lines into a box past a title over it: the least room between them.
+const FAN_GAP: f64 = 16.0;
 /// A line from a box to itself: how far its loop reaches out of the side.
 const LOOP: f64 = 26.0;
 
@@ -57,6 +61,10 @@ pub(crate) struct InNode {
     /// A box's size. For a group, `w` is the least width its title needs.
     pub w: f64,
     pub h: f64,
+    /// For a group, how far along its top its whole title reaches, from its
+    /// border, with as much again after it as before; the group may be too
+    /// narrow to show all of it. Nothing, for a box.
+    pub title: f64,
 }
 
 pub(crate) struct InEdge {
@@ -206,6 +214,9 @@ struct Cluster {
     /// Padding inside the border: left, right, top, bottom.
     pad: [f64; 4],
     min_w: f64,
+    /// How far its title reaches along its top as drawn, from its border,
+    /// with as much again after it as before.
+    title: f64,
     /// First and last row it has anything in.
     r1: i32,
     r2: i32,
@@ -273,7 +284,7 @@ pub(crate) fn layout_spaced(
     let bands = g.place_y();
 
     let turn = route::Turn(direction);
-    let mut routes = g.routes(edges.len(), &bands, turn);
+    let mut routes = g.routes(edges.len(), &inputs, &bands, turn);
     g.loops(edges, &inputs, horizontal, turn, &mut routes);
     route::fit(g.rects(&inputs, turn), routes)
 }
@@ -559,8 +570,10 @@ impl Graph {
         }
     }
 
-    /// A line between two boxes of one row goes round under them: it gets
-    /// its one placeholder, in the row below, before groups learn their rows.
+    /// A line between two boxes of one row gets its one placeholder in the
+    /// row below, before groups learn their rows: it holds the line's words
+    /// and is the way round under them where the line cannot go straight
+    /// across.
     fn across(&mut self, inputs: &[InEdge], horizontal: bool) {
         for e in 0..self.edges.len() {
             let (from, to) = (self.edges[e].from, self.edges[e].to);
@@ -599,6 +612,22 @@ impl Graph {
         self.groups_from(self.nodes[node].cluster).find(covers).unwrap_or(ROOT)
     }
 
+    /// The row a line's words go in: the middle of those it is drawn
+    /// through. A line to or from a group as a whole stops at the group's
+    /// border, so the rows inside the group are not among them.
+    fn label_rank(&self, from: usize, to: usize, clusters: &[(i32, usize)]) -> i32 {
+        let cut = |end: usize, cluster: usize| {
+            matches!(self.nodes[end].kind, Kind::Anchor { .. })
+                && self.around(self.nodes[end].cluster, cluster)
+        };
+        let drawn: Vec<i32> =
+            clusters.iter().filter(|&&(_, c)| !cut(from, c) && !cut(to, c)).map(|&(rank, _)| rank).collect();
+        match drawn[..] {
+            [] => (self.nodes[from].rank + self.nodes[to].rank) / 2,
+            _ => drawn[(drawn.len() - 1) / 2],
+        }
+    }
+
     fn fill_in(&mut self, inputs: &[InEdge], horizontal: bool) {
         for e in 0..self.edges.len() {
             let Some(input) = self.edges[e].input else { continue };
@@ -608,20 +637,26 @@ impl Graph {
             let (from, to) = (self.edges[e].from, self.edges[e].to);
             let (r_from, r_to) = (self.nodes[from].rank, self.nodes[to].rank);
             let words = inputs[input].words(horizontal);
-            let label_rank = (r_from + r_to) / 2;
+            let clusters: Vec<(i32, usize)> = (r_from + 1..r_to)
+                .map(|rank| {
+                    // A line into a group runs inside the group from the
+                    // first row the group covers: it comes in through the
+                    // border above its target, not across the group's
+                    // other members.
+                    let (cu, cv) = (self.covering(from, rank), self.covering(to, rank));
+                    let cluster = if self.around(cu, cv) {
+                        cv
+                    } else if self.around(cv, cu) || rank - r_from <= r_to - rank {
+                        cu
+                    } else {
+                        cv
+                    };
+                    (rank, cluster)
+                })
+                .collect();
+            let label_rank = self.label_rank(from, to, &clusters);
             let mut chain = vec![from];
-            for rank in r_from + 1..r_to {
-                // A line into a group runs inside the group from the first
-                // row the group covers: it comes in through the border
-                // above its target, not across the group's other members.
-                let (cu, cv) = (self.covering(from, rank), self.covering(to, rank));
-                let cluster = if self.around(cu, cv) {
-                    cv
-                } else if self.around(cv, cu) || rank - r_from <= r_to - rank {
-                    cu
-                } else {
-                    cv
-                };
+            for (rank, cluster) in clusters {
                 let here = words.filter(|_| rank == label_rank);
                 chain.push(self.placeholder(cluster, rank, here));
             }
@@ -940,6 +975,7 @@ impl Graph {
             weight[right_of(ROOT)] = 0.01;
             x = project(&cons, &ins, &topo, &want, &weight);
         }
+        self.settle_within(&cons, &pulls, &mut x);
 
         for (i, node) in self.nodes.iter_mut().enumerate() {
             node.x = x[i];
@@ -968,6 +1004,47 @@ impl Graph {
             }
             cluster.left = left;
             cluster.right = right;
+        }
+    }
+
+    /// Last, with every group's borders where they now are: each box and
+    /// placeholder in turn to the middle of what pulls on it, as far as its
+    /// neighbours in its row and its group's borders let it. What presses
+    /// on a group from outside no longer pushes what is in it out of line.
+    fn settle_within(&self, cons: &[(usize, usize, f64)], pulls: &[Vec<(usize, f64)>], x: &mut [f64]) {
+        let n = self.nodes.len();
+        // For each node: what it must be right of, and left of, and by how much.
+        let mut after: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        let mut before: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        for &(l, r, gap) in cons {
+            if r < n {
+                after[r].push((l, gap));
+            }
+            if l < n {
+                before[l].push((r, gap));
+            }
+        }
+        // Until nothing moves, or long enough that what still does hardly
+        // shows.
+        for _ in 0..500 {
+            let mut most = 0.0f64;
+            for &v in self.ranks.iter().flatten() {
+                let total: f64 = pulls[v].iter().map(|p| p.1).sum();
+                if total <= 0.0 {
+                    continue;
+                }
+                let want = pulls[v].iter().map(|&(other, w)| x[other] * w).sum::<f64>() / total;
+                let lo = after[v].iter().map(|&(l, gap)| x[l] + gap).fold(f64::MIN, f64::max);
+                let hi = before[v].iter().map(|&(r, gap)| x[r] - gap).fold(f64::MAX, f64::min);
+                if lo <= hi {
+                    let to = want.clamp(lo, hi);
+                    most = most.max((to - x[v]).abs());
+                    x[v] = to;
+                }
+            }
+            if most < 0.01 {
+                break;
+            }
         }
     }
 
@@ -1017,7 +1094,42 @@ impl Graph {
                 cons.push((left, right, reach_l + GROUP_SEP + reach_r));
             }
         }
+        self.room_for_words(&mut cons);
         cons
+    }
+
+    /// A line with words along a row, between two boxes with no box
+    /// between them: room between them for its words, so that it can go
+    /// straight across with them over it.
+    fn room_for_words(&self, cons: &mut Vec<(usize, usize, f64)>) {
+        for edge in &self.edges {
+            let [a, m, b] = edge.chain[..] else { continue };
+            if self.set[a] != self.set[b] || self.nodes[m].kind != Kind::Label {
+                continue;
+            }
+            let row = &self.ranks[self.nodes[a].rank as usize];
+            let (Some(i), Some(j)) = (row.iter().position(|&v| v == a), row.iter().position(|&v| v == b))
+            else {
+                continue;
+            };
+            let (l, r) = if i < j { (i, j) } else { (j, i) };
+            if row[l + 1..r].iter().all(|&v| self.nodes[v].kind != Kind::Real) {
+                let (left, right) = (row[l], row[r]);
+                // Beyond the padding of each group the line leaves or enters,
+                // and as far apart as two groups side by side are.
+                let (cl, cr) = (self.nodes[left].cluster, self.nodes[right].cluster);
+                let shared = self.common(cl, cr);
+                let pads = |from: usize, side: usize| -> f64 {
+                    self.groups_from(from)
+                        .take_while(|&c| c != shared)
+                        .map(|c| self.clusters[c].pad[side])
+                        .sum()
+                };
+                let words = self.nodes[m].wr;
+                let between = if cl == cr { words } else { pads(cl, 1) + words.max(GROUP_SEP) + pads(cr, 0) };
+                cons.push((left, right, self.nodes[left].wr + between + self.nodes[right].wl));
+            }
+        }
     }
 
     /// What pulls on what: lines, more strongly between two placeholders
@@ -1026,7 +1138,19 @@ impl Graph {
     fn pulls(&self) -> Vec<Vec<(usize, f64)>> {
         let mut pulls: Vec<Vec<(usize, f64)>> = vec![Vec::new(); self.nodes.len()];
         let soft = Kind::on_a_line;
+        let mut along: Vec<(usize, usize)> = Vec::new();
         for edge in &self.edges {
+            // A line along a row runs straight across whatever the distance:
+            // its ends line up with what is above and below them instead.
+            // Its placeholder, below, only drifts toward the middle of them,
+            // giving way to everything else in its row.
+            if let [a, m, b] = edge.chain[..]
+                && self.set[a] == self.set[b]
+            {
+                pulls[m].extend([(a, 0.02), (b, 0.02)]);
+                along.push((a, b));
+                continue;
+            }
             if edge.input.is_some() {
                 for pair in edge.chain.windows(2) {
                     let w = match (soft(self.nodes[pair[0]].kind), soft(self.nodes[pair[1]].kind)) {
@@ -1044,6 +1168,17 @@ impl Graph {
                     (edge.to, edge.from)
                 };
                 pulls[anchor].push((member, 0.25));
+            }
+        }
+        // A box with nothing above or below it to line up with stays near
+        // the boxes it has lines to along its row.
+        let alone: Vec<bool> = pulls.iter().map(Vec::is_empty).collect();
+        for (a, b) in along {
+            if alone[a] {
+                pulls[a].push((b, 1.0));
+            }
+            if alone[b] {
+                pulls[b].push((a, 1.0));
             }
         }
         pulls

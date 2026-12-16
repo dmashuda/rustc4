@@ -231,6 +231,105 @@ fn drawn(source: &str) -> Diagram {
 }
 
 #[test]
+fn a_chain_in_a_group_lines_up_whatever_presses_on_the_group() {
+    // A chain of boxes of different widths down one group, each with a
+    // line along its row into the group beside it, which is busier.
+    let d = drawn(
+        "
+        specification { element block }
+        model {
+            top = block 'Top'
+            left = block 'Left group' {
+                one = block 'Short'
+                two = block 'A somewhat longer name'
+                three = block 'A name that is longer still'
+                one -> two
+                two -> three
+            }
+            right = block 'Right group' {
+                in1 = block 'In one'
+                in2 = block 'In two'
+                hub = block 'Hub in the middle'
+                up = block 'Up'
+                side = block 'Side'
+                down = block 'Down'
+                in1 -> hub
+                in2 -> hub
+                hub -> up
+                hub -> side
+                hub -> down
+            }
+            over = block 'Over'
+            far = block 'Far'
+            top -> left.one
+            left.two -> right.in1
+            left.three -> right.in2
+            right.up -> over
+            over -> right.up
+            right.side -> far
+        }
+        views {
+            view index {
+                include *, left.*, right.*
+                rank min { top, over, far }
+                rank same { left.one, right.up }
+                rank same { left.two, right.in1, right.hub, right.side }
+                rank same { left.three, right.in2, right.down }
+            }
+        }",
+    );
+    let middle = |id: &str| {
+        let n = d.nodes.iter().find(|n| n.id == id).expect(id);
+        n.x + n.width / 2.0
+    };
+    let first = middle("left.one");
+    for id in ["left.two", "left.three"] {
+        assert!((middle(id) - first).abs() < 0.5, "{id} at {} under one at {first}", middle(id));
+    }
+}
+
+#[test]
+fn words_keep_off_a_title_longer_than_a_group_keeps_room_for() {
+    // A title far longer than the least room a group keeps for one, drawn
+    // whole: words over a line along the row under it are not on it.
+    let d = drawn(
+        "
+        specification { element block }
+        model {
+            g = block 'This group has a really very long title that goes on and on and on' {
+                a = block 'A' { style { size xs } }
+                b = block 'B' { style { size xs } }
+                c = block 'C' { style { size xs } }
+                a -> b
+                b -> c 'a label long enough to wrap onto a second line'
+            }
+        }
+        views {
+            view index {
+                include g, g.*
+                rank same { g.a, g.b, g.c }
+            }
+        }",
+    );
+    let span = |l: &Label| {
+        let w = crate::text::width(&l.text, l.size, l.bold);
+        let left = if l.anchor == Anchor::Middle { l.x - w / 2.0 } else { l.x };
+        (left, l.y - l.size, left + w, l.y + l.size * 0.3)
+    };
+    let group = d.nodes.iter().find(|n| n.id == "g").expect("the group");
+    let words = span(group.labels.iter().find(|l| l.role == TextRole::GroupTitle).expect("its title"));
+    assert!(words.2 - words.0 > crate::measure::TEXT_MAX, "drawn whole: {words:?}");
+    // The title and the room kept for it along the top of the group.
+    let title = (group.x, group.y, words.2, group.y + crate::graph::GROUP_PAD_TITLE);
+    let edge = d.edges.iter().find(|e| e.id == "g.b->g.c").expect("the line");
+    for words in &edge.labels {
+        let w = span(words);
+        let apart = w.2 <= title.0 || title.2 <= w.0 || w.3 <= title.1 || title.3 <= w.1;
+        assert!(apart, "{:?} {w:?} on the title {title:?}", words.text);
+    }
+}
+
+#[test]
 fn size_padding_and_text_size_change_the_box() {
     let d = drawn(
         "specification { element box }
