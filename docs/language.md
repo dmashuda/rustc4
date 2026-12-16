@@ -231,7 +231,8 @@ views {
 ```
 
 `view <id> of <element>` scopes the view to an element. `view b extends a`
-starts from everything view `a` contains. A view's description can be kept
+starts from everything view `a` contains; with no title of its own, and in
+no folder of its own, it is called what `a` is, in `a`'s folder. A view's description can be kept
 in a file: `descriptionFile ./views/index.md`. A view's links are shown
 under its title in the viewer, and by `rustc4 query`.
 

@@ -4,7 +4,7 @@
 //! its views, in the order they are written.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use c4_model::{View, plural};
 use serde::Serialize;
@@ -116,6 +116,8 @@ impl C4Ui {
 
     /// Opens a folder of views (`folder.<id>`), or closes it.
     pub(crate) fn tap_folder(&mut self, id: &str) {
+        // Opened or closed by hand, it is no longer the view's to close.
+        self.opened_for_view.remove(id);
         if self.open.contains(id) {
             self.open.remove(id);
         } else if self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).iter().any(|f| f == id)) {
@@ -127,7 +129,7 @@ impl C4Ui {
     /// view is in any more: renamed while it shows, a folder leaves no name
     /// behind that a later one would come up open under. Other folders that
     /// are gone are kept, as one may be for a moment while it is typed.
-    pub(crate) fn forget_folders_left(&mut self, folder: &[String]) {
+    fn forget_folders_left(&mut self, folder: &[String]) {
         for id in folder_ids(folder) {
             if !self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).contains(&id)) {
                 self.open.remove(&id);
@@ -142,10 +144,41 @@ impl C4Ui {
     }
 
     /// Opens the folders the view showing is in, so that it is seen in the
-    /// list.
-    pub(crate) fn open_folders_of_view(&mut self) {
+    /// list, noting those that were closed.
+    fn open_folders_of_view(&mut self) {
         let Some(view) = self.workspace.model.view_def(&self.view) else { return };
-        self.open.extend(folder_ids(&view.folder));
+        for id in folder_ids(&view.folder) {
+            if self.open.insert(id.clone()) {
+                self.opened_for_view.insert(id);
+            }
+        }
+    }
+
+    /// Another view comes to show: its folders open. Those opened for the
+    /// one before stay as they are.
+    pub(crate) fn list_view_showing(&mut self) {
+        self.opened_for_view.clear();
+        self.open_folders_of_view();
+    }
+
+    /// The view showing is in other folders now, `left` among them no
+    /// longer, as its title is typed: the folders opened only for it that it
+    /// has left close again, those of `left` no view is in are forgotten,
+    /// and its folders now open. Typed a letter at a time, a title passes
+    /// through folders it opens and closes, and leaves them as they were.
+    pub(crate) fn follow_view_moved(&mut self, left: &[String]) {
+        let now: BTreeSet<String> = match self.workspace.model.view_def(&self.view) {
+            Some(view) => folder_ids(&view.folder).into_iter().collect(),
+            None => BTreeSet::new(),
+        };
+        let behind: Vec<String> =
+            self.opened_for_view.iter().filter(|id| !now.contains(*id)).cloned().collect();
+        for id in behind {
+            self.open.remove(&id);
+            self.opened_for_view.remove(&id);
+        }
+        self.forget_folders_left(left);
+        self.open_folders_of_view();
     }
 }
 

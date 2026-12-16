@@ -119,3 +119,9 @@ fn a_title_in_three_quotes_has_its_escapes_read_as_likec4_reads_them() {
     assert_eq!(unescaped(r"a \\/ b \t"), "a \\/ b \t");
     assert_eq!(unescaped(r"none"), "none");
 }
+
+#[test]
+fn escapes_are_those_likec4_reads() {
+    assert_eq!(toks(r"'a\rb\0c\vd\fe\bf'")[0], Tok::Str("a\rb\0c\u{b}d\u{c}e\u{8}f".into()));
+    assert_eq!(unescaped(r"A\rB"), "A\rB");
+}

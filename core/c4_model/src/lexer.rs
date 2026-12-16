@@ -170,11 +170,16 @@ pub(crate) fn unescaped(s: &str) -> String {
     out
 }
 
-/// What a character after a `\` in a string stands for.
+/// What a character after a `\` in a string stands for, as LikeC4 reads it.
 fn escaped(c: char) -> char {
     match c {
         'n' => '\n',
         't' => '\t',
+        'r' => '\r',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'v' => '\u{b}',
+        '0' => '\0',
         other => other,
     }
 }

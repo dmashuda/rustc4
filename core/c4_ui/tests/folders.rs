@@ -186,3 +186,32 @@ fn a_folder_the_view_showing_is_renamed_out_of_is_forgotten() {
     let screen = ui.set_source(0, TEXT);
     assert_eq!(list(&screen)[2..4], ["- Payments", "  + Cards"]);
 }
+
+#[test]
+fn a_title_typed_a_letter_at_a_time_leaves_the_folders_it_passes_as_they_were() {
+    let text = |title: &str| {
+        format!(
+            "specification {{ element box }}
+            model {{ a = box }}
+            views {{ view mine {{ title '{title}'; include * }} }}
+            views 'Pay' {{ view old {{ include * }} }}
+            views 'Ops' {{ view ops {{ include * }} }}"
+        )
+    };
+    let mut ui = ui(&text("Mine"));
+    ui.tap("folder.Ops");
+    let mut screen = ui.screen();
+    for typed in
+        ["P / Mine", "Pa / Mine", "Pay / Mine", "Paym / Mine", "Payments / Mine", "Ops / Mine", "Mine"]
+    {
+        screen = ui.set_source(0, &text(typed));
+        if typed == "Pay / Mine" {
+            // Where the view now is, it is seen.
+            assert_eq!(list(&screen)[..3], ["- Ops", "  ops", "- Pay"]);
+        }
+    }
+    // `Pay` was opened only to show the view, and closes behind it; `Ops`
+    // was opened by hand, and stays open though the view passed through.
+    assert_eq!(list(&screen), ["- Ops", "  ops", "+ Pay", "Mine"]);
+    assert_eq!(ui.open.iter().map(String::as_str).collect::<Vec<_>>(), ["Ops"]);
+}

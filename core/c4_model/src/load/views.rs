@@ -102,16 +102,23 @@ impl Builder<'_> {
         // rule names is looked for from the element its view is of, which a
         // view that extends another may have from that one.
         let mut written: Vec<Vec<(usize, &ViewDef)>> = Vec::new();
+        // The views that extend another and say nothing of what they are
+        // called: as in LikeC4, they are called what it is, in its folder.
+        let mut untitled = Vec::new();
         for file in files {
             let mut views = Vec::new();
             for def in &file.views {
-                if let Some(at) = self.view(def, &file.views_blocks[def.block].folder) {
+                let folder = &file.views_blocks[def.block].folder;
+                if let Some(at) = self.view(def, folder) {
                     views.push((at, def));
+                    if def.extends.is_some() && def.title.is_none() && folders(folder).is_empty() {
+                        untitled.push(at);
+                    }
                 }
             }
             written.push(views);
         }
-        self.extends();
+        self.extends(&untitled);
         for (file, views) in files.iter().zip(&written) {
             // What each `views` block says of all its views.
             let shared: Vec<Vec<Rule>> = file
@@ -571,14 +578,20 @@ impl Builder<'_> {
 
     /// `view b extends a`: b shows what a does, then applies its own rules
     /// (the rules are joined when the view is computed). Here: check the
-    /// base exists, and take over what it is a view of.
-    fn extends(&mut self) {
+    /// base exists, and take over what it is a view of, and for a view in
+    /// `untitled` (by its place, in order) its folder and title.
+    fn extends(&mut self, untitled: &[usize]) {
         for _ in 0..self.model.views.len() {
             for i in 0..self.model.views.len() {
                 let Some((base, _)) = self.model.views[i].extends.clone() else { continue };
-                let base_of = self.model.view_def(&base).and_then(|v| v.of);
-                if self.model.views[i].of.is_none() {
-                    self.model.views[i].of = base_of;
+                let Some(base) = self.model.view_def(&base) else { continue };
+                let (base_of, folder, title) = (base.of, base.folder.clone(), base.title.clone());
+                let view = &mut self.model.views[i];
+                if view.of.is_none() {
+                    view.of = base_of;
+                }
+                if untitled.binary_search(&i).is_ok() {
+                    (view.folder, view.title) = (folder, title);
                 }
             }
         }

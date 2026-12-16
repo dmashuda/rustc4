@@ -324,6 +324,9 @@ pub struct C4Ui {
     view: String,
     /// The folders of views open in the list, by their ids.
     open: BTreeSet<String>,
+    /// Of `open`, those opened only because the view showing is in them:
+    /// closed again when it leaves them, its title edited.
+    opened_for_view: BTreeSet<String>,
     /// Views shown before this one, most recent last.
     history: Vec<String>,
     selected: Selection,
@@ -348,6 +351,7 @@ impl C4Ui {
             editable,
             view: String::new(),
             open: BTreeSet::new(),
+            opened_for_view: BTreeSet::new(),
             history: Vec::new(),
             selected: Selection::Nothing,
             file: 0,
@@ -378,10 +382,8 @@ impl C4Ui {
                 .unwrap_or_default();
         }
         if self.where_listed() != where_it_was {
-            if let Some((_, folder)) = &where_it_was {
-                self.forget_folders_left(folder);
-            }
-            self.open_folders_of_view();
+            let left = where_it_was.map(|(_, folder)| folder).unwrap_or_default();
+            self.follow_view_moved(&left);
         }
         self.compare_all();
         self.layout();
@@ -427,7 +429,7 @@ impl C4Ui {
             }
         }
         self.view = view.to_string();
-        self.open_folders_of_view();
+        self.list_view_showing();
         self.layout();
         // An element stays selected if the new view shows it too.
         let keeps = match &self.selected {
@@ -520,7 +522,7 @@ impl C4Ui {
             None if id == "back" => {
                 if let Some(view) = self.history.pop() {
                     self.view = view;
-                    self.open_folders_of_view();
+                    self.list_view_showing();
                     self.layout();
                     self.drop_stale_selection();
                 }

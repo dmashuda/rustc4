@@ -984,3 +984,37 @@ views {
         ]
     );
 }
+
+#[test]
+fn a_view_that_extends_another_and_is_not_titled_is_called_what_it_is() {
+    let text = r"specification { element box }
+model { a = box 'A' }
+views {
+  view base { title 'Payments / Base'; include * }
+  view child extends base { }
+  view grandchild extends child { }
+  view titled extends base { title 'Own' }
+  view of_a of a { include * }
+  view of_child extends of_a { }
+}
+views 'Elsewhere' {
+  view foldered extends base { }
+}";
+    let ws = load(&[Source { name: "a.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let paths: Vec<_> = ws.model.views.iter().map(|v| (v.id.as_str(), v.path())).collect();
+    let paths: Vec<_> = paths.iter().map(|(id, path)| (*id, path.as_str())).collect();
+    assert_eq!(
+        paths,
+        [
+            ("base", "Payments / Base"),
+            ("child", "Payments / Base"),
+            ("grandchild", "Payments / Base"),
+            ("titled", "Own"),
+            ("of_a", "A"),
+            ("of_child", "A"),
+            // In a folder of its own, it is named there, as LikeC4 has it.
+            ("foldered", "Elsewhere / foldered"),
+        ]
+    );
+}
