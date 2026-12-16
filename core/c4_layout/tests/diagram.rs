@@ -33,7 +33,15 @@ fn the_middle_of_a_line_is_half_way_along_it() {
 fn check_clearance(d: &Diagram) {
     let mut regions = Vec::new();
     for n in &d.nodes {
-        if !n.group {
+        if n.group {
+            if let Some(c) = n.navigation_center() {
+                let h = Node::NAVIGATION_SIZE / 2.0;
+                regions.push((n.id.as_str(), [c.x - h, c.y - h, c.x + h, c.y + h]));
+            }
+            if let Some(icon) = &n.icon {
+                regions.push((n.id.as_str(), [icon.x, icon.y, icon.x + icon.width, icon.y + icon.height]));
+            }
+        } else {
             // Allow contact at a port, even after rounding to hundredths.
             regions.push((n.id.as_str(), [n.x + 0.1, n.y + 0.1, n.x + n.width - 0.1, n.y + n.height - 0.1]));
         }
@@ -133,5 +141,47 @@ fn routes_into_a_group_clear_its_title_and_each_others_labels() {
         assert_eq!(d.edges.len(), 4);
         assert!(d.edges.iter().flat_map(|e| &e.labels).any(|l| l.text == "uses"));
         check_clearance(&d);
+    }
+}
+
+#[test]
+fn a_group_header_shares_space_between_the_icon_title_and_navigation() {
+    for direction in ["TopBottom", "BottomTop", "LeftRight", "RightLeft"] {
+        let source = format!(
+            "specification {{ element block }}
+            model {{
+                users = block 'Users'
+                platform = block 'Customer Identity and Access Management' {{
+                    icon https://example.com/icon.svg
+                    service = block 'Service'
+                }}
+                users -> platform.service 'uses'
+            }}
+            views {{
+                view index {{ include users, platform, platform.*; autoLayout {direction} }}
+                view detail of platform {{ include * }}
+            }}"
+        );
+        let ws = c4_model::load(&[c4_model::Source { name: "header.c4".into(), text: source }]);
+        assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+        let mut view = ws.model.compute_view("index").unwrap();
+        let d = crate::layout(&view, &ws.model.colors);
+        let group = d.nodes.iter().find(|n| n.group).unwrap();
+        let icon = group.icon.as_ref().unwrap();
+        let title = &group.labels[0];
+        let end = title.x + crate::text::width(&title.text, title.size, title.bold);
+        let center = group.navigation_center().unwrap();
+        let half = Node::NAVIGATION_SIZE / 2.0;
+        assert!(icon.x + icon.width < title.x);
+        assert!(end < center.x - half, "{direction}: {title:?}");
+        assert!(title.text.ends_with('…'));
+        assert_eq!(group.title, "Customer Identity and Access Management");
+        check_clearance(&d);
+
+        view.nodes.iter_mut().find(|n| n.group).unwrap().navigate_to = None;
+        let plain = crate::layout(&view, &ws.model.colors);
+        let plain = plain.nodes.iter().find(|n| n.group).unwrap();
+        assert!(plain.navigation_center().is_none());
+        assert!(plain.labels[0].text.chars().count() > title.text.chars().count());
     }
 }

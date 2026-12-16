@@ -4,7 +4,7 @@
 use c4_model::{Direction, Rank};
 
 use super::{
-    Cluster, Edge, GROUP_PAD, GROUP_PAD_TITLE, Graph, InEdge, InNode, InRank, Kind, LABEL_GAP, LOOP,
+    Cluster, Edge, GROUP_PAD, GROUP_PAD_TITLE, Graph, Header, InEdge, InNode, InRank, Kind, LABEL_GAP, LOOP,
     NODE_SEP, RANK_SEP, ROOT,
 };
 
@@ -45,14 +45,14 @@ pub(super) struct Inputs {
 
 impl Cluster {
     /// With nothing in it, nowhere yet.
-    fn new(parent: usize, depth: usize, pad: [f64; 4], min_w: f64, title: f64, key: f64) -> Cluster {
+    fn new(parent: usize, depth: usize, pad: [f64; 4], min_w: f64, header: Header, key: f64) -> Cluster {
         Cluster {
             parent,
             children: Vec::new(),
             depth,
             pad,
             min_w,
-            title,
+            header,
             r1: i32::MAX,
             r2: i32::MIN,
             left: 0.0,
@@ -75,7 +75,7 @@ impl Graph {
         let horizontal = direction.is_horizontal();
         let mut g = Graph {
             nodes: Vec::new(),
-            clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, 0.0, 0.0)],
+            clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, Header::default(), 0.0)],
             edges: Vec::new(),
             ranks: Vec::new(),
             rank_sep: rank_gap.unwrap_or(RANK_SEP),
@@ -95,11 +95,11 @@ impl Graph {
         for input in nodes {
             let around = input.parent.and_then(|p| placed.get(p)).and_then(|p| p.as_group());
             let parent = around.unwrap_or(ROOT);
-            placed.push(if input.group {
+            placed.push(if let Some(header) = input.header {
                 let index = g.clusters.len();
                 let min_w = if horizontal { 0.0 } else { input.w };
                 let depth = g.clusters[parent].depth + 1;
-                g.clusters.push(Cluster::new(parent, depth, pad, min_w, input.title, index as f64));
+                g.clusters.push(Cluster::new(parent, depth, pad, min_w, header, index as f64));
                 g.clusters[parent].children.push(index);
                 Placed::Group(index)
             } else {

@@ -373,17 +373,18 @@ fn node(out: &mut String, node: &Node) {
     for label in &node.labels {
         text(out, label);
     }
-    if node.navigate_to.is_some() {
+    if let Some(center) = node.navigation_center() {
         // A magnifying glass in the corner: there is a closer view. Under
         // it, something larger to point at: the glass alone is two thin
         // strokes.
-        let (cx, cy) = (node.x + node.width - 17.0, node.y + if node.group { 22.0 } else { 16.0 });
+        let (cx, cy) = (center.x, center.y);
+        let side = Node::NAVIGATION_SIZE;
         let color = if node.group { esc(&node.stroke) } else { "#fff".to_string() };
         let _ = write!(
             out,
-            r#"<g class="open" fill="none" stroke="{color}" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"><rect class="hit" x="{}" y="{}" width="24" height="24" fill="{color}" fill-opacity="0" stroke="none"/><circle cx="{}" cy="{}" r="4.5"/><path d="M{} {}l4 4"/></g>"#,
-            n(cx - 12.0),
-            n(cy - 12.0),
+            r#"<g class="open" fill="none" stroke="{color}" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"><rect class="hit" x="{}" y="{}" width="{side}" height="{side}" fill="{color}" fill-opacity="0" stroke="none"/><circle cx="{}" cy="{}" r="4.5"/><path d="M{} {}l4 4"/></g>"#,
+            n(cx - side / 2.0),
+            n(cy - side / 2.0),
             n(cx),
             n(cy),
             n(cx + 3.4),

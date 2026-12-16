@@ -157,6 +157,21 @@ pub struct Node {
     pub mark: Option<Mark>,
 }
 
+impl Node {
+    /// Side of the square target around the magnifying glass.
+    pub const NAVIGATION_SIZE: f64 = 24.0;
+
+    /// Center of the magnifying glass for a closer view.
+    pub fn navigation_center(&self) -> Option<Point> {
+        self.navigate_to.as_ref()?;
+        Some(navigation_center(self.x + self.width, self.y, self.group))
+    }
+}
+
+pub(crate) fn navigation_center(right: f64, top: f64, group: bool) -> Point {
+    Point { x: right - 17.0, y: top + if group { 22.0 } else { 16.0 } }
+}
+
 /// An arrowhead or other end mark.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Marker {

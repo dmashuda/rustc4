@@ -5,8 +5,13 @@ fn layout(nodes: &[InNode], edges: &[InEdge], direction: Direction) -> Output {
     layout_spaced(nodes, edges, direction, None, None, &[])
 }
 
+fn container(parent: Option<usize>, w: f64, padded_title: f64) -> InNode {
+    let header = Header { title: padded_title - 2.0 * GROUP_PAD, ..Header::default() };
+    InNode { parent, w, h: 0.0, header: Some(header) }
+}
+
 fn boxes(count: usize) -> Vec<InNode> {
-    (0..count).map(|_| InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 }).collect()
+    (0..count).map(|_| InNode { parent: None, w: 100.0, h: 60.0, header: None }).collect()
 }
 
 fn line(source: usize, target: usize) -> InEdge {
@@ -116,9 +121,9 @@ fn a_line_along_a_row_into_a_group_keeps_off_its_title_whichever_way() {
     // go round goes round over the boxes as drawn, through the title: not
     // yet otherwise.)
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 300.0, h: 0.0, title: 300.0 },
-        InNode { parent: Some(1), group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 300.0, 300.0),
+        InNode { parent: Some(1), w: 100.0, h: 60.0, header: None },
     ];
     for direction in [Direction::TopBottom, Direction::LeftRight, Direction::RightLeft] {
         for words in [0.0, 40.0] {
@@ -167,7 +172,7 @@ fn lines_along_a_row_side_by_side_keep_inside_both_boxes() {
     // Boxes just tall enough for one: of three, the middle goes straight,
     // the others round under.
     let nodes: Vec<InNode> =
-        (0..2).map(|_| InNode { parent: None, group: false, w: 100.0, h: 30.0, title: 0.0 }).collect();
+        (0..2).map(|_| InNode { parent: None, w: 100.0, h: 30.0, header: None }).collect();
     let edges = [line(0, 1), line(0, 1), line(0, 1)];
     let out = ranked(&nodes, &edges, Rank::Same, &[0, 1]);
     let n = &out.nodes;
@@ -183,10 +188,10 @@ fn a_title_cut_short_keeps_nothing_off_past_its_group() {
     // two boxes of the same row joined by a line with words: the words go
     // over the line, as close as they are, outside the group.
     let nodes = [
-        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 900.0 },
-        InNode { parent: Some(0), group: false, w: 100.0, h: 30.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 30.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 30.0, title: 0.0 },
+        container(None, 80.0, 900.0),
+        InNode { parent: Some(0), w: 100.0, h: 30.0, header: None },
+        InNode { parent: None, w: 100.0, h: 30.0, header: None },
+        InNode { parent: None, w: 100.0, h: 30.0, header: None },
     ];
     let mut edges = [line(1, 2), line(2, 3)];
     edges[1].label_w = 40.0;
@@ -203,12 +208,12 @@ fn room_for_words_out_of_a_group_leaves_the_group_in_line() {
     // the room for the words is past the group's border, which the wider
     // box sets, and the chain stays in line.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 },
-        InNode { parent: Some(2), group: false, w: 200.0, h: 60.0, title: 0.0 },
-        InNode { parent: Some(2), group: false, w: 120.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 80.0, 80.0),
+        InNode { parent: Some(2), w: 200.0, h: 60.0, header: None },
+        InNode { parent: Some(2), w: 120.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
     ];
     let mut edges = vec![line(0, 3), line(1, 3), line(3, 4), line(1, 5), line(4, 5)];
     edges[4].label_w = 70.0;
@@ -247,7 +252,7 @@ fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
     // Where the layout keeps a group's title, turned the way lines run, is
     // where it is drawn: at the group's top left, 16 in and as tall as the
     // room kept for it, and to 8 past the words.
-    let nodes = [InNode { parent: None, group: true, w: 200.0, h: 0.0, title: 200.0 }];
+    let nodes = [container(None, 200.0, 200.0)];
     for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
     {
         let (mut g, _) = Graph::build(&nodes, &[], direction, None, None);
@@ -270,9 +275,9 @@ fn a_line_along_a_row_goes_round_under_where_its_words_would_be_on_a_title() {
     // the row kept for the words is between the title and the boxes, and
     // the line can go straight.
     let nodes = [
-        InNode { parent: None, group: true, w: 200.0, h: 0.0, title: 500.0 },
-        InNode { parent: Some(0), group: false, w: 200.0, h: 30.0, title: 0.0 },
-        InNode { parent: Some(0), group: false, w: 100.0, h: 30.0, title: 0.0 },
+        container(None, 200.0, 500.0),
+        InNode { parent: Some(0), w: 200.0, h: 30.0, header: None },
+        InNode { parent: Some(0), w: 100.0, h: 30.0, header: None },
     ];
     let mut edges = [line(1, 2)];
     edges[0].label_w = 60.0;
@@ -308,8 +313,8 @@ fn lines_along_a_row_between_the_same_boxes_run_side_by_side() {
 #[test]
 fn a_line_along_a_row_between_boxes_hardly_side_by_side_goes_round_under() {
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 20.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 20.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
     ];
     let out = ranked(&nodes, &[line(0, 1)], Rank::Same, &[0, 1]);
     assert!(out.edges[0].points.len() > 2, "{:?}", out.edges[0].points);
@@ -334,11 +339,11 @@ fn a_line_along_a_row_out_of_one_group_into_another_has_room_for_its_words() {
     // Out of two groups, one inside the other, and into a third: its words
     // between the borders, clear of all three.
     let nodes = [
-        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 },
-        InNode { parent: Some(0), group: true, w: 80.0, h: 0.0, title: 80.0 },
-        InNode { parent: Some(1), group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 },
-        InNode { parent: Some(3), group: false, w: 100.0, h: 60.0, title: 0.0 },
+        container(None, 80.0, 80.0),
+        container(Some(0), 80.0, 80.0),
+        InNode { parent: Some(1), w: 100.0, h: 60.0, header: None },
+        container(None, 80.0, 80.0),
+        InNode { parent: Some(3), w: 100.0, h: 60.0, header: None },
     ];
     let mut edges = [line(2, 4)];
     edges[0].label_w = 90.0;
@@ -419,7 +424,7 @@ fn rank_keeps_groups_whole_and_ignores_what_it_cannot_use() {
     let mut nodes = grouped();
     let count = nodes.len();
     nodes.extend(boxes(2));
-    let members: Vec<usize> = (0..count).filter(|&i| !nodes[i].group).collect();
+    let members: Vec<usize> = (0..count).filter(|&i| nodes[i].header.is_none()).collect();
     let edges = [line(members[0], count), line(count, count + 1)];
     let out = ranked(&nodes, &edges, Rank::Same, &[members[0], count + 1, 1, 1]);
     let n = &out.nodes;
@@ -431,7 +436,7 @@ fn rank_keeps_groups_whole_and_ignores_what_it_cannot_use() {
     }
     // A rank naming only a group, or nothing, changes nothing.
     let plain = layout(&nodes, &edges, Direction::TopBottom);
-    let group = (0..count).find(|&i| nodes[i].group).unwrap();
+    let group = (0..count).find(|&i| nodes[i].header.is_some()).unwrap();
     for named in [vec![group], vec![]] {
         let out = ranked(&nodes, &edges, Rank::Same, &named);
         assert_eq!(out.nodes, plain.nodes);
@@ -465,9 +470,9 @@ fn a_line_into_a_group_keeps_off_its_title() {
     // them meets it past the end of the group's title, not through it.
     // A title is at the top of its group, whichever way lines run.
     let nodes = [
-        InNode { parent: None, group: false, w: 200.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 160.0, h: 0.0, title: 160.0 },
-        InNode { parent: Some(1), group: false, w: 200.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 200.0, h: 60.0, header: None },
+        container(None, 160.0, 160.0),
+        InNode { parent: Some(1), w: 200.0, h: 60.0, header: None },
     ];
     for (direction, edge) in [(Direction::TopBottom, line(0, 2)), (Direction::BottomTop, line(2, 0))] {
         let out = layout(&nodes, &[edge], direction);
@@ -490,12 +495,12 @@ fn lines_into_a_box_under_titles_keep_apart_and_off_them() {
     // middle of the box: each line comes in past both titles, straight
     // down through them, and apart from the others.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 340.0, h: 0.0, title: 340.0 },
-        InNode { parent: Some(3), group: true, w: 220.0, h: 0.0, title: 220.0 },
-        InNode { parent: Some(4), group: false, w: 420.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 340.0, 340.0),
+        container(Some(3), 220.0, 220.0),
+        InNode { parent: Some(4), w: 420.0, h: 60.0, header: None },
     ];
     // Listed in another order than the boxes they come from will be in.
     let sources = [2, 0, 1];
@@ -537,11 +542,11 @@ fn lines_into_a_box_under_a_short_title_fan_out_as_ever() {
     // The title ends before the box's lines begin: they stay where they
     // would be, all on the box.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 },
-        InNode { parent: Some(2), group: false, w: 200.0, h: 60.0, title: 0.0 },
-        InNode { parent: Some(2), group: false, w: 300.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 80.0, 80.0),
+        InNode { parent: Some(2), w: 200.0, h: 60.0, header: None },
+        InNode { parent: Some(2), w: 300.0, h: 60.0, header: None },
     ];
     let edges = [line(0, 4), line(1, 4), line(0, 3)];
     let ranks = [InRank { rank: Rank::Same, nodes: vec![3, 4] }];
@@ -560,11 +565,11 @@ fn a_line_along_a_row_under_a_title_starts_apart_from_the_fan() {
     // with a line out past the title and one along its row that has to go
     // round the box between: the two leave the box at different places.
     let nodes = [
-        InNode { parent: None, group: true, w: 200.0, h: 0.0, title: 200.0 },
-        InNode { parent: Some(0), group: false, w: 300.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
+        container(None, 200.0, 200.0),
+        InNode { parent: Some(0), w: 300.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
     ];
     // The line along the row out of the wide box, or into it.
     for along in [line(1, 3), line(3, 1)] {
@@ -584,11 +589,11 @@ fn a_line_into_a_box_shorter_than_its_row_keeps_off_the_title() {
     // A short box beside a tall one, just under their group's title: the
     // short one is under the title as much as the tall one.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 300.0, h: 0.0, title: 300.0 },
-        InNode { parent: Some(2), group: false, w: 400.0, h: 40.0, title: 0.0 },
-        InNode { parent: Some(2), group: false, w: 100.0, h: 140.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 300.0, 300.0),
+        InNode { parent: Some(2), w: 400.0, h: 40.0, header: None },
+        InNode { parent: Some(2), w: 100.0, h: 140.0, header: None },
     ];
     let edges = [line(0, 3), line(1, 3)];
     let ranks = [InRank { rank: Rank::Same, nodes: vec![3, 4] }];
@@ -612,9 +617,9 @@ fn one_line_into_a_box_under_a_title_with_little_room_past_it_keeps_off_it() {
     // The title reaches almost to the end of the box: one line has room
     // past it, however little.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 314.0, h: 0.0, title: 314.0 },
-        InNode { parent: Some(1), group: false, w: 320.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 314.0, 314.0),
+        InNode { parent: Some(1), w: 320.0, h: 60.0, header: None },
     ];
     let out = layout(&nodes, &[line(0, 2)], Direction::TopBottom);
     let group = &out.nodes[1];
@@ -637,9 +642,9 @@ fn a_line_into_a_box_a_title_reaches_past_stays_on_the_box() {
     // the title on the box, and the line comes in where it would without
     // one, on the box.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 600.0, h: 0.0, title: 600.0 },
-        InNode { parent: Some(1), group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 600.0, 600.0),
+        InNode { parent: Some(1), w: 100.0, h: 60.0, header: None },
     ];
     let out = layout(&nodes, &[line(0, 2)], Direction::TopBottom);
     let (target, pts) = (&out.nodes[2], &out.edges[0].points);
@@ -652,9 +657,9 @@ fn lines_into_a_box_under_a_title_with_little_room_past_it_keep_apart() {
     // Past the title there is room for the lines, but not apart: they come
     // in where they would without a title.
     let mut nodes: Vec<InNode> =
-        (0..4).map(|_| InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 }).collect();
-    nodes.push(InNode { parent: None, group: true, w: 300.0, h: 0.0, title: 300.0 });
-    nodes.push(InNode { parent: Some(4), group: false, w: 320.0, h: 60.0, title: 0.0 });
+        (0..4).map(|_| InNode { parent: None, w: 100.0, h: 60.0, header: None }).collect();
+    nodes.push(container(None, 300.0, 300.0));
+    nodes.push(InNode { parent: Some(4), w: 320.0, h: 60.0, header: None });
     let edges: Vec<InEdge> = (0..4).map(|from| line(from, 5)).collect();
     let out = layout(&nodes, &edges, Direction::TopBottom);
     let mut ends: Vec<f64> = out.edges.iter().map(|r| r.points[r.points.len() - 1].0).collect();
@@ -668,12 +673,12 @@ fn the_words_of_a_line_to_a_group_are_where_it_is_drawn() {
     // group reaches above where the line comes in, and the line stops at
     // its border. Its words are beside it, outside the group.
     let nodes = [
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: None, group: true, w: 120.0, h: 0.0, title: 120.0 },
-        InNode { parent: Some(3), group: false, w: 100.0, h: 60.0, title: 0.0 },
-        InNode { parent: Some(3), group: false, w: 100.0, h: 60.0, title: 0.0 },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        InNode { parent: None, w: 100.0, h: 60.0, header: None },
+        container(None, 120.0, 120.0),
+        InNode { parent: Some(3), w: 100.0, h: 60.0, header: None },
+        InNode { parent: Some(3), w: 100.0, h: 60.0, header: None },
     ];
     let mut edges = [line(0, 1), line(1, 2), line(2, 3), line(4, 5)];
     edges[2].label_w = 60.0;
@@ -687,8 +692,8 @@ fn the_words_of_a_line_to_a_group_are_where_it_is_drawn() {
 
 /// 0 outside; group 1 holding 2 and 3; group 4 holding 5; 6 outside.
 fn grouped() -> Vec<InNode> {
-    let leaf = |parent| InNode { parent, group: false, w: 100.0, h: 60.0, title: 0.0 };
-    let group = |parent| InNode { parent, group: true, w: 120.0, h: 0.0, title: 120.0 };
+    let leaf = |parent| InNode { parent, w: 100.0, h: 60.0, header: None };
+    let group = |parent| container(parent, 120.0, 120.0);
     vec![leaf(None), group(None), leaf(Some(1)), leaf(Some(1)), group(None), leaf(Some(4)), leaf(None)]
 }
 
@@ -747,16 +752,14 @@ fn nothing_at_all_and_nothing_connected() {
 #[test]
 fn many_boxes_do_not_overlap() {
     // A fixed tangle: 24 boxes in 4 groups, lines by arithmetic.
-    let mut nodes: Vec<InNode> =
-        (0..4).map(|_| InNode { parent: None, group: true, w: 80.0, h: 0.0, title: 80.0 }).collect();
+    let mut nodes: Vec<InNode> = (0..4).map(|_| container(None, 80.0, 80.0)).collect();
     for i in 0..24 {
         let parent = if i % 5 == 0 { None } else { Some(i % 4) };
         nodes.push(InNode {
             parent,
-            group: false,
+            header: None,
             w: 90.0 + (i * 7 % 40) as f64,
             h: 50.0 + (i * 3 % 30) as f64,
-            title: 0.0,
         });
     }
     let mut edges = Vec::new();
