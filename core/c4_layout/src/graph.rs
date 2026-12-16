@@ -1082,22 +1082,33 @@ impl Graph {
                     cons.push((pair[0], pair[1], a.wr + (sep(a.kind) + sep(b.kind)) / 2.0 + b.wl));
                     continue;
                 }
-                let shared = self.common(a.cluster, b.cluster);
-                let (left, reach_l) = if a.cluster == shared {
-                    (pair[0], a.wr)
-                } else {
-                    (right_of(self.child_toward(shared, a.cluster)), 0.0)
-                };
-                let (right, reach_r) = if b.cluster == shared {
-                    (pair[1], b.wl)
-                } else {
-                    (left_of(self.child_toward(shared, b.cluster)), 0.0)
-                };
+                let ((left, reach_l), (right, reach_r)) = self.facing(pair[0], pair[1]);
                 cons.push((left, right, reach_l + GROUP_SEP + reach_r));
             }
         }
         self.room_for_words(&mut cons);
         cons
+    }
+
+    /// What faces what across the room between `a` and, to its right,
+    /// `b` along a row, and how far each reaches into it from its place:
+    /// a box itself where it is in the group both are in, or else the
+    /// border of the outermost group it is in and the other is not.
+    fn facing(&self, a: usize, b: usize) -> ((usize, f64), (usize, f64)) {
+        let n = self.nodes.len();
+        let (ca, cb) = (self.nodes[a].cluster, self.nodes[b].cluster);
+        let shared = self.common(ca, cb);
+        let left = if ca == shared {
+            (a, self.nodes[a].wr)
+        } else {
+            (right_border(n, self.child_toward(shared, ca)), 0.0)
+        };
+        let right = if cb == shared {
+            (b, self.nodes[b].wl)
+        } else {
+            (left_border(n, self.child_toward(shared, cb)), 0.0)
+        };
+        (left, right)
     }
 
     /// A line with words along a row, between two boxes with no box
@@ -1116,25 +1127,10 @@ impl Graph {
             };
             let (l, r) = if i < j { (i, j) } else { (j, i) };
             if row[l + 1..r].iter().all(|&v| self.nodes[v].kind != Kind::Real) {
-                // The words go between the borders the line crosses: room
-                // from the outermost border it leaves (or the box, where it
-                // leaves none) to the outermost it enters (or the box). The
+                // The words go between the borders the line crosses. The
                 // boxes themselves stay where the rest of their groups put
                 // them.
-                let (a, b) = (row[l], row[r]);
-                let (ca, cb) = (self.nodes[a].cluster, self.nodes[b].cluster);
-                let shared = self.common(ca, cb);
-                let n = self.nodes.len();
-                let (left, reach_l) = if ca == shared {
-                    (a, self.nodes[a].wr)
-                } else {
-                    (right_border(n, self.child_toward(shared, ca)), 0.0)
-                };
-                let (right, reach_r) = if cb == shared {
-                    (b, self.nodes[b].wl)
-                } else {
-                    (left_border(n, self.child_toward(shared, cb)), 0.0)
-                };
+                let ((left, reach_l), (right, reach_r)) = self.facing(row[l], row[r]);
                 cons.push((left, right, reach_l + self.nodes[m].wr + reach_r));
             }
         }

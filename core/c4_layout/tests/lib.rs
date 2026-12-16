@@ -819,3 +819,52 @@ fn a_view_beside_what_it_was_marks_what_differs() {
     let plain = serde_json::to_value(layout(&now.compute_view("index").unwrap(), &now.colors)).unwrap();
     assert!(plain["nodes"][0].get("mark").is_none() && plain["edges"][0].get("mark").is_none());
 }
+
+/// Each model in `examples`, as its sources.
+const EXAMPLES: [(&str, &str); 4] = [
+    ("bigbank.c4", include_str!("../../../examples/bigbank.c4")),
+    ("shop.c4", include_str!("../../../examples/shop.c4")),
+    ("delivery.c4", include_str!("../../../examples/delivery/delivery.c4")),
+    ("library.c4", include_str!("../../../examples/library/library.c4")),
+];
+
+#[test]
+fn no_line_in_the_examples_runs_through_a_group_title() {
+    // A line may go into a group, but round its title, however far the
+    // title is from the row the line goes into.
+    let mut through = Vec::new();
+    for (name, text) in EXAMPLES {
+        let ws = load(&[Source { name: name.into(), text: text.into() }]);
+        for view in &ws.model.views {
+            let Some(computed) = ws.model.compute_view(&view.id) else { continue };
+            let d = layout(&computed, &ws.model.colors);
+            let titles: Vec<(f64, f64, f64, f64)> = d
+                .nodes
+                .iter()
+                .flat_map(|n| &n.labels)
+                .filter(|l| l.role == TextRole::GroupTitle)
+                .map(|l| (l.x, l.y - l.size, l.x + text::width(&l.text, l.size, l.bold), l.y + 0.3 * l.size))
+                .collect();
+            for edge in &d.edges {
+                // The path is a start and then three points for each curve.
+                let at = |p: &[Point], t: f64| {
+                    let u = 1.0 - t;
+                    let w = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+                    (0..4).fold((0.0, 0.0), |s, i| (s.0 + w[i] * p[i].x, s.1 + w[i] * p[i].y))
+                };
+                let hits = |&(l, t, r, b): &(f64, f64, f64, f64)| {
+                    (0..edge.path.len().saturating_sub(1) / 3).any(|k| {
+                        let curve = &edge.path[3 * k..3 * k + 4];
+                        (0..=20)
+                            .map(|i| at(curve, f64::from(i) / 20.0))
+                            .any(|(x, y)| l < x && x < r && t < y && y < b)
+                    })
+                };
+                if titles.iter().any(hits) {
+                    through.push(format!("{} {}", view.id, edge.id));
+                }
+            }
+        }
+    }
+    assert!(through.is_empty(), "{through:?}");
+}

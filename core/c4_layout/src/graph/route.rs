@@ -81,6 +81,8 @@ struct Router<'a> {
     boxes: Vec<(Bounds, usize)>,
     /// The same of each group.
     groups: Vec<Bounds>,
+    /// Where each group's title is, and the group.
+    titles: Vec<(Bounds, usize)>,
     /// Every line as it now stands.
     lines: Vec<Vec<(f64, f64)>>,
     /// How much further each node reaches to the side for its loops.
@@ -108,16 +110,29 @@ impl<'a> Router<'a> {
             }
         }
         let groups: Vec<Bounds> = g.clusters.iter().map(|c| c.bounds().grown(CLEAR_GROUP)).collect();
-        Router { g, turn, boxes, groups, lines, room, along }
+        let titles: Vec<(Bounds, usize)> = (1..g.clusters.len())
+            .map(|c| (g.title_band(c, turn), c))
+            .filter(|(t, _)| t.right > t.left && t.bottom > t.top)
+            .collect();
+        Router { g, turn, boxes, groups, titles, lines, room, along }
+    }
+
+    /// Whether a line between `a` and `b` stops at the border of group
+    /// `c`, one end being the group itself: what it would cross of the
+    /// group's title is past its end, and not drawn.
+    fn stops_at(&self, c: usize, a: usize, b: usize) -> bool {
+        [a, b].iter().any(|&n| self.g.nodes[n].kind != Kind::Real && self.g.nodes[n].cluster == c)
     }
 
     /// Whether the straight line from `p` to `q` keeps clear of every box
-    /// and its words (but those of `a`, `b` and `but`), and out of every
-    /// group neither `a` nor `b` is in.
+    /// and its words (but those of `a`, `b` and `but`), of every group's
+    /// title (but that of a group it stops at), and out of every group
+    /// neither `a` nor `b` is in.
     fn clear(&self, p: (f64, f64), q: (f64, f64), a: usize, b: usize, but: usize) -> bool {
         let g = self.g;
         let (ca, cb) = (g.nodes[a].cluster, g.nodes[b].cluster);
         self.boxes.iter().all(|&(r, n)| n == a || n == b || n == but || !crosses(p, q, r))
+            && self.titles.iter().all(|&(t, c)| self.stops_at(c, a, b) || !crosses(p, q, t))
             && (1..g.clusters.len())
                 .all(|c| g.around(c, ca) || g.around(c, cb) || !crosses(p, q, self.groups[c]))
     }
@@ -131,9 +146,9 @@ impl<'a> Router<'a> {
         self.boxes.iter().all(|&(r, n)| but.contains(&n) || !place.overlaps(r))
             && (1..g.clusters.len()).all(|c| {
                 let border = g.clusters[c].bounds();
-                (!place.overlaps(border.grown(4.0)) || place.within(border.grown(-4.0)))
-                    && !place.overlaps(g.title_band(c, self.turn))
+                !place.overlaps(border.grown(4.0)) || place.within(border.grown(-4.0))
             })
+            && self.titles.iter().all(|&(t, _)| !place.overlaps(t))
             && self
                 .lines
                 .iter()
@@ -170,9 +185,7 @@ impl<'a> Router<'a> {
         // Clear of every box and group, and of every group's title, even
         // one it goes into: before turning to run left or right, a row
         // crosses the titled side of a group.
-        if !self.clear(p, q, a, b, words.unwrap_or(usize::MAX))
-            || (1..g.clusters.len()).any(|c| crosses(p, q, g.title_band(c, self.turn)))
-        {
+        if !self.clear(p, q, a, b, words.unwrap_or(usize::MAX)) {
             return None;
         }
         let Some(m) = words else {
@@ -245,9 +258,101 @@ impl<'a> Router<'a> {
         straight
     }
 
+    /// Where a stretch of a line would cross a group's title, round the
+    /// title instead: by one of its corners or along one of its sides,
+    /// whichever is shortest of those clear of everything else, or of
+    /// those clear of the title alone where none is. The corners it keeps,
+    /// and those beside its words, stay the same ones.
+    fn around_titles(
+        &self,
+        pts: &mut Vec<(f64, f64)>,
+        kept: &mut [usize],
+        words: &mut Option<(usize, Vec<usize>)>,
+        a: usize,
+        b: usize,
+    ) {
+        let but = words.as_ref().map_or(usize::MAX, |w| w.0);
+        let mut i = 0;
+        // Bounded, so that no line is sent round titles for ever.
+        let mut left = pts.len() * self.titles.len();
+        while i + 1 < pts.len() && left > 0 {
+            left -= 1;
+            let (p, q) = (pts[i], pts[i + 1]);
+            // Touching a title is not crossing it: a line may end on the
+            // edge of one, where its row begins.
+            let title =
+                self.titles.iter().find(|&&(t, c)| !self.stops_at(c, a, b) && crosses(p, q, t.grown(-1.0)));
+            let Some(&(t, _)) = title else {
+                i += 1;
+                continue;
+            };
+            let Some(way) = self.round(p, q, t, a, b, but) else {
+                i += 1;
+                continue;
+            };
+            let added = way.len();
+            pts.splice(i + 1..i + 1, way);
+            let shift = |k: &mut usize| {
+                if *k > i {
+                    *k += added;
+                }
+            };
+            kept.iter_mut().for_each(shift);
+            if let Some((_, corners)) = words {
+                corners.iter_mut().for_each(shift);
+            }
+        }
+    }
+
+    /// The shortest way from `p` to `q` round the title `t`, by its
+    /// corners: those of the ways clear of everything else if any is, of
+    /// those clear of the title alone if not.
+    fn round(
+        &self,
+        p: (f64, f64),
+        q: (f64, f64),
+        t: Bounds,
+        a: usize,
+        b: usize,
+        but: usize,
+    ) -> Option<Vec<(f64, f64)>> {
+        let o = t.grown(CLEAR_GROUP);
+        let (tl, tr, bl, br) = ((o.left, o.top), (o.right, o.top), (o.left, o.bottom), (o.right, o.bottom));
+        let ways: [&[(f64, f64)]; 12] = [
+            &[tl],
+            &[tr],
+            &[bl],
+            &[br],
+            &[tl, bl],
+            &[bl, tl],
+            &[tr, br],
+            &[br, tr],
+            &[tl, tr],
+            &[tr, tl],
+            &[bl, br],
+            &[br, bl],
+        ];
+        let legs = |way: &[(f64, f64)]| {
+            let mut all = vec![p];
+            all.extend_from_slice(way);
+            all.push(q);
+            all
+        };
+        ways.iter()
+            .map(|way| legs(way))
+            .filter(|all| all.windows(2).all(|w| !crosses(w[0], w[1], t.grown(-1.0))))
+            .map(|all| {
+                let blocked = !all.windows(2).all(|w| self.clear(w[0], w[1], a, b, but));
+                let length: f64 = all.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+                (blocked, length, all)
+            })
+            .min_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)))
+            .map(|(_, _, all)| all[1..all.len() - 1].to_vec())
+    }
+
     /// The line as it is drawn, and the input edge it draws.
     fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
-        let Draft { input, a, b, flat, reversed, mut pts, mut kept, words, mut label } = draft;
+        let Draft { input, a, b, flat, reversed, mut pts, mut kept, mut words, mut label } = draft;
         // Between two boxes of one row: straight across where it can,
         // round under them where it cannot.
         //
@@ -255,6 +360,9 @@ impl<'a> Router<'a> {
         // placeholders. Between two corners it keeps it goes as straight as
         // it can without coming near a box or its words, or into a group
         // neither of its ends is in.
+        if !flat {
+            self.around_titles(&mut pts, &mut kept, &mut words, a, b);
+        }
         let across = if flat { self.across(at, input, a, b, words.as_ref().map(|w| w.0)) } else { None };
         if let Some(Across { pts: straight, words: placed }) = across {
             pts = straight;
