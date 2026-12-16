@@ -43,9 +43,18 @@ fn waypoints(rect: Bounds, p: Point, q: Point, points: &mut Vec<Point>) {
     }
 }
 
-/// Dijkstra over a small set of visible corners. A bend costs about one
-/// port stub and a crossing costs a row gap. Ties keep the first path.
-/// No route is preferable to going through an obstacle.
+/// Shared by whole routes and the local detour search. Each extra
+/// stretch costs a port stub and each crossing costs a row gap.
+pub(super) fn leg(a: Point, b: Point) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() + super::STUB
+}
+
+pub(super) fn penalty(crossings: usize) -> f64 {
+    super::RANK_SEP * crossings as f64
+}
+
+/// Dijkstra over a small set of visible corners. Ties keep the first
+/// path. No route is preferable to going through an obstacle.
 pub(super) fn detour(
     p: Point,
     q: Point,
@@ -79,10 +88,9 @@ pub(super) fn detour(
             if done[j] {
                 continue;
             }
-            let length = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-            let cost = distance[i] + length + super::STUB;
+            let cost = distance[i] + leg(a, b);
             if cost < distance[j] && !obstacles.iter().any(|&r| enters(a, b, r)) {
-                let score = cost + super::RANK_SEP * crossings(a, b) as f64;
+                let score = cost + penalty(crossings(a, b));
                 if score < distance[j] {
                     distance[j] = score;
                     previous[j] = i;

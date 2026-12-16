@@ -96,11 +96,20 @@ struct Placement {
 }
 
 impl Placement {
-    fn beside(node: &super::Node, x: f64) -> Self {
+    /// Leave two pixels on the side where the line runs.
+    fn right(node: &super::Node, x: f64) -> Self {
         let right = x + node.wr;
         Self {
             text: Bounds { left: x + LABEL_GAP, right: right - LABEL_GAP, ..node.bounds() },
             reserved: Bounds { left: x + 2.0, right, ..node.bounds() },
+        }
+    }
+
+    fn left(node: &super::Node, x: f64) -> Self {
+        let left = x - node.wr;
+        Self {
+            text: Bounds { left: left + LABEL_GAP, right: x - LABEL_GAP, ..node.bounds() },
+            reserved: Bounds { left, right: x - 2.0, ..node.bounds() },
         }
     }
 }
@@ -137,6 +146,8 @@ struct Router<'a> {
     boxes: Vec<(Bounds, usize)>,
     /// In cluster order, excluding the root.
     groups: Vec<Group>,
+    /// A label switching sides must stay inside the drawing.
+    span: Interval,
     /// Every line as it now stands.
     lines: Vec<Vec<(f64, f64)>>,
     /// How much further each node reaches to the side for its loops.
@@ -159,12 +170,18 @@ impl<'a> Router<'a> {
             match n.kind {
                 Kind::Real => boxes.push((n.bounds().grown(CLEAR_BOX), i)),
                 // The words of a line, beside it.
-                Kind::Label => boxes.push((Placement::beside(n, n.x).reserved, i)),
+                Kind::Label => boxes.push((Placement::right(n, n.x).reserved, i)),
                 _ => {}
             }
         }
+        let mut span = Interval { lo: f64::INFINITY, hi: f64::NEG_INFINITY };
+        let nodes = g.nodes.iter().filter(|n| n.kind == Kind::Real).map(|n| n.bounds());
+        for r in nodes.chain(g.clusters.iter().skip(1).map(|c| c.bounds())) {
+            span.lo = span.lo.min(r.left);
+            span.hi = span.hi.max(r.right);
+        }
         let groups = (1..g.clusters.len()).map(|c| Group::new(g, c, turn)).collect();
-        Router { g, turn, boxes, groups, lines, room, along }
+        Router { g, turn, boxes, groups, span, lines, room, along }
     }
 
     /// All solid regions for this line, in the same coordinates as its
@@ -306,17 +323,37 @@ impl<'a> Router<'a> {
                 Some(m) => Some(place(m, y)?),
                 None => None,
             };
-            Some((self.crossings(at, p, q), Candidate { pts: vec![p, q], label }))
+            Some(Candidate { pts: vec![p, q], label })
         };
-        match candidate(lane) {
-            Some((0, route)) => Some(route),
-            center if count > 1 => center.map(|(_, route)| route),
-            center => center
-                .into_iter()
-                .chain([-APART, APART].into_iter().filter_map(candidate))
-                .min_by_key(|c| c.0)
-                .map(|(_, route)| route),
+        let offsets = [lane, -APART, APART].into_iter().take(if count == 1 { 3 } else { 1 });
+        let mut routes = offsets.filter_map(candidate);
+        Some(self.best(at, routes.next()?, routes))
+    }
+
+    /// Keep the first route on ties. A crossing-free straight line
+    /// cannot be improved by trying other ports on the same faces.
+    fn best(&self, at: usize, mut best: Candidate, rest: impl IntoIterator<Item = Candidate>) -> Candidate {
+        let score = |route: &Candidate| {
+            route
+                .pts
+                .windows(2)
+                .map(|p| path::leg(p[0], p[1]) + path::penalty(self.crossings(at, p[0], p[1])))
+                .sum::<f64>()
+        };
+        let mut cost = score(&best);
+        if let [a, b] = best.pts.as_slice()
+            && cost == path::leg(*a, *b)
+        {
+            return best;
         }
+        for route in rest {
+            let next = score(&route);
+            if next < cost {
+                best = route;
+                cost = next;
+            }
+        }
+        best
     }
 
     /// Between two corners it keeps a line goes as straight as it can
@@ -335,45 +372,72 @@ impl<'a> Router<'a> {
         straight
     }
 
-    /// Keep the original label fixed unless a clear shortcut can carry it.
-    fn shortcut(&self, at: usize, d: &Draft) -> Option<Candidate> {
-        let own = d.words.as_ref().map(|w| w.0);
-        if d.flat {
-            return self.across(at, d, own);
-        }
-        let m = own?;
+    /// Keep the label beside the full stretch of line that passes it.
+    /// Try the original side first. Only switch sides inside the drawing.
+    fn movable(&self, at: usize, d: &Draft, m: usize) -> Option<Candidate> {
         let node = &self.g.nodes[m];
-        let pts = self.straighten(d, own);
-        let Bounds { top, bottom, .. } = node.bounds();
-        let label = Placement::beside(node, x_at(&pts, top).max(x_at(&pts, bottom)));
-        self.fits(at, &[m], label.reserved).then_some(Candidate { pts, label: Some(label) })
+        let pts = self.straighten(d, Some(m));
+        let span = extent(&pts, node.bounds())?;
+        let right = Placement::right(node, span.hi);
+        let left = Placement::left(node, span.lo);
+        let label = if self.fits(at, &[m], right.reserved) {
+            right
+        } else if left.text.left >= self.span.lo && self.fits(at, &[m], left.reserved) {
+            left
+        } else {
+            return None;
+        };
+        Some(Candidate { pts, label: Some(label) })
     }
 
-    /// The line as it is drawn, and the input edge it draws.
-    fn settle(&mut self, at: usize, mut draft: Draft) -> (usize, Route) {
-        let Draft { input, a, b, flat, reversed, .. } = draft;
-        let mut label = draft.words.as_ref().map(|&(m, _)| {
-            let n = &self.g.nodes[m];
-            Placement::beside(n, n.x).text
-        });
-        let mut pts = if let Some(candidate) = self.shortcut(at, &draft) {
-            if let (Some((m, _)), Some(place)) = (draft.words, candidate.label) {
-                label = Some(place.text);
-                if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| *n == m) {
-                    entry.0 = place.reserved;
-                }
-            }
-            candidate.pts
-        } else if flat {
-            draft.pts
-        } else {
-            if let Some((_, corners)) = draft.words.take() {
-                draft.kept.extend(corners);
-                draft.kept.sort_unstable();
-            }
-            self.straighten(&draft, None)
+    /// Compare a moving label with the original placeholder. If both
+    /// paths need a detour, keep the preferred side for the repair pass.
+    fn choose(&self, at: usize, mut d: Draft) -> Candidate {
+        let own = d.words.as_ref().map(|w| w.0);
+        let label = own.map(|m| Placement::right(&self.g.nodes[m], self.g.nodes[m].x));
+        if d.flat {
+            return self.across(at, &d, own).unwrap_or(Candidate { pts: d.pts, label });
+        }
+        let Some((m, corners)) = d.words.take() else {
+            return Candidate { pts: self.straighten(&d, None), label };
         };
-        let label = label.map(|r| self.turn.rect(r));
+        let moving = self.movable(at, &d, m);
+        d.kept.extend(corners);
+        d.kept.sort_unstable();
+        let fixed = Candidate { pts: self.straighten(&d, None), label };
+        let Some(free) = moving else { return fixed };
+        let clear = |route: &Candidate| {
+            route.pts.windows(2).all(|w| {
+                !self
+                    .obstacles(d.a, d.b, own)
+                    .chain(route.label.iter().map(|p| p.reserved))
+                    .any(|r| enters(w[0], w[1], r))
+            })
+        };
+        let Some(original) = &fixed.label else { return fixed };
+        if free.pts == fixed.pts || !self.fits(at, &[m], original.reserved) || !clear(&fixed) {
+            return free;
+        }
+        if !clear(&free) {
+            return fixed;
+        }
+        if original.text.right > self.span.hi {
+            return free;
+        }
+        self.best(at, free, [fixed])
+    }
+
+    /// Commit only the winning label before routing the next line.
+    fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
+        let Draft { input, a, b, flat, reversed, .. } = draft;
+        let own = draft.words.as_ref().map(|w| w.0);
+        let Candidate { mut pts, label } = self.choose(at, draft);
+        let label = label.map(|place| {
+            if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| Some(*n) == own) {
+                entry.0 = place.reserved;
+            }
+            self.turn.rect(place.text)
+        });
         if let Some(safe) = self.avoid(&pts, a, b, at) {
             pts = rounded(&safe, STUB / 2.0);
         } else if !flat {
@@ -748,16 +812,21 @@ fn rounded(pts: &[Point], radius: f64) -> Vec<Point> {
     out
 }
 
-/// Where a path that only goes down is, across, when it is `y` down.
-fn x_at(pts: &[(f64, f64)], y: f64) -> f64 {
-    for pair in pts.windows(2) {
-        let (p, q) = (pair[0], pair[1]);
-        if y <= q.1 {
-            let t = if q.1 - p.1 > 1e-9 { ((y - p.1) / (q.1 - p.1)).clamp(0.0, 1.0) } else { 0.0 };
-            return p.0 + (q.0 - p.0) * t;
+/// Horizontal extent of a downward path throughout the label's height,
+/// including bends between its top and bottom.
+fn extent(pts: &[Point], band: Bounds) -> Option<Interval> {
+    let mut span = Interval { lo: f64::INFINITY, hi: f64::NEG_INFINITY };
+    for p in pts.windows(2) {
+        let ((x, y), (u, v)) = (p[0], p[1]);
+        if v < band.top || y > band.bottom {
+            continue;
         }
+        let at = |h: f64| x + (u - x) * ((h - y) / (v - y)).clamp(0.0, 1.0);
+        let (a, b) = if v > y { (at(band.top), at(band.bottom)) } else { (x, u) };
+        span.lo = span.lo.min(a).min(b);
+        span.hi = span.hi.max(a).max(b);
     }
-    pts.last().map_or(0.0, |p| p.0)
+    Interval::new(span.lo, span.hi)
 }
 
 /// Cuts a path that starts inside `rect` back to where it last leaves it.
