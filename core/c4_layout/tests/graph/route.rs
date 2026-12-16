@@ -111,3 +111,12 @@ fn label_clearance_includes_bends_inside_the_band() {
     let span = extent(&[(0.0, 0.0), (20.0, 10.0), (-10.0, 10.0), (0.0, 20.0)], band).unwrap();
     assert_eq!((span.lo, span.hi), (-10.0, 20.0));
 }
+
+#[test]
+fn a_shortcut_must_not_hide_a_nearly_parallel_return_line() {
+    // Both routes avoid crossings. The shortcut runs within four
+    // pixels of the other line for the entire gap between the stubs.
+    let route = between_rows(100.0, vec![(-4.0, 156.0), (-4.0, 44.0)]);
+    assert!(route.pts.contains(&(35.0, 93.0)));
+    assert_eq!(route.label.unwrap().text.left, 35.0 + LABEL_GAP);
+}

@@ -218,14 +218,13 @@ impl<'a> Router<'a> {
         )
     }
 
-    fn crossings(&self, at: usize, p: Point, q: Point) -> usize {
+    fn penalty(&self, at: usize, p: Point, q: Point) -> f64 {
         self.lines
             .iter()
             .enumerate()
-            .filter(|(i, line)| {
-                *i != at && line.windows(2).any(|pair| path::intersect(p, q, pair[0], pair[1]))
-            })
-            .count()
+            .filter(|(i, _)| *i != at)
+            .map(|(_, line)| path::penalty(p, q, line))
+            .sum()
     }
 
     /// Find a clear alternative only for obstructed spans, after the
@@ -244,7 +243,7 @@ impl<'a> Router<'a> {
                 while j + 1 < pts.len() && blocked(pts[j], pts[j]) {
                     j += 1;
                 }
-                result.extend(path::detour(pts[i], pts[j], &obstacles, |p, q| self.crossings(at, p, q))?);
+                result.extend(path::detour(pts[i], pts[j], &obstacles, |p, q| self.penalty(at, p, q))?);
             }
             result.push(pts[j]);
             i = j;
@@ -330,15 +329,11 @@ impl<'a> Router<'a> {
         Some(self.best(at, routes.next()?, routes))
     }
 
-    /// Keep the first route on ties. A crossing-free straight line
+    /// Keep the first route on ties. A straight line clear of other lines
     /// cannot be improved by trying other ports on the same faces.
     fn best(&self, at: usize, mut best: Candidate, rest: impl IntoIterator<Item = Candidate>) -> Candidate {
         let score = |route: &Candidate| {
-            route
-                .pts
-                .windows(2)
-                .map(|p| path::leg(p[0], p[1]) + path::penalty(self.crossings(at, p[0], p[1])))
-                .sum::<f64>()
+            route.pts.windows(2).map(|p| path::leg(p[0], p[1]) + self.penalty(at, p[0], p[1])).sum::<f64>()
         };
         let mut cost = score(&best);
         if let [a, b] = best.pts.as_slice()
