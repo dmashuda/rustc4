@@ -72,22 +72,27 @@ impl Bounds {
 
 /// Whether the straight line from `p` to `q` touches a rectangle.
 pub(super) fn crosses(p: (f64, f64), q: (f64, f64), r: Bounds) -> bool {
+    clip(p, q, r).is_some()
+}
+
+/// The portion of the segment inside the rectangle, as fractions of its length.
+pub(super) fn clip(p: (f64, f64), q: (f64, f64), r: Bounds) -> Option<Interval> {
     let (dx, dy) = (q.0 - p.0, q.1 - p.1);
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     // For each side: how far along the line it is crossed, going in or out.
     for (d, near, far) in [(dx, r.left - p.0, r.right - p.0), (dy, r.top - p.1, r.bottom - p.1)] {
         if d.abs() < 1e-9 {
             if near > 0.0 || far < 0.0 {
-                return false;
+                return None;
             }
         } else {
             let (a, b) = (near / d, far / d);
             t0 = t0.max(a.min(b));
             t1 = t1.min(a.max(b));
             if t0 > t1 {
-                return false;
+                return None;
             }
         }
     }
-    true
+    Interval::new(t0, t1)
 }

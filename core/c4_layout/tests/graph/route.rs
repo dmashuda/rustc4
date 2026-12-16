@@ -59,3 +59,64 @@ fn blocked_labels_leave_the_original_route_and_placeholder_intact() {
     assert_eq!(route.label.unwrap().y, 83.0);
     assert_eq!(router.boxes, boxes);
 }
+
+/// A direct route down the middle, or a bend through the placeholder.
+fn between_rows(half_width: f64, other: Vec<Point>) -> Candidate {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    let a = g.add(Kind::Real, 0, half_width, half_width, 60.0);
+    let b = g.add(Kind::Real, 0, half_width, half_width, 60.0);
+    g.nodes[b].y = 200.0;
+    let m = g.add(Kind::Label, 0, LABEL_GAP, 40.0 + 2.0 * LABEL_GAP, 14.0);
+    g.nodes[m].x = 35.0;
+    g.nodes[m].y = 100.0;
+    let d = Draft {
+        a,
+        b,
+        input: 0,
+        flat: false,
+        reversed: false,
+        pts: vec![(0.0, 30.0), (0.0, 44.0), (35.0, 93.0), (35.0, 107.0), (0.0, 156.0), (0.0, 170.0)],
+        kept: vec![0, 1, 4, 5],
+        words: Some((m, 2..4)),
+    };
+    let lines = vec![d.pts.clone(), other];
+    Router::new(&g, Turn(Direction::TopBottom), lines, vec![0.0; 3], vec![(0, 1)]).choose(0, d)
+}
+
+#[test]
+fn a_label_can_switch_sides_without_widening_the_drawing() {
+    let other = vec![(20.0, 90.0), (20.0, 110.0)];
+    let wide = between_rows(100.0, other.clone());
+    assert!(wide.pts.iter().all(|p| p.0 == 0.0));
+    let label = wide.label.unwrap();
+    assert_eq!(label.text.right, -LABEL_GAP);
+    assert_eq!(label.text.left, -LABEL_GAP - 40.0);
+    assert_eq!(label.reserved.right, -2.0);
+    let narrow = between_rows(40.0, other);
+    assert_eq!(narrow.label.unwrap().text.left, 35.0 + LABEL_GAP);
+}
+
+#[test]
+fn a_short_bend_can_avoid_a_crossing_between_rows() {
+    let clear = between_rows(100.0, vec![]);
+    assert_eq!(clear.label.unwrap().text.left, LABEL_GAP);
+    let blocked = between_rows(100.0, vec![(-10.0, 70.0), (10.0, 70.0)]);
+    assert_eq!(blocked.label.unwrap().text.left, 35.0 + LABEL_GAP);
+    assert!(blocked.pts.contains(&(35.0, 93.0)));
+}
+
+#[test]
+fn label_clearance_includes_bends_inside_the_band() {
+    let band = Bounds { left: 0.0, right: 40.0, top: 5.0, bottom: 15.0 };
+    let span = extent(&[(0.0, 0.0), (20.0, 10.0), (-10.0, 10.0), (0.0, 20.0)], band).unwrap();
+    assert_eq!((span.lo, span.hi), (-10.0, 20.0));
+}
+
+#[test]
+fn a_shortcut_must_not_hide_a_nearly_parallel_return_line() {
+    // Both routes avoid crossings. The shortcut runs within four
+    // pixels of the other line for the entire gap between the stubs.
+    let route = between_rows(100.0, vec![(-4.0, 156.0), (-4.0, 44.0)]);
+    assert!(route.pts.contains(&(35.0, 93.0)));
+    assert_eq!(route.label.unwrap().text.left, 35.0 + LABEL_GAP);
+}

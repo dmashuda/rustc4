@@ -1,7 +1,7 @@
 //! A local visibility graph for a blocked stretch of line. Only the
 //! rectangles in its way supply corners. Every rectangle can veto a leg.
 
-use super::geometry::{Bounds, crosses};
+use super::geometry::{Bounds, clip, crosses};
 
 pub(super) type Point = (f64, f64);
 
@@ -11,7 +11,7 @@ pub(super) fn enters(p: Point, q: Point, rect: Bounds) -> bool {
 }
 
 /// A proper intersection. Shared ports and tangencies do not count.
-pub(super) fn intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
+fn intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
     let opposite = |p: Point, q: Point, r: Point, s: Point| {
         let side = |v: Point| (q.0 - p.0) * (v.1 - p.1) - (q.1 - p.1) * (v.0 - p.0);
         side(r) * side(s) < 0.0
@@ -43,14 +43,50 @@ fn waypoints(rect: Bounds, p: Point, q: Point, points: &mut Vec<Point>) {
     }
 }
 
-/// Dijkstra over a small set of visible corners. A bend costs about one
-/// port stub and a crossing costs a row gap. Ties keep the first path.
-/// No route is preferable to going through an obstacle.
+/// Shared by whole routes and the local detour search. Each extra
+/// stretch costs a port stub and each crossing costs a row gap.
+pub(super) fn leg(a: Point, b: Point) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() + super::STUB
+}
+
+/// Count a crossing once per line. For close parallel lines, charge
+/// for the distance they run together beyond a shared port stub.
+pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = (dx * dx + dy * dy).sqrt();
+    let crossing = line.windows(2).any(|w| intersect(a, b, w[0], w[1]));
+    let cost = if crossing { super::RANK_SEP } else { 0.0 };
+    if length <= super::STUB {
+        return cost;
+    }
+    // In this frame the leg runs from (0,0) to (length,0).
+    let project = |p: Point| {
+        let (x, y) = (p.0 - a.0, p.1 - a.1);
+        ((x * dx + y * dy) / length, (y * dx - x * dy) / length)
+    };
+    let gap = super::CLEAR_BOX;
+    let strip = Bounds { left: 0.0, right: length, top: -gap, bottom: gap };
+    let mut run = 0.0;
+    for pair in line.windows(2) {
+        let (p, q) = (project(pair[0]), project(pair[1]));
+        let along = (q.0 - p.0).abs();
+        // Ignore lines diverging by more than one pixel in four.
+        if (q.1 - p.1).abs() * 4.0 <= along
+            && let Some(part) = clip(p, q, strip)
+        {
+            run += part.width() * along;
+        }
+    }
+    cost + (run - super::STUB).max(0.0)
+}
+
+/// Dijkstra over a small set of visible corners. Ties keep the first
+/// path. No route is preferable to going through an obstacle.
 pub(super) fn detour(
     p: Point,
     q: Point,
     obstacles: &[Bounds],
-    crossings: impl Fn(Point, Point) -> usize,
+    line_cost: impl Fn(Point, Point) -> f64,
 ) -> Option<Vec<Point>> {
     let mut points = vec![p, q];
     for &r in obstacles {
@@ -79,10 +115,9 @@ pub(super) fn detour(
             if done[j] {
                 continue;
             }
-            let length = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-            let cost = distance[i] + length + super::STUB;
+            let cost = distance[i] + leg(a, b);
             if cost < distance[j] && !obstacles.iter().any(|&r| enters(a, b, r)) {
-                let score = cost + super::RANK_SEP * crossings(a, b) as f64;
+                let score = cost + line_cost(a, b);
                 if score < distance[j] {
                     distance[j] = score;
                     previous[j] = i;
