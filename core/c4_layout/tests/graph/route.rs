@@ -273,3 +273,33 @@ fn alignment_keeps_clear_of_row_labels_and_group_titles() {
     router.align(0, &edge, &mut route, &[]);
     assert_eq!(route.points, [(10.0, 30.0), (10.0, 170.0)]);
 }
+
+#[test]
+fn a_crowded_diagonal_can_slide_but_cannot_pass_another_port() {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    let a = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    let b = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    g.nodes[b].y = 128.0;
+    g.nodes[b].x = 140.0;
+    let edge = Edge {
+        from: a,
+        to: b,
+        input: Some(0),
+        minlen: 1,
+        weight: 1.0,
+        reversed: false,
+        chain: Chain::Between(vec![]),
+    };
+    let mut line = stroke::rounded(&[(0.0, 30.0), (0.0, 44.0), (140.0, 84.0), (140.0, 98.0)], CORNER);
+    let before = line.clone();
+    let lines = vec![line.clone(), vec![(0.0, 84.0), (140.0, 44.0)], vec![(8.0, 30.0), (8.0, 44.0)]];
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
+    router.slide(0, &edge, &[], &mut line, a);
+    assert_eq!(line, before);
+    router.lines.pop();
+    router.slide(0, &edge, &[], &mut line, a);
+    assert!(line[0].0 > 0.0);
+    assert_eq!(line[0].0, line[1].0);
+    assert_eq!(line.len(), before.len());
+    assert_eq!(line[4..], before[4..]);
+}

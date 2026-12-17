@@ -52,12 +52,44 @@ pub(super) fn leg(a: Point, b: Point) -> f64 {
 /// Count a crossing once per line. For close parallel lines, charge
 /// for the distance they run together beyond a shared port stub.
 pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let length = (dx * dx + dy * dy).sqrt();
     let crossing = line.windows(2).any(|w| intersect(a, b, w[0], w[1]));
     let cost = if crossing { super::RANK_SEP } else { 0.0 };
+    cost + proximity(a, b, line, false).parallel
+}
+
+#[derive(Default)]
+pub(super) struct Proximity {
+    parallel: f64,
+    /// None is clear. Some(0) is a well-separated crossing, so it still
+    /// compares greater than None when checking a proposed move.
+    crossing: Option<f64>,
+}
+
+impl Proximity {
+    pub fn crowded(&self) -> bool {
+        self.parallel > 0.0 || self.crossing.unwrap_or_default() > 0.0
+    }
+
+    /// A shorter parallel run must never buy a new crossing, or vice versa.
+    pub fn gain(&self, new: Self) -> Option<f64> {
+        if new.crossing > self.crossing || new.parallel > self.parallel {
+            return None;
+        }
+        Some(
+            (self.parallel - new.parallel)
+                + (self.crossing.unwrap_or_default() - new.crossing.unwrap_or_default()),
+        )
+    }
+}
+
+/// When sliding a port we can also compare how two settled lines meet.
+/// A crossing near a bend leaves little straight line to follow through it.
+/// For a shallow angle, the sine measures how slowly the lines separate.
+pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Proximity {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = (dx * dx + dy * dy).sqrt();
     if length <= super::STUB {
-        return cost;
+        return Proximity::default();
     }
     // In this frame the leg runs from (0,0) to (length,0).
     let project = |p: Point| {
@@ -66,18 +98,32 @@ pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
     };
     let gap = super::CLEAR_BOX;
     let strip = Bounds { left: 0.0, right: length, top: -gap, bottom: gap };
+    let mut crossing: Option<f64> = None;
     let mut run = 0.0;
     for pair in line.windows(2) {
         let (p, q) = (project(pair[0]), project(pair[1]));
         let along = (q.0 - p.0).abs();
+        // Include contacts at controls so a crossing cannot disappear
+        // from the score just by sliding onto a vertex.
+        let across = (q.1 - p.1).abs();
+        if settled && across > 0.0 && p.1 * q.1 <= 0.0 {
+            let x = p.0 - p.1 * (q.0 - p.0) / (q.1 - p.1);
+            if (0.0..=length).contains(&x) {
+                let sine = across / along.hypot(across);
+                let near_turn = (super::CORNER - x.min(length - x)).max(0.0);
+                // No reward for making an already distinct crossing steeper.
+                let cost = near_turn + super::STUB * (0.8 - sine).max(0.0);
+                crossing = Some(crossing.unwrap_or_default().max(cost));
+            }
+        }
         // Ignore lines diverging by more than one pixel in four.
-        if (q.1 - p.1).abs() * 4.0 <= along
+        if across * 4.0 <= along
             && let Some(part) = clip(p, q, strip)
         {
             run += part.width() * along;
         }
     }
-    cost + (run - super::STUB).max(0.0)
+    Proximity { crossing, parallel: (run - super::STUB).max(0.0) }
 }
 
 /// Dijkstra over a small set of visible corners. Ties keep the first
