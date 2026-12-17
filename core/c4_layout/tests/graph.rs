@@ -1010,3 +1010,14 @@ fn nested_groups_each_reserve_title_space_above_their_contents() {
         }
     }
 }
+
+#[test]
+fn a_shared_destination_should_not_split_a_separate_branch() {
+    // A and C share X, but B and its private destination Y start between
+    // them. Moving B and Y together clears the crossing.
+    let edges = [line(0, 3), line(1, 4), line(2, 3), line(2, 5)];
+    let out = layout(&boxes(6), &edges, Direction::TopBottom);
+    let x = |i: usize| out.nodes[i].x;
+    assert!((x(1) < x(0) && x(1) < x(2)) || (x(1) > x(0) && x(1) > x(2)), "{:?}", out.nodes);
+    assert_eq!(x(1) < x(0), x(4) < x(3));
+}
