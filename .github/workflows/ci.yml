@@ -49,24 +49,6 @@ jobs:
             bazel-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}-
             bazel-v1-
 
-      # The repository cache keeps what Bazel downloads (toolchains, crates,
-      # and the sources the hermetic toolchain builds from), by checksum.
-      # What it must hold follows from the lockfiles, so it is one entry per
-      # lockfile, kept apart from the disk cache and saved once. Without it
-      # every run fetched musl from musl.libc.org, which often does not
-      # answer GitHub's runners. contents/ is what Bazel 9 extracts there:
-      # large, and made again from the archives.
-      - name: Restore Bazel repository cache
-        id: restore-repo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cache/bazel-ci-repo
-            !~/.cache/bazel-ci-repo/contents
-          key: bazel-repo-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}
-          restore-keys: |
-            bazel-repo-v1-
-
       - name: Test everything
         run: bazel test --keep_going //...
 
@@ -96,18 +78,6 @@ jobs:
             //cli //apps/web:site \
             //tools/release //tools/docker:index \
             //tools/docker:load_amd64 //tools/docker:load_arm64
-
-      # Only once everything has been fetched, so an entry missing an
-      # archive is never kept under the lockfiles' key.
-      - name: Save Bazel repository cache
-        if: success() && steps.restore-repo.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cache/bazel-ci-repo
-            !~/.cache/bazel-ci-repo/contents
-          key: ${{ steps.restore-repo.outputs.cache-primary-key }}
 
       - name: Save Bazel caches
         if: always()

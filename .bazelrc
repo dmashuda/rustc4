@@ -17,6 +17,10 @@ common --@rules_rust//rust/settings:rustfmt.toml=//:.rustfmt.toml
 common --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 common --@rules_rust//rust/settings:clippy_flags=-Dwarnings,-Wclippy::too_many_lines,-Wclippy::struct_excessive_bools,-Wclippy::fn_params_excessive_bools
 
+# Sources whose own host often fails CI are fetched from this repository's
+# `mirror` release first: see bazel/downloader.cfg.
+common --downloader_config=bazel/downloader.cfg
+
 # Pick up per-user overrides last.
 try-import %workspace%/user.bazelrc
 
