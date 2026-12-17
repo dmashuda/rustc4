@@ -24,6 +24,7 @@ use c4_model::{Direction, Rank};
 
 mod build;
 mod geometry;
+pub(crate) mod labels;
 mod path;
 mod route;
 pub(crate) mod stroke;
@@ -45,6 +46,8 @@ const MARGIN: f64 = 24.0;
 const STUB: f64 = 14.0;
 /// A label sits this far to the side of its line.
 const LABEL_GAP: f64 = 7.0;
+/// Space between a line and nearby text, whichever is placed last.
+const TEXT_CLEARANCE: f64 = 3.0;
 /// How near a line may come to a box it has nothing to do with, and to a
 /// group it is not in, when it takes a straighter way than through its
 /// placeholders.
