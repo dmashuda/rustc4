@@ -1,4 +1,4 @@
-//! Compare actual routed curves only when the first drawing has crossings.
+//! Compare finished curves before accepting a new order or a more compact layout.
 use crate::{Diagram, Edge, Point};
 
 /// Sample the finished curves for comparison. Clearance uses recursive subdivision.
@@ -91,11 +91,15 @@ fn compact(edge: &Edge) -> Vec<Point> {
     points
 }
 
-pub(crate) fn choose(mut layouts: impl Iterator<Item = Diagram>) -> Diagram {
-    let first = layouts.next().unwrap();
-    // Bound the quadratic pair comparison on large views.
-    if !(2..=64).contains(&first.edges.len()) {
-        return first;
+pub(super) const MAX_EDGES: usize = 64;
+
+pub(crate) fn choose(
+    mut best: Diagram,
+    mut retry: impl FnMut(super::Retry, f64) -> Option<Diagram>,
+) -> Diagram {
+    use super::Retry;
+    if !(2..=MAX_EDGES).contains(&best.edges.len()) {
+        return best;
     }
     let paths = |d: &Diagram| d.edges.iter().map(compact).collect::<Vec<_>>();
     let pairs = |lines: &[Vec<Point>]| {
@@ -105,28 +109,36 @@ pub(crate) fn choose(mut layouts: impl Iterator<Item = Diagram>) -> Diagram {
             .map(|(i, a)| lines[..i].iter().filter(|b| crossing(a, b)).count())
             .sum::<usize>()
     };
-    let a = paths(&first);
-    let old = pairs(&a);
-    if old == 0 {
-        return first;
-    }
-    let Some(next) = layouts.next() else { return first };
-    if next.width * next.height > first.width * first.height {
-        return first;
-    }
-    let b = paths(&next);
-    // Only remove crossings when the remaining measures hold or improve.
     let bends = |lines: &[Vec<Point>]| lines.iter().map(|p| turns(p)).sum::<f64>();
     let length = |lines: &[Vec<Point>]| {
         lines.iter().flat_map(|p| p.windows(2)).map(|p| (p[0].x - p[1].x).hypot(p[0].y - p[1].y)).sum::<f64>()
     };
-    if pairs(&b) < old
-        && bends(&b) <= bends(&a)
-        && length(&b) <= length(&a)
-        && super::labels::crowding(&next) <= super::labels::crowding(&first)
-    {
-        next
-    } else {
-        first
+    let mut current = paths(&best);
+    let mut count = pairs(&current);
+    // Reordering must remove crossings. Packing must save area and can
+    // also improve a crossing-free view. Both keep the other safeguards.
+    for kind in [Retry::Align, Retry::Compact] {
+        let packing = matches!(kind, Retry::Compact);
+        if !packing && count == 0 {
+            continue;
+        }
+        let area = best.width * best.height;
+        let Some(next) = retry(kind, area) else { continue };
+        let new_area = next.width * next.height;
+        if new_area > area || (packing && new_area == area) {
+            continue;
+        }
+        let candidate = paths(&next);
+        let crossings = pairs(&candidate);
+        if (crossings < count || (packing && crossings == count))
+            && bends(&candidate) <= bends(&current)
+            && length(&candidate) <= length(&current)
+            && super::labels::crowding(&next) <= super::labels::crowding(&best)
+        {
+            best = next;
+            current = candidate;
+            count = crossings;
+        }
     }
+    best
 }

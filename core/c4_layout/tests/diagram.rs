@@ -444,7 +444,7 @@ fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
 }
 
 #[test]
-fn retry_only_for_crossings_and_keep_the_smaller_drawing() {
+fn retry_alignment_only_for_crossings_and_packing_only_for_space() {
     use crate::graph::quality::choose;
     let source = include_str!("../../../examples/shop.c4");
     let model = c4_model::load(&[c4_model::Source { name: "shop.c4".into(), text: source.into() }]).model;
@@ -454,14 +454,45 @@ fn retry_only_for_crossings_and_keep_the_smaller_drawing() {
         edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 0.0), (8.0, 0.0)]),
         edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 8.0), (8.0, 8.0)]),
     ];
-    let lazy = std::iter::once(clear.clone()).chain(std::iter::once_with(|| panic!("unnecessary retry")));
-    assert_eq!(choose(lazy), clear);
+    let mut smaller = clear.clone();
+    smaller.width -= 1.0;
+    let chosen = choose(clear.clone(), |kind, _| {
+        assert!(matches!(kind, crate::graph::Retry::Compact));
+        Some(smaller.clone())
+    });
+    assert_eq!(chosen, smaller);
     let mut crossed = clear.clone();
     crossed.edges = vec![
         edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 8.0), (8.0, 8.0)]),
         edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 0.0), (8.0, 0.0)]),
     ];
-    assert_eq!(choose([crossed.clone(), clear.clone()].into_iter()), clear);
+    assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), clear);
     clear.width += 1.0;
-    assert_eq!(choose([crossed.clone(), clear].into_iter()), crossed);
+    assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), crossed);
+}
+
+#[test]
+fn parallel_workflows_can_share_a_column_without_a_rank_rule() {
+    let text = "specification { element stage }
+    model {
+        p = stage 'Publishing' { draft = stage; edit = stage; review = stage }
+        q = stage 'Localization' { translate = stage; proofread = stage; approve = stage }
+        p.draft -> p.edit
+        p.edit -> p.review
+        q.translate -> q.proofread
+        q.proofread -> q.approve
+        p.edit -> q.translate 'Send copy'
+        p.review -> q.approve 'Sync'
+        p.edit -> q.proofread
+    }
+    views { view index { include *, p.**, q.**; autoLayout LeftRight } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "workflows.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let v = ws.model.compute_view("index").unwrap();
+    let d = crate::layout(&v, &ws.model.colors);
+    check_clearance(&d);
+    let x = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().x;
+    assert_eq!(x("p.edit"), x("q.translate"));
+    assert!(x("p.draft") < x("p.edit") && x("p.edit") < x("p.review"));
+    assert!(x("q.translate") < x("q.proofread") && x("q.proofread") < x("q.approve"));
 }

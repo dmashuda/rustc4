@@ -134,13 +134,14 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
                 nodes: r.nodes.iter().filter_map(|id| index.get(id.as_str()).copied()).collect(),
             })
             .collect();
-        let layouts =
+        let (first, mut retry) =
             graph::layouts(&in_nodes, &in_edges, view.direction, view.rank_gap, view.node_gap, &ranks);
-        graph::quality::choose(layouts.map(|placed| {
+        let render = |placed| {
             let mut d = draw(placed);
             graph::labels::associate(&mut d, &in_nodes);
             d
-        }))
+        };
+        graph::quality::choose(render(first), |kind, limit| retry(kind, limit).map(render))
     };
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)

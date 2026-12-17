@@ -25,6 +25,7 @@ use c4_model::{Direction, Rank};
 mod build;
 mod geometry;
 pub(crate) mod labels;
+mod pack;
 mod path;
 pub(crate) mod quality;
 mod route;
@@ -142,6 +143,7 @@ enum Kind {
     Spine,
 }
 
+#[derive(Clone)]
 struct Node {
     kind: Kind,
     cluster: usize,
@@ -172,6 +174,7 @@ impl InEdge {
 
 const ROOT: usize = 0;
 
+#[derive(Clone)]
 struct Cluster {
     parent: usize,
     children: Vec<usize>,
@@ -189,6 +192,7 @@ struct Cluster {
     key: f64,
 }
 
+#[derive(Clone)]
 struct Edge {
     from: usize,
     to: usize,
@@ -202,6 +206,7 @@ struct Edge {
 
 /// Only the intermediate nodes. A single placeholder can mean either
 /// a detour below the endpoints or a row between them.
+#[derive(Clone)]
 enum Chain {
     Along(usize),
     Between(Vec<usize>),
@@ -235,6 +240,7 @@ impl Edge {
     }
 }
 
+#[derive(Clone)]
 struct Graph {
     turn: Turn,
     /// Non-root groups, deepest first and in input order at each depth.
@@ -256,10 +262,12 @@ struct Graph {
     last: Option<(usize, bool)>,
 }
 
-/// Yield the normal layout first. Placement and routing run again only
-/// when the caller requests another order and that order actually differs.
-/// `rank_gap` and `node_gap`: how far apart rows are, and the boxes in a
-/// row, where the view says rather than leaving it to the layout.
+pub(crate) enum Retry {
+    Align,
+    Compact,
+}
+
+/// Place the usual order first. Only route an alternative on demand.
 pub(crate) fn layouts(
     nodes: &[InNode],
     edges: &[InEdge],
@@ -267,41 +275,49 @@ pub(crate) fn layouts(
     rank_gap: Option<f64>,
     node_gap: Option<f64>,
     ranks: &[InRank],
-) -> impl Iterator<Item = Output> {
-    let count = edges.len();
+) -> (Output, impl FnMut(Retry, f64) -> Option<Output>) {
     let (mut g, inputs) = Graph::build(nodes, edges, direction, rank_gap, node_gap);
     g.rank_together(ranks, &inputs.placed);
     g.break_cycles();
     g.rank();
-    g.across(edges);
-    g.spans();
-    g.fill_in(edges);
-    g.order();
-    let mut area = 0.0;
-    (0..2).map_while(move |attempt| {
+    // Explicit row constraints take precedence over automatic packing.
+    let mut compact = if ranks.is_empty() && edges.len() <= quality::MAX_EDGES { g.compact() } else { None };
+    let prepare = |graph: &mut Graph| {
+        graph.across(edges);
+        graph.spans();
+        graph.fill_in(edges);
+        graph.order();
+    };
+    let place = move |graph: &mut Graph, limit: f64| {
         if nodes.is_empty() {
-            return (attempt == 0).then(|| Output {
+            return Some(Output {
                 nodes: Vec::new(),
                 edges: Vec::new(),
                 width: 2.0 * MARGIN,
                 height: 2.0 * MARGIN,
             });
         }
-        if attempt > 0 && !g.align_branches() {
-            return None;
-        }
-        g.place_x();
-        let bands = g.place_y();
+        graph.place_x();
+        let bands = graph.place_y();
         // Routing can only add to the space taken by the boxes and groups.
-        if attempt > 0 {
-            let frame = g.frame();
-            if (frame.right - frame.left + 2.0 * MARGIN) * (frame.bottom - frame.top + 2.0 * MARGIN) > area {
+        if limit.is_finite() {
+            let frame = graph.frame();
+            if (frame.right - frame.left + 2.0 * MARGIN) * (frame.bottom - frame.top + 2.0 * MARGIN) > limit {
                 return None;
             }
         }
-        let output = g.output(count, &inputs, &bands);
-        area = output.width.ceil() * output.height.ceil();
-        Some(output)
+        Some(graph.output(edges.len(), &inputs, &bands))
+    };
+    prepare(&mut g);
+    let first = place(&mut g, f64::INFINITY).unwrap();
+    (first, move |retry, limit| match retry {
+        Retry::Align if g.align_branches() => place(&mut g, limit),
+        Retry::Align => None,
+        Retry::Compact => {
+            let mut other = compact.take()?;
+            prepare(&mut other);
+            place(&mut other, limit)
+        }
     })
 }
 
@@ -610,7 +626,10 @@ impl Graph {
     fn across(&mut self, inputs: &[InEdge]) {
         for e in 0..self.edges.len() {
             let edge = &self.edges[e];
-            let (Some(input), None) = (edge.input, edge.rank_span(&self.set)) else { continue };
+            let Some(input) = edge.input else { continue };
+            if self.nodes[edge.from].rank != self.nodes[edge.to].rank {
+                continue;
+            }
             let (from, to) = (edge.from, edge.to);
             let cluster = self.common(self.nodes[from].cluster, self.nodes[to].cluster);
             let words = inputs[input].words(self.turn);
