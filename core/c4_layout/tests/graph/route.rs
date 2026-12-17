@@ -353,3 +353,37 @@ fn a_slide_cannot_sweep_over_a_label_or_a_bend() {
     router.lines.push(vec![(36.0, 68.0), (38.0, 70.0), (36.0, 72.0)]);
     assert!(slide(&router, &[]) < 28.0);
 }
+
+#[test]
+fn lines_nowhere_near_a_leg_add_nothing_to_what_it_costs() {
+    let (g, draft) = row();
+    let (p, q) = ((0.0, 0.0), (300.0, 0.0));
+    let lines = vec![
+        // The line asked about: not counted against itself.
+        vec![p, q],
+        // Across the leg.
+        vec![(150.0, -40.0), (150.0, 40.0)],
+        // Across it, beside it for a hundred, and across it again.
+        vec![(100.0, -900.0), (100.0, 8.0), (200.0, 8.0), (200.0, 900.0)],
+        // Just past where a line can run beside it, and far off.
+        vec![(0.0, NEAR + 0.5), (300.0, NEAR + 0.5)],
+        vec![(700.0, 500.0), (900.0, 650.0), (720.0, 800.0)],
+    ];
+    let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 3], vec![(0, 1)]);
+    // What every other line costs, each gone through whole.
+    let in_full = |lines: &[Vec<Point>]| lines[1..].iter().map(|line| path::penalty(p, q, line)).sum::<f64>();
+    assert_eq!(in_full(&lines), 2.0 * super::super::RANK_SEP + (100.0 - STUB));
+    assert_eq!(router.penalty(0, p, q), in_full(&lines));
+    assert_eq!(router.lines_near(0, Bounds::around(&[p, q]).grown(CLEAR_BOX)).count(), 2);
+
+    // A line that has moved counts where it is now, and no longer where
+    // it was.
+    let mut moved = lines.clone();
+    moved[4] = vec![(250.0, -30.0), (250.0, 30.0)];
+    moved[2] = vec![(100.0, 500.0), (200.0, 500.0)];
+    router.stands(4, moved[4].clone());
+    router.stands(2, moved[2].clone());
+    assert_eq!(in_full(&moved), 2.0 * super::super::RANK_SEP);
+    assert_eq!(router.penalty(0, p, q), in_full(&moved));
+    drop(draft);
+}

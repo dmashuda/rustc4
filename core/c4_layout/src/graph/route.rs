@@ -13,7 +13,7 @@ use super::{
 };
 use super::{
     Interval,
-    path::{self, Point, enters},
+    path::{self, NEAR, Point, enters},
 };
 
 /// Keep ports away from rounded box corners.
@@ -128,6 +128,10 @@ struct Router<'a> {
     span: Interval,
     /// Every line as it now stands.
     lines: Vec<Vec<(f64, f64)>>,
+    /// The bounds of each of them, kept in step by `stands`. In a large
+    /// drawing most lines are nowhere near the one being asked about, and
+    /// are not gone through corner by corner to find that out.
+    reach: Vec<Bounds>,
     /// How much further each node reaches to the side for its loops.
     room: Vec<f64>,
     /// For each input edge along a row, where it is among those between
@@ -158,7 +162,29 @@ impl<'a> Router<'a> {
             span.lo = span.lo.min(r.left);
             span.hi = span.hi.max(r.right);
         }
-        Router { g, boxes, groups, span, lines, room, along }
+        let reach = lines.iter().map(|line| Bounds::around(line)).collect();
+        Router { g, boxes, groups, span, lines, reach, room, along }
+    }
+
+    /// A line as it stands from now on.
+    fn stands(&mut self, at: usize, line: Vec<Point>) {
+        self.reach[at] = Bounds::around(&line);
+        self.lines[at] = line;
+    }
+
+    /// Whether a line may come into `near`. One whose bounds are not known
+    /// may.
+    fn reaches(&self, line: usize, near: Bounds) -> bool {
+        self.reach.get(line).is_none_or(|reach| !reach.apart(near))
+    }
+
+    /// The other lines that come within a pixel of `region`, in their
+    /// order: no other can touch it. The pixel is so that rounding decides
+    /// nothing.
+    fn lines_near(&self, at: usize, region: Bounds) -> impl Iterator<Item = &Vec<Point>> + '_ {
+        let near = region.grown(1.0);
+        let others = self.lines.iter().enumerate();
+        others.filter(move |(other, _)| *other != at && self.reaches(*other, near)).map(|(_, line)| line)
     }
 
     /// All solid regions for this line, in the same coordinates as its
@@ -196,12 +222,9 @@ impl<'a> Router<'a> {
     }
 
     fn penalty(&self, at: usize, p: Point, q: Point) -> f64 {
-        self.lines
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| *i != at)
-            .map(|(_, line)| path::penalty(p, q, line))
-            .sum()
+        // A line crosses the leg or runs beside it only from this close.
+        let beside = Bounds::around(&[p, q]).grown(CLEAR_BOX);
+        self.lines_near(at, beside).map(|line| path::penalty(p, q, line)).sum()
     }
 
     /// Smoothing a turn can cut inside a navigation icon even when the
@@ -216,9 +239,9 @@ impl<'a> Router<'a> {
     /// first label placement. Keep the ports and the original draft if
     /// there is no safe alternative.
     fn avoid(&self, pts: &[Point], a: usize, b: usize, at: usize) -> Option<Vec<Point>> {
-        let first = pts.windows(2).position(|w| self.obstacles(a, b, None).any(|r| enters(w[0], w[1], r)))?;
         let obstacles: Vec<_> = self.obstacles(a, b, None).collect();
         let blocked = |p, q| obstacles.iter().any(|&r| enters(p, q, r));
+        let first = pts.windows(2).position(|w| blocked(w[0], w[1]))?;
         let mut result = pts[..=first].to_vec();
         let mut i = first;
         while i + 1 < pts.len() {
@@ -247,11 +270,7 @@ impl<'a> Router<'a> {
                     && !place.overlaps(group.header)
                     && group.navigation.is_none_or(|target| !place.overlaps(target))
             })
-            && self
-                .lines
-                .iter()
-                .enumerate()
-                .all(|(other, line)| other == at || line.windows(2).all(|w| !crosses(w[0], w[1], pad)))
+            && self.lines_near(at, pad).all(|line| line.windows(2).all(|w| !crosses(w[0], w[1], pad)))
     }
 
     /// All straight routes have the same length and no bends. Prefer
@@ -312,14 +331,12 @@ impl<'a> Router<'a> {
     /// along a row, or the preferred shortcut between rows.
     fn best(&self, at: usize, d: &Draft, routes: impl IntoIterator<Item = Candidate>) -> Option<Candidate> {
         let own = d.words.as_ref().map(|w| w.0);
+        let solid: Vec<Bounds> = self.obstacles(d.a, d.b, own).collect();
         let mut best = None;
         let mut cost = f64::INFINITY;
         for route in routes {
-            if route.pts.windows(2).any(|w| {
-                self.obstacles(d.a, d.b, own)
-                    .chain(route.label.iter().map(|p| p.reserved))
-                    .any(|r| enters(w[0], w[1], r))
-            }) {
+            let label = route.label.map(|p| p.reserved);
+            if route.pts.windows(2).any(|w| solid.iter().chain(&label).any(|&r| enters(w[0], w[1], r))) {
                 if !d.flat {
                     best.get_or_insert(route);
                 }
@@ -350,7 +367,11 @@ impl<'a> Router<'a> {
     /// without crossing a fixed obstacle. Only its own label may move.
     fn straighten(&self, d: &Draft, moving: Option<usize>) -> Vec<Point> {
         let (pts, kept) = (&d.pts, &d.kept);
-        let clear = |p, q| !self.obstacles(d.a, d.b, moving).any(|r| enters(p, q, r));
+        // Between two of its corners a line stays within the bounds of them
+        // all: only what reaches into those can be in its way.
+        let within = Bounds::around(pts);
+        let solid: Vec<Bounds> = self.obstacles(d.a, d.b, moving).filter(|r| !within.apart(*r)).collect();
+        let clear = |p, q| !solid.iter().any(|&r| enters(p, q, r));
         let mut straight = vec![pts[0]];
         let mut i = 0;
         while i + 1 < pts.len() {
@@ -413,11 +434,7 @@ impl<'a> Router<'a> {
         let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
         !self.obstacles(edge.from, edge.to, None).any(&blocked)
             && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
-            && !self
-                .lines
-                .iter()
-                .enumerate()
-                .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
+            && !self.lines_near(at, lane).any(|line| line.windows(2).any(|w| crosses(w[0], w[1], lane)))
     }
 
     /// Slide a port along its box, keeping its stub and the next bend.
@@ -435,7 +452,6 @@ impl<'a> Router<'a> {
         if end >= line.len() - 1 || (b.0 - p.0).abs() < STUB || (b.1 - p.1).abs() <= STUB {
             return;
         }
-        let others = || self.lines.iter().enumerate().filter_map(|(i, l)| (i != at).then_some(l));
         let n = &self.g.nodes[node];
         let reach = n.wl - PORT_INSET;
         if (p.0 - n.x).abs() > reach {
@@ -446,6 +462,10 @@ impl<'a> Router<'a> {
         if dx.abs() < STUB / 2.0 {
             return;
         }
+        // The diagonal as it is and as far as it may slide: a line that
+        // comes nowhere near either meets neither, and is between neither.
+        let slid = Bounds::around(&[p, b, (p.0 + dx, p.1)]).grown(CLEAR_BOX);
+        let others = || self.lines_near(at, slid);
         let original: Vec<_> = others().map(|l| path::proximity(p, b, l, true)).collect();
         if !original.iter().any(path::Proximity::crowded) {
             return;
@@ -530,7 +550,7 @@ impl<'a> Router<'a> {
             pts.reverse();
             if pts != *line {
                 route.points = self.drawing_points(&pts, edge.reversed);
-                self.lines[at] = pts;
+                self.stands(at, pts);
             }
             return;
         }
@@ -560,7 +580,7 @@ impl<'a> Router<'a> {
         if !self.clear_lane(at, edge, labels, lane, |r| enters(p, q, r)) {
             return;
         }
-        self.lines[at] = vec![p, q];
+        self.stands(at, vec![p, q]);
         route.points = vec![self.g.turn.point(x, p.1), self.g.turn.point(x, q.1)];
         if edge.reversed {
             route.points.reverse();
@@ -586,7 +606,9 @@ impl<'a> Router<'a> {
         pts.extend([*q, *end]);
         // Later lines are still drafts. Don't cut across one of their
         // bends where a segment intersection test would miss a crossing.
-        for &(x, y) in self.lines[at + 1..].iter().flatten() {
+        let swept = Bounds::around(&pts).grown(NEAR);
+        let later = (at + 1..self.lines.len()).filter(|&line| self.reaches(line, swept));
+        for &(x, y) in later.flat_map(|line| &self.lines[line]) {
             let turn = Bounds { left: x, right: x, top: y, bottom: y }.grown(CLEAR_BOX);
             if pts.windows(2).any(|w| crosses(w[0], w[1], turn)) {
                 return None;
@@ -655,7 +677,7 @@ impl<'a> Router<'a> {
         };
         stroke::clip_ends(&mut pts, border(a), border(b));
         let points = self.drawing_points(&pts, reversed);
-        self.lines[at] = pts;
+        self.stands(at, pts);
         (input, Route { points, label })
     }
 

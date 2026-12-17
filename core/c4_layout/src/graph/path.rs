@@ -7,7 +7,7 @@ pub(super) type Point = (f64, f64);
 
 /// Boundary contact is legal, including where a line starts at a port.
 pub(super) fn enters(p: Point, q: Point, rect: Bounds) -> bool {
-    crosses(p, q, rect.grown(-1e-6))
+    !Bounds::around(&[p, q]).apart(rect) && crosses(p, q, rect.grown(-1e-6))
 }
 
 /// A proper intersection. Shared ports and tangencies do not count.
@@ -49,10 +49,21 @@ pub(super) fn leg(a: Point, b: Point) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() + super::STUB
 }
 
+/// What is further than this from a leg neither crosses it nor runs beside
+/// it: the distance within which it would, and a pixel so that rounding
+/// decides nothing.
+pub(super) const NEAR: f64 = super::CLEAR_BOX + 1.0;
+
+/// A long line is near a leg for a few of its stretches at most. The others
+/// add nothing to what it costs, and are not worked out to find that.
+fn far(stretch: &[Point], a: Point, b: Point) -> bool {
+    Bounds::around(stretch).apart(Bounds::around(&[a, b]).grown(NEAR))
+}
+
 /// Count a crossing once per line. For close parallel lines, charge
 /// for the distance they run together beyond a shared port stub.
 pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
-    let crossing = line.windows(2).any(|w| intersect(a, b, w[0], w[1]));
+    let crossing = line.windows(2).any(|w| !far(w, a, b) && intersect(a, b, w[0], w[1]));
     let cost = if crossing { super::RANK_SEP } else { 0.0 };
     cost + proximity(a, b, line, false).parallel
 }
@@ -82,6 +93,18 @@ impl Proximity {
 /// A crossing near a bend leaves little straight line to follow through it.
 /// For a shallow angle, the sine measures how slowly the lines separate.
 pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Proximity {
+    proximity_but(a, b, line, settled, |stretch| far(stretch, a, b))
+}
+
+/// `proximity`, leaving out the stretches of the line it is told to. Left
+/// out or not, one that is far from the leg comes to nothing.
+fn proximity_but(
+    a: Point,
+    b: Point,
+    line: &[Point],
+    settled: bool,
+    skip: impl Fn(&[Point]) -> bool,
+) -> Proximity {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = (dx * dx + dy * dy).sqrt();
     if length <= super::STUB {
@@ -98,6 +121,10 @@ pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Pr
     let mut counted_end = false;
     let mut run = 0.0;
     for pair in line.windows(2) {
+        if skip(pair) {
+            counted_end = false;
+            continue;
+        }
         let (p, q) = (project(pair[0]), project(pair[1]));
         let along = (q.0 - p.0).abs();
         // Include contacts at controls so a crossing cannot disappear

@@ -22,13 +22,24 @@ fn ink(edge: &Edge) -> Option<Bounds> {
         })
 }
 
-fn near(edge: &Edge, r: Bounds, gap: f64) -> bool {
+/// A curve stays among its controls: what all of a line's controls are
+/// clear of, the line is clear of.
+fn reach(edge: &Edge) -> Bounds {
+    let controls: Vec<(f64, f64)> = edge.path.iter().map(|p| (p.x, p.y)).collect();
+    Bounds::around(&controls)
+}
+
+/// Whether a line, all of it within `reach`, comes within `gap` of `r`.
+/// Most lines of a large drawing are nowhere near the words asked about,
+/// and are not gone through curve by curve to find that out.
+fn near(edge: &Edge, reach: Bounds, r: Bounds, gap: f64) -> bool {
     let b = r.grown(gap);
-    path_hits(&edge.path, [b.left, b.top, b.right, b.bottom])
+    reach.overlaps(b) && path_hits(&edge.path, [b.left, b.top, b.right, b.bottom])
 }
 
 pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
     let mut labels: Vec<_> = d.edges.iter().map(ink).collect();
+    let reaches: Vec<Bounds> = d.edges.iter().map(reach).collect();
     let canvas = Bounds { left: MARGIN, top: MARGIN, right: d.width - MARGIN, bottom: d.height - MARGIN };
     let mut boxes = Vec::new();
     let mut groups = Vec::new();
@@ -47,10 +58,14 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
     for i in 0..d.edges.len() {
         let Some(old) = labels[i] else { continue };
         let edge = &d.edges[i];
-        let rival = |r, gap| d.edges.iter().enumerate().any(|(j, e)| i != j && near(e, r, gap));
+        let own = reaches[i];
+        let rival = |r, gap| {
+            d.edges.iter().zip(&reaches).enumerate().any(|(j, (e, &reach))| i != j && near(e, reach, r, gap))
+        };
         // Leave an existing row of captions alone unless a rival invades
         // the usual label gap, or the words are squeezed against both lines.
-        let crowded = if near(edge, old, TEXT_CLEARANCE) { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
+        let crowded =
+            if near(edge, own, old, TEXT_CLEARANCE) { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
         if !rival(old, crowded) {
             continue;
         }
@@ -68,8 +83,8 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                     .iter()
                     .enumerate()
                     .any(|(j, l)| i != j && l.is_some_and(|b| b.grown(LABEL_GAP).overlaps(r)))
-                && !near(edge, r, TEXT_CLEARANCE)
-                && near(edge, r, LABEL_GAP + TEXT_CLEARANCE)
+                && !near(edge, own, r, TEXT_CLEARANCE)
+                && near(edge, own, r, LABEL_GAP + TEXT_CLEARANCE)
                 && !rival(r, 2.0 * LABEL_GAP)
         };
         let distance = |r: &Bounds| (r.left - old.left).hypot(r.top - old.top);
@@ -115,3 +130,7 @@ fn candidates(edge: &Edge, old: Bounds) -> Vec<Bounds> {
     }
     slots
 }
+
+#[cfg(test)]
+#[path = "../../tests/graph/labels.rs"]
+mod tests;

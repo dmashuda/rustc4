@@ -120,6 +120,32 @@ impl Bounds {
             && other.top < self.bottom
     }
 
+    /// The least that holds every point.
+    pub fn around(points: &[(f64, f64)]) -> Bounds {
+        let none = Bounds {
+            left: f64::INFINITY,
+            top: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            bottom: f64::NEG_INFINITY,
+        };
+        points.iter().fold(none, |all, &(x, y)| Bounds {
+            left: all.left.min(x),
+            top: all.top.min(y),
+            right: all.right.max(x),
+            bottom: all.bottom.max(y),
+        })
+    }
+
+    /// Whether there is a gap between it and `other`, across or down: a
+    /// line inside one cannot then touch the other. Cheap to ask, where
+    /// most of what a line is asked about is nowhere near it.
+    pub fn apart(self, other: Bounds) -> bool {
+        self.right < other.left
+            || other.right < self.left
+            || self.bottom < other.top
+            || other.bottom < self.top
+    }
+
     /// Whether all of it is inside `other`.
     pub fn within(self, other: Bounds) -> bool {
         self.left >= other.left
@@ -155,3 +181,7 @@ pub(super) fn clip(p: (f64, f64), q: (f64, f64), r: Bounds) -> Option<Interval> 
     }
     Interval::new(t0, t1)
 }
+
+#[cfg(test)]
+#[path = "../../tests/graph/geometry.rs"]
+mod tests;
