@@ -863,33 +863,33 @@ impl<'a> Computing<'a> {
         self.model.resolve(&reference.parts, self.scope)
     }
 
-    /// In a deployment view, where things are is the point: a node named
-    /// only for what is inside it (`include prod.*`) is shown as well if
-    /// it then holds two things that show, or holds one and has another
-    /// beside it; with `includeAncestors true`, every node around anything
-    /// that shows is.
+    /// Keep implicit containers that distinguish branches, but omit a
+    /// single outer wrapper unless the view asks for all ancestors.
     fn show_implicit(&mut self, ancestors: bool) {
         let model = self.model;
-        let before = self.visible.clone();
-        let holds_shown =
-            |i: usize| (0..model.elements.len()).any(|j| before[j] && model.is_ancestor_or_self(i, j));
-        for (i, shown) in before.iter().enumerate() {
-            if *shown {
+        // Parents precede children, so one reverse pass counts each
+        // subtree's visible elements without repeated descendant searches.
+        let mut inside = vec![0; self.visible.len()];
+        let mut total = 0;
+        for (i, el) in model.elements.iter().enumerate().rev() {
+            let shown = inside[i] + usize::from(self.visible[i]);
+            if let Some(p) = el.parent {
+                inside[p] += shown;
+            } else {
+                total += shown;
+            }
+        }
+        for (i, el) in model.elements.iter().enumerate() {
+            if self.visible[i] || inside[i] == 0 {
                 continue;
             }
             if ancestors {
-                self.visible[i] = holds_shown(i);
-                continue;
+                self.visible[i] = true;
+            } else if self.implicit[i] && inside[i] < total {
+                let beside = el.parent.is_none_or(|p| inside[p] > inside[i]);
+                let branches = el.children.iter().filter(|&&c| self.visible[c] || inside[c] > 0).count();
+                self.visible[i] = beside || branches > 1;
             }
-            if !self.implicit[i] {
-                continue;
-            }
-            let inside = model.elements[i].children.iter().filter(|&&c| holds_shown(c)).count();
-            let beside = match model.elements[i].parent {
-                Some(p) => model.elements[p].children.iter().any(|&s| s != i && holds_shown(s)),
-                None => model.roots().any(|s| s != i && holds_shown(s)),
-            };
-            self.visible[i] = inside >= 2 || (inside == 1 && beside);
         }
     }
 
@@ -1072,12 +1072,21 @@ impl<'a> Computing<'a> {
                         return;
                     }
                 };
+                // Resolve all matches before adding nodes. In a populated
+                // element view, shorthand connects to existing nodes only.
+                let discover = self.deployment || !self.visible.contains(&true);
+                let mut links = Vec::new();
                 for x in self.elements(expr) {
                     for (r, other) in self.neighbours(x, incoming, outgoing, cond) {
-                        self.selected[r] = Selection::Explicit;
-                        self.mark(x, group);
-                        self.mark(other, group);
+                        if discover || self.visible[other] {
+                            links.push((r, x, other));
+                        }
                     }
+                }
+                for (r, x, other) in links {
+                    self.selected[r] = Selection::Explicit;
+                    self.mark(x, group);
+                    self.mark(other, group);
                 }
             }
         }

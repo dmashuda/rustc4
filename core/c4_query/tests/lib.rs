@@ -157,7 +157,7 @@ fn where_things_are_deployed() {
     let text = view(&model, "production").unwrap();
     assert!(
         text.starts_with(
-            "production: Production\nWhere the shop runs\n\n14 deployment nodes and instances:\n- prod (Production, environment)\n  - prod.edge (CDN, host)\n    - prod.edge.web (Storefront, app) [TypeScript, React] (instance of shop.web)"
+            "production: Production\nWhere the shop runs\n\n13 deployment nodes and instances:\n- prod.edge (CDN, host)\n  - prod.edge.web (Storefront, app) [TypeScript, React] (instance of shop.web)"
         ),
         "{text}"
     );

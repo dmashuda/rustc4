@@ -197,7 +197,7 @@ views {
 
   view data {
     title 'Where the data is'
-    description 'where: by kind, with everything that writes to a store'
+    description 'where: stores, streams and apps that publish async events'
     include * where kind is store or kind is stream
     include -> customers, -> parcels
     include * -> events where kind is async and source.kind is app

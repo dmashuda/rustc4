@@ -168,7 +168,7 @@ views {
     title 'What runs at the north site'
     description 'where: one value of a metadata list'
     include * where metadata.sites is 'north'
-    include -> desk, desk ->
+    include * -> desk, desk -> *
   }
 
   view reviewed {

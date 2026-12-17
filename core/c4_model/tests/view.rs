@@ -36,7 +36,7 @@ const SHOP: &str = "
                 style element.tag = #next { color red }
             }
             view picked {
-                include customer, -> shop.api ->
+                include -> shop.api ->, customer
                 exclude -> mail
             }
         }";
@@ -67,8 +67,8 @@ fn a_box_says_its_summary_and_keeps_the_description_for_later() {
                 }",
         )
         .replace(
-            "include customer, -> shop.api ->",
-            "include customer, shop.ui with { summary 'Shop front' }, -> shop.api ->",
+            "include -> shop.api ->, customer",
+            "include -> shop.api ->, customer, shop.ui with { summary 'Shop front' }",
         );
     let ws = load(&[Source { name: "shop.c4".into(), text: source }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
@@ -977,6 +977,7 @@ deployment {
 }
 views {
   deployment view all { include prod.** }
+  deployment view rooted { include prod, prod.** }
   deployment view top { title 'From the top'; include * }
   deployment view zones {
     include prod.eu.zone1.*, zone2.*
@@ -989,7 +990,7 @@ views {
   deployment view regroup {
     group 'Original' { include prod.eu }
     exclude prod.eu
-    include prod.eu.*
+    include prod.eu.*, prod.backup
   }
   deployment view picked {
     include prod.** where tag is #live or kind is zone
@@ -1015,10 +1016,13 @@ fn deployment_shows(ws: &crate::Workspace, view: &str) -> (Vec<String>, Vec<Stri
 #[test]
 fn a_deployment_view_shows_nodes_and_instances() {
     let ws = deployed();
-    // Everything in `prod`, and `prod` around it: it holds two things.
+    // Only an explicitly included root wraps the entire view.
     let (nodes, edges) = deployment_shows(&ws, "all");
-    assert_eq!(nodes.len(), 11);
-    assert_eq!(nodes[0], "prod");
+    assert_eq!(nodes.len(), 10);
+    let (rooted, links) = deployment_shows(&ws, "rooted");
+    assert_eq!(rooted[0], "prod");
+    assert_eq!(rooted[1..], nodes);
+    assert_eq!(links, edges);
     assert_eq!(
         edges,
         [
@@ -1139,7 +1143,7 @@ views {
     // `a -> b` joins `a` to the `b` on its own node, not the one on `two`.
     assert_eq!(said, ["one.a -> two.b tells", "one.a -> one.x "]);
     let view = ws.model.compute_view("d").unwrap();
-    assert_eq!(view.nodes.len(), 3);
+    assert_eq!(summary(&view).0, ["one.a", "one.x"]);
 }
 
 #[test]
@@ -1759,4 +1763,43 @@ fn only_wildcard_exclusions_are_limited_to_visible_elements() {
         assert_eq!(summary(&view).0, ["shop", "other"], "{id}");
         assert!(view.edges.is_empty(), "{id}");
     }
+}
+
+#[test]
+fn shorthand_discovers_neighbours_only_on_an_empty_view() {
+    let ws = load(&[Source {
+        name: "neighbours.c4".into(),
+        text: "
+        specification { element box }
+        model {
+            a = box
+            b = box
+            c = box
+            a -> b
+            b -> c
+        }
+        views {
+            view empty { include -> b -> }
+            view anchored { include b; include -> b, b -> }
+            view incoming { include a; include -> b }
+            view outgoing { include c; include b -> }
+            view both { include a; include -> b -> }
+            view singlePass { include a; include -> element.kind = box }
+            view explicit { include b; include * -> b, b -> * }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let check = |id, nodes: &[&str], edges: &[&str]| {
+        let view = ws.model.compute_view(id).unwrap();
+        assert_eq!(summary(&view).0, nodes, "{id}");
+        assert_eq!(view.edges.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), edges, "{id}");
+    };
+    check("empty", &["a", "b", "c"], &["a->b", "b->c"]);
+    check("anchored", &["b"], &[]);
+    check("incoming", &["a", "b"], &["a->b"]);
+    check("outgoing", &["b", "c"], &["b->c"]);
+    check("both", &["a", "b"], &["a->b"]);
+    check("singlePass", &["a", "b"], &["a->b"]);
+    check("explicit", &["a", "b", "c"], &["a->b", "b->c"]);
 }

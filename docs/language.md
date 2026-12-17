@@ -292,6 +292,12 @@ Including elements also draws their relationships to the other elements
 in the view. In a view `of` a container, `include *` follows its children's
 relationships. It leaves out links between external neighbours.
 
+In an empty element view, `include -> desk`, `include desk ->` and
+`include -> desk ->` discover neighbours. Once the view contains elements,
+the other end must already be visible. Expressions run in order, including
+those separated by commas. To bring in new neighbours after selecting
+`desk`, write `include * -> desk, desk -> *`.
+
 A relationship expression adds only the matching relationships and their
 ends. For example, `include a -[async]-> b` leaves out synchronous calls
 and replies. Includes add to earlier selections, so this won't narrow an
@@ -492,8 +498,10 @@ replication, are written between nodes and instances inside the
 
 - A name may skip levels when that is unambiguous: `eu.primary` for
   `prod.eu.primary`.
-- `include prod.*` names a node only for its contents. The node is drawn
-  around them when that is needed to tell them apart.
+- `include prod.*` selects children and `include prod.**` selects all
+  descendants. Containers can separate branches, but a single implicit
+  container around the entire view is omitted. To keep that outer box,
+  write `include prod, prod.**`.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
 - An element named in `rank` means each of its instances; one deployed
