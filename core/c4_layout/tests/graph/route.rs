@@ -39,11 +39,11 @@ fn row() -> (Graph, Draft) {
 
 #[test]
 fn a_clear_offset_beats_a_crossing_at_the_middle() {
-    let (g, draft) = row();
+    let (g, mut draft) = row();
     // The crossing is outside the label. Both shifted lines are clear.
     let lines = vec![draft.pts.clone(), vec![(60.0, -5.0), (60.0, 5.0)]];
     let mut router = Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]);
-    let (_, route) = router.settle(0, draft);
+    let (_, route) = router.settle(0, &mut draft);
     assert_eq!(route.points, [(50.0, -APART), (150.0, -APART)]);
     let label = route.label.unwrap();
     assert_eq!(label.y + label.h, -APART - LABEL_GAP);
@@ -51,12 +51,12 @@ fn a_clear_offset_beats_a_crossing_at_the_middle() {
 
 #[test]
 fn blocked_labels_leave_the_original_route_and_placeholder_intact() {
-    let (g, draft) = row();
+    let (g, mut draft) = row();
     let lines = vec![draft.pts.clone(), vec![(100.0, -50.0), (100.0, 50.0)]];
     let mut router = Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]);
     let boxes = router.boxes.clone();
     let original = draft.pts.clone();
-    let (_, route) = router.settle(0, draft);
+    let (_, route) = router.settle(0, &mut draft);
     assert_eq!(route.points, original);
     assert_eq!(route.label.unwrap().y, 83.0);
     assert_eq!(router.boxes, boxes);
@@ -492,7 +492,7 @@ fn a_return_moves_a_distant_caption_between_the_ports() {
     let wall = g.add(Kind::Real, 0, 20.0, 20.0, 60.0);
     g.nodes[wall].x = 100.0;
     let mut router = Router::new(&g, vec![], vec![d.pts.clone()], vec![0.0; 4], vec![(0, 1)]);
-    let (_, route) = router.settle(0, d);
+    let (_, route) = router.settle(0, &mut d);
     assert!(route.points.iter().all(|p| (0.0..=200.0).contains(&p.0)));
     let label = route.label.unwrap();
     assert_eq!(label.x + label.w / 2.0, 100.0);
@@ -629,4 +629,55 @@ fn extra_corner_space_is_reserved_for_arrivals() {
     router.distribute(&mut routes, &[]);
     assert_eq!(router.lines[0], lines[0]);
     assert_eq!(router.lines[2].last(), Some(&(PORT_INSET - APART, -30.0)));
+}
+
+#[test]
+fn a_clipped_caption_uses_the_visible_gap_or_one_clear_turn() {
+    for width in [15.0, 100.0] {
+        let (mut g, _) =
+            Graph::build(&[container(None, 100.0, 100.0)], &[], Direction::TopBottom, None, None);
+        let c = &mut g.clusters[1];
+        (c.left, c.top, c.right, c.bottom) = (80.0, -160.0, 350.0, 160.0);
+        let a = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+        let b = g.add(Kind::Anchor { late: false }, 1, 0.0, 0.0, 0.0);
+        let m = g.add(Kind::Label, 0, LABEL_GAP, width + 2.0 * LABEL_GAP, 14.0);
+        let d = Draft {
+            a,
+            b,
+            input: 0,
+            flat: false,
+            reversed: false,
+            pts: vec![],
+            kept: vec![],
+            words: Some((m, 0..0)),
+        };
+        let points = vec![(50.0, 0.0), (80.0, 0.0)];
+        let mut router = Router::new(
+            &g,
+            vec![Group::new(&g, 1)],
+            vec![points.clone()],
+            vec![0.0; g.nodes.len()],
+            vec![(0, 1)],
+        );
+        let mut route = Route { points, label: Some(Rect { x: 200.0, y: 70.0, w: width, h: 14.0 }) };
+
+        // Both faces are occupied. Leave the old caption and route for later placement.
+        router.lines.push(vec![(60.0, -120.0), (60.0, 120.0)]);
+        router.attach_group(0, &d, &mut route);
+        assert_eq!(route.label.unwrap().x, 200.0);
+        assert_eq!(route.points, [(50.0, 0.0), (80.0, 0.0)]);
+
+        router.lines.pop();
+        router.attach_group(0, &d, &mut route);
+        let label = route.label.unwrap();
+        assert!(label.x + label.w <= 80.0 - LABEL_GAP);
+        assert_eq!(route.points, router.lines[0]);
+        assert_eq!(route.points.last().unwrap().0, 80.0);
+        if width == 15.0 {
+            assert_eq!(route.points, [(50.0, 0.0), (80.0, 0.0)]);
+        } else {
+            assert_eq!(route.points[0].1.abs(), 30.0);
+            assert_eq!(route.points.last().unwrap().1.abs(), 30.0 + 2.0 * STUB);
+        }
+    }
 }
