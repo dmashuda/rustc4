@@ -5,7 +5,7 @@ fn layout(nodes: &[InNode], edges: &[InEdge], direction: Direction) -> Output {
     layout_spaced(nodes, edges, direction, None, None, &[])
 }
 
-fn container(parent: Option<usize>, w: f64, padded_title: f64) -> InNode {
+pub(super) fn container(parent: Option<usize>, w: f64, padded_title: f64) -> InNode {
     let header = Header { title: padded_title - 2.0 * GROUP_PAD, ..Header::default() };
     InNode { parent, w, h: 0.0, header: Some(header) }
 }
@@ -244,25 +244,6 @@ fn a_loop_out_of_the_box_on_the_right_leaves_the_way_across_open() {
             "loop on {looped}, {left} on the left: {:?}",
             out.edges[0].points
         );
-    }
-}
-
-#[test]
-fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
-    // Where the layout keeps a group's title, turned the way lines run, is
-    // where it is drawn: at the group's top left, 16 in and as tall as the
-    // room kept for it, and to 8 past the words.
-    let nodes = [container(None, 200.0, 200.0)];
-    for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
-    {
-        let (mut g, _) = Graph::build(&nodes, &[], direction, None, None);
-        let cluster = &mut g.clusters[1];
-        (cluster.left, cluster.top, cluster.right, cluster.bottom) = (40.0, 60.0, 440.0, 360.0);
-        let turn = route::Turn(direction);
-        let drawn = turn.rect(cluster.bounds());
-        let title = turn.rect(g.title_band(1, turn));
-        assert_eq!((title.x, title.y), (drawn.x, drawn.y), "{direction:?}: {title:?} in {drawn:?}");
-        assert_eq!((title.w, title.h), (200.0 - GROUP_PAD, GROUP_PAD_TITLE), "{direction:?}");
     }
 }
 
@@ -918,9 +899,9 @@ fn one_placeholder_can_be_below_both_ends_or_between_them() {
     g.rank_together(&[InRank { rank: Rank::Same, nodes: vec![0, 1] }], &inputs.placed);
     g.break_cycles();
     g.rank();
-    g.across(&edges, false);
+    g.across(&edges);
     g.spans();
-    g.fill_in(&edges, false);
+    g.fill_in(&edges);
 
     let along = &g.edges[0];
     let between = &g.edges[1];
@@ -1008,4 +989,24 @@ fn a_cycle_keeps_every_variable_in_the_placement_order() {
     gaps.push((1, 0, 10.0));
     gaps.push((1, 2, 10.0));
     assert_eq!(gaps.order(), [3, 0, 1, 2]);
+}
+
+#[test]
+fn nested_groups_each_reserve_title_space_above_their_contents() {
+    let nodes = [
+        container(None, 80.0, 80.0),
+        container(Some(0), 80.0, 80.0),
+        InNode { parent: Some(1), w: 120.0, h: 80.0, header: None },
+    ];
+    for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
+    {
+        let out = layout(&nodes, &[], direction);
+        for pair in out.nodes.windows(2) {
+            let (outer, inner) = (&pair[0], &pair[1]);
+            assert_eq!(inner.y - outer.y, GROUP_PAD_TITLE, "{direction:?}");
+            assert_eq!(inner.x - outer.x, GROUP_PAD, "{direction:?}");
+            assert_eq!(outer.x + outer.w - inner.x - inner.w, GROUP_PAD, "{direction:?}");
+            assert_eq!(outer.y + outer.h - inner.y - inner.h, GROUP_PAD, "{direction:?}");
+        }
+    }
 }

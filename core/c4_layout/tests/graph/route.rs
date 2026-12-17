@@ -1,4 +1,6 @@
+use super::super::{GROUP_PAD, tests::container};
 use super::*;
+use c4_model::Direction;
 
 #[test]
 fn crossing_a_rectangle_and_rounding_a_corner() {
@@ -40,7 +42,7 @@ fn a_clear_offset_beats_a_crossing_at_the_middle() {
     let (g, draft) = row();
     // The crossing is outside the label. Both shifted lines are clear.
     let lines = vec![draft.pts.clone(), vec![(60.0, -5.0), (60.0, 5.0)]];
-    let mut router = Router::new(&g, Turn(Direction::TopBottom), lines, vec![0.0; 3], vec![(0, 1)]);
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]);
     let (_, route) = router.settle(0, draft);
     assert_eq!(route.points, [(50.0, -APART), (150.0, -APART)]);
     let label = route.label.unwrap();
@@ -51,7 +53,7 @@ fn a_clear_offset_beats_a_crossing_at_the_middle() {
 fn blocked_labels_leave_the_original_route_and_placeholder_intact() {
     let (g, draft) = row();
     let lines = vec![draft.pts.clone(), vec![(100.0, -50.0), (100.0, 50.0)]];
-    let mut router = Router::new(&g, Turn(Direction::TopBottom), lines, vec![0.0; 3], vec![(0, 1)]);
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]);
     let boxes = router.boxes.clone();
     let original = draft.pts.clone();
     let (_, route) = router.settle(0, draft);
@@ -80,7 +82,7 @@ fn between_rows(half_width: f64, other: Vec<Point>) -> Candidate {
         words: Some((m, 2..4)),
     };
     let lines = vec![d.pts.clone(), other];
-    Router::new(&g, Turn(Direction::TopBottom), lines, vec![0.0; 3], vec![(0, 1)]).choose(0, d)
+    Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]).choose(0, d)
 }
 
 #[test]
@@ -125,7 +127,7 @@ fn a_shortcut_must_not_hide_a_nearly_parallel_return_line() {
 fn a_blocked_middle_lane_leaves_the_first_clear_offset() {
     let (g, mut draft) = row();
     draft.words = None;
-    let mut router = Router::new(&g, Turn(Direction::TopBottom), vec![], vec![0.0; 3], vec![(0, 1)]);
+    let mut router = Router::new(&g, vec![], vec![], vec![0.0; 3], vec![(0, 1)]);
     router.boxes.push((Bounds { left: 90.0, right: 110.0, top: -4.0, bottom: 4.0 }, 3));
     let route = router.choose(0, draft);
     assert_eq!(route.pts, [(50.0, -APART), (150.0, -APART)]);
@@ -134,7 +136,7 @@ fn a_blocked_middle_lane_leaves_the_first_clear_offset() {
 #[test]
 fn only_between_rows_can_a_blocked_shortcut_go_to_repair() {
     let (g, mut draft) = row();
-    let router = Router::new(&g, Turn(Direction::TopBottom), vec![], vec![0.0; 3], vec![(0, 1)]);
+    let router = Router::new(&g, vec![], vec![], vec![0.0; 3], vec![(0, 1)]);
     // Both paths pass through the first box.
     let routes = || [0.0, 5.0].map(|y| Candidate { pts: vec![(0.0, y), (150.0, y)], label: None });
     assert!(router.best(0, &draft, routes()).is_none());
@@ -169,8 +171,8 @@ fn short_boxes_reach_the_row_boundary_before_turning() {
         weight: 1.0,
         chain: Chain::Between(Vec::new()),
     });
-    let bands = [(-60.0, 60.0), (140.0, 260.0)];
-    let ports = g.ports(1, &bands, Turn(Direction::TopBottom));
+    let bands = [Interval { lo: -60.0, hi: 60.0 }, Interval { lo: 140.0, hi: 260.0 }];
+    let ports = g.ports(1, &bands, &[]);
     let line = g.draft(&g.edges[0], 0, &bands, ports.ends[0]);
     assert_eq!(
         line.pts,
@@ -184,4 +186,23 @@ fn short_boxes_reach_the_row_boundary_before_turning() {
         ]
     );
     assert_eq!(line.kept, [0, 1, 4, 5]);
+}
+
+#[test]
+fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
+    // Where the layout keeps a group's title, turned the way lines run, is
+    // where it is drawn: at the group's top left, 16 in and as tall as the
+    // room kept for it, and to 8 past the words.
+    let nodes = [container(None, 200.0, 200.0)];
+    for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
+    {
+        let (mut g, _) = Graph::build(&nodes, &[], direction, None, None);
+        let cluster = &mut g.clusters[1];
+        (cluster.left, cluster.top, cluster.right, cluster.bottom) = (40.0, 60.0, 440.0, 360.0);
+        let turn = g.turn;
+        let drawn = turn.rect(cluster.bounds());
+        let title = turn.rect(Group::new(&g, 1).header);
+        assert_eq!((title.x, title.y), (drawn.x, drawn.y), "{direction:?}: {title:?} in {drawn:?}");
+        assert_eq!((title.w, title.h), (200.0 - GROUP_PAD, GROUP_PAD_TITLE), "{direction:?}");
+    }
 }
