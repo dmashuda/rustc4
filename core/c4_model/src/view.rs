@@ -1133,12 +1133,9 @@ impl<'a> Computing<'a> {
     fn exclude(&mut self, predicate: &Predicate) {
         match predicate {
             Predicate::Element { expr, cond, .. } => {
-                // Broad filters act on the view. Named exclusions can
-                // also block links from collapsed children.
-                let visible_only = matches!(
-                    expr,
-                    ElementExpr::Wildcard | ElementExpr::Kind { .. } | ElementExpr::Tag { .. }
-                );
+                // Only a wildcard filters the visible set. Other selectors
+                // can also block links from collapsed children.
+                let visible_only = matches!(expr, ElementExpr::Wildcard);
                 for i in 0..self.model.elements.len() {
                     if (!visible_only || self.visible[i])
                         && self.matches(expr, i)

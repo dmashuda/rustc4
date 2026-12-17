@@ -1731,23 +1731,32 @@ fn an_implicit_deployment_parent_forgets_its_excluded_group() {
 }
 
 #[test]
-fn excluding_by_tag_only_removes_children_that_were_shown() {
+fn only_wildcard_exclusions_are_limited_to_visible_elements() {
     let ws = load(&[Source {
         name: "filtered.c4".into(),
         text: "
-        specification { element box; tag legacy }
+        specification { element box; element component; tag legacy }
         model {
-            shop = box { old = box { #legacy } }
+            shop = box { old = component { #legacy } }
             other = box
             shop.old -> other 'sync'
         }
         views {
             view collapsed { include *; exclude * where tag is #legacy }
             view expanded { include *, shop.*; exclude * where tag is #legacy }
+            view filtered { include *; exclude * where kind is component }
+            view tagged { include *; exclude element.tag = #legacy }
+            view components { include *; exclude element.kind = component }
         }"
         .into(),
     }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
-    assert_eq!(summary(&ws.model.compute_view("collapsed").unwrap()).1, ["shop->other | sync"]);
-    assert!(ws.model.compute_view("expanded").unwrap().edges.is_empty());
+    for id in ["collapsed", "filtered"] {
+        assert_eq!(summary(&ws.model.compute_view(id).unwrap()).1, ["shop->other | sync"], "{id}");
+    }
+    for id in ["expanded", "tagged", "components"] {
+        let view = ws.model.compute_view(id).unwrap();
+        assert_eq!(summary(&view).0, ["shop", "other"], "{id}");
+        assert!(view.edges.is_empty(), "{id}");
+    }
 }
