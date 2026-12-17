@@ -65,6 +65,38 @@ Rust and what in a renderer, why layout must be deterministic, which files
 a new field touches. It is written for coding assistants, and is just as
 useful to people.
 
+### Measuring layout quality
+
+The layout test runs the example views and five small graphs in all four
+directions. To see the measurements for each case, run
+
+```bash
+bazel test //core/c4_layout:c4_layout_test --test_arg=diagram_quality \
+  --test_arg=--nocapture --test_output=all --nocache_test_results
+```
+
+Compare the same view before and after a change. The report excludes the
+legend so its width and height do not affect the measurements.
+
+- `boxes` counts non-group nodes. `edges` counts their diagram's routes.
+- `pairs` counts pairs of edges that cross at least once.
+- `turns` sums absolute changes of heading in units of 90 degrees.
+  Both path metrics approximate each finished cubic with eight segments.
+  They can miss small bends and crossings.
+- `aligned` counts boxes whose center shares an x or y coordinate with
+  another box's center within one pixel.
+- `fill%` is the percentage of canvas area covered by front box rectangles.
+  Groups, labels and the backs of stacks contribute no area.
+- `median_us` times five layouts after a warmup, excluding parsing and
+  rendering. Compare on the same machine and build settings. Timing is
+  informational and never fails CI.
+
+CI checks repeatability, intact edges, overlaps among boxes, group header
+contents and edge labels, and curve clearance against those regions.
+It also limits crossing pairs per view and checks alignment, turning and
+space use on chains and diamonds. Inspect the diagrams before changing a
+limit. A tighter layout can be harder to read.
+
 ## How the code is organised
 
 rustc4 is a Bazel monorepo. Rust owns all behaviour, and the front ends

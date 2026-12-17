@@ -1,4 +1,7 @@
 use super::*;
+use c4_model::{ComputedView, Direction};
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 fn edge(path: &[(f64, f64)]) -> Edge {
     Edge {
@@ -43,7 +46,9 @@ fn check_clearance(d: &Diagram) {
             }
         } else {
             // Allow contact at a port, even after rounding to hundredths.
-            regions.push((n.id.as_str(), [n.x + 0.1, n.y + 0.1, n.x + n.width - 0.1, n.y + n.height - 0.1]));
+            let right = n.behind.iter().map(|p| p.x).fold(n.x, f64::max) + n.width;
+            let bottom = n.behind.iter().map(|p| p.y).fold(n.y, f64::max) + n.height;
+            regions.push((n.id.as_str(), [n.x + 0.1, n.y + 0.1, right - 0.1, bottom - 0.1]));
         }
     }
     let titles = d.nodes.iter().filter(|n| n.group).flat_map(|n| &n.labels);
@@ -51,8 +56,19 @@ fn check_clearance(d: &Diagram) {
         let width = crate::text::width(&label.text, label.size, label.bold);
         regions.push((label.text.as_str(), label.ink(width)));
     }
+    for (i, &(owner, [l, t, r, b])) in regions.iter().enumerate() {
+        for &(other, [x, y, u, v]) in &regions[..i] {
+            assert!(
+                l >= u || x >= r || t >= v || y >= b,
+                "{}: {owner} overlaps {other} by {} x {}",
+                d.id,
+                r.min(u) - l.max(x),
+                b.min(v) - t.max(y)
+            );
+        }
+    }
     for e in &d.edges {
-        assert!(e.path.len() >= 4, "{} lost {}", d.id, e.id);
+        assert!(e.path.len() >= 4 && e.path.len() % 3 == 1, "{} lost {}", d.id, e.id);
         for &(owner, region) in &regions {
             assert!(
                 !crate::graph::stroke::path_hits(&e.path, region),
@@ -64,21 +80,194 @@ fn check_clearance(d: &Diagram) {
     }
 }
 
+/// Approximate the finished cubic strokes for comparative metrics. Clearance
+/// still uses recursive subdivision in check_clearance.
+fn samples(edge: &Edge) -> Vec<Point> {
+    let mut points = vec![edge.path[0]];
+    for p in edge.path.windows(4).step_by(3) {
+        for i in 1..=8 {
+            let t = i as f64 / 8.0;
+            let mix = |a: f64, b: f64| a + (b - a) * t;
+            let cubic = |a, b, c, d| {
+                let (ab, bc, cd) = (mix(a, b), mix(b, c), mix(c, d));
+                mix(mix(ab, bc), mix(bc, cd))
+            };
+            points.push(Point {
+                x: cubic(p[0].x, p[1].x, p[2].x, p[3].x),
+                y: cubic(p[0].y, p[1].y, p[2].y, p[3].y),
+            });
+        }
+    }
+    points.dedup();
+    points
+}
+
+fn side(a: Point, b: Point, p: Point) -> f64 {
+    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+}
+
+/// Opposite sides of the other segment. At a sample exactly on the
+/// segment, look past it to distinguish a crossing from a touch.
+fn straddles(path: &[Point], a: Point, b: Point) -> bool {
+    let before = side(a, b, path[0]);
+    let after = side(a, b, path[1]);
+    before * after < 0.0 || (after == 0.0 && path.len() > 2 && before * side(a, b, path[2]) < 0.0)
+}
+
+fn crossing(a: &[Point], b: &[Point]) -> bool {
+    a.windows(2).enumerate().any(|(i, p)| {
+        b.windows(2)
+            .enumerate()
+            .any(|(j, q)| straddles(&a[i..], q[0], q[1]) && straddles(&b[j..], p[0], p[1]))
+    })
+}
+
+/// Total change of heading in quarter turns, including rounded corners.
+fn turns(path: &[Point]) -> f64 {
+    path.windows(3)
+        .map(|p| {
+            let [a, b, c] = [p[0], p[1], p[2]];
+            let dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+            side(a, b, c).abs().atan2(dot) / std::f64::consts::FRAC_PI_2
+        })
+        .sum()
+}
+
 #[test]
-fn finished_example_curves_clear_boxes_and_text() {
-    for source in [
-        include_str!("../../../examples/shop.c4"),
-        include_str!("../../../examples/bigbank.c4"),
-        include_str!("../../../examples/library/library.c4"),
-        include_str!("../../../examples/delivery/delivery.c4"),
+fn quality_distinguishes_crossings_from_touches_and_turns_from_straights() {
+    let line = samples(&edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 0.0), (8.0, 0.0)]));
+    let other = |y| [Point { x: 4.0, y: -2.0 }, Point { x: 4.0, y: 0.0 }, Point { x: 4.0, y }];
+    assert!(crossing(&line, &other(2.0)));
+    assert!(!crossing(&line, &other(-2.0)));
+    assert!(!crossing(&line, &other(2.0)[..2]));
+    assert!(!crossing(&line, &line));
+    assert_eq!(turns(&line), 0.0);
+    assert_eq!(turns(&[line[0], line[4], other(2.0)[2]]), 1.0);
+}
+
+fn quality(name: &str, view: &ComputedView, colors: &BTreeMap<String, String>) {
+    let run = || crate::layout_with(view, colors, crate::Options { legend: false });
+    let d = run();
+    if crate::has_legend(view) {
+        check_clearance(&crate::layout(view, colors));
+    }
+    assert_eq!(d.edges.len(), view.edges.len(), "{name} lost edges");
+    check_clearance(&d);
+    let mut times = [0; 5];
+    for time in &mut times {
+        let start = Instant::now();
+        let again = run();
+        *time = start.elapsed().as_micros();
+        assert!(d == again, "{name} layout changed between runs");
+    }
+    times.sort_unstable();
+    let boxes: Vec<_> = d.nodes.iter().filter(|n| !n.group).collect();
+    let area: f64 = boxes.iter().map(|n| n.width * n.height).sum();
+    let aligned = boxes
+        .iter()
+        .filter(|a| {
+            boxes.iter().any(|b| {
+                a.id != b.id
+                    && ((a.x + a.width / 2.0 - b.x - b.width / 2.0).abs() <= 1.0
+                        || (a.y + a.height / 2.0 - b.y - b.height / 2.0).abs() <= 1.0)
+            })
+        })
+        .count();
+    let lines: Vec<_> = d.edges.iter().map(samples).collect();
+    assert!(lines.iter().all(|p| p.len() > 1), "{name} has a collapsed edge");
+    let mut pairs = Vec::new();
+    for (i, a) in lines.iter().enumerate() {
+        for (j, b) in lines[..i].iter().enumerate() {
+            if crossing(a, b) {
+                pairs.push((&d.edges[i].id, &d.edges[j].id));
+            }
+        }
+    }
+    let crossings = pairs.len();
+    let bends: f64 = lines.iter().map(|p| turns(p)).sum();
+    let fill = 100.0 * area / (d.width * d.height);
+    assert!(fill.is_finite() && bends.is_finite(), "{name} invalid geometry");
+    println!(
+        "{name:32} {:5} {:5} {crossings:5} {bends:6.1} {aligned:7} {fill:5.1} {:9}",
+        boxes.len(),
+        lines.len(),
+        times[2]
+    );
+    // Per-view ceilings from the original examples. A reduction in one
+    // view must not hide a new crossing in a different one.
+    let limit = match name {
+        "bigbank/apiApp" => 4,
+        "bigbank/ibsContainers" | "delivery/rows" => 2,
+        "shop/index" | "shop/production" | "bigbank/index" | "library/index" | "delivery/index"
+        | "delivery/current" => 1,
+        _ => 0,
+    };
+    assert!(crossings <= limit, "{name} exceeds {limit} crossing pairs: {pairs:?}");
+    // These simple graphs have known good layouts in all four directions.
+    if name.starts_with("chain/") {
+        assert!(aligned == 4 && bends < 0.01 && fill >= 35.0, "{name} should be a compact straight line");
+    }
+    if name.starts_with("diamond/") {
+        assert!(aligned == 4 && bends < 5.0 && fill >= 24.0, "{name} lost symmetry or compactness");
+    }
+}
+
+#[test]
+fn diagram_quality() {
+    println!("\n{:32} boxes edges pairs  turns aligned fill% median_us", "case");
+    for (suite, source) in [
+        ("shop", include_str!("../../../examples/shop.c4")),
+        ("bigbank", include_str!("../../../examples/bigbank.c4")),
+        ("library", include_str!("../../../examples/library/library.c4")),
+        ("delivery", include_str!("../../../examples/delivery/delivery.c4")),
     ] {
         let model =
             c4_model::load(&[c4_model::Source { name: "example.c4".into(), text: source.into() }]).model;
         assert!(!model.views.is_empty());
         for def in &model.views {
             let view = model.compute_view(&def.id).expect("example view");
-            check_clearance(&crate::layout(&view, &model.colors));
+            quality(&format!("{suite}/{}", def.id), &view, &model.colors);
         }
+    }
+
+    for (case, edges) in [
+        ("chain", "a -> b\nb -> c\nc -> d"),
+        ("diamond", "a -> b 'read'\na -> c 'write'\nb -> d\nc -> d"),
+        ("cycle", "a -> b\nb -> c 'process'\nc -> a\nc -> d"),
+        ("loop", "a -> b\nb -> b 'retry'\nb -> c\nc -> d"),
+    ] {
+        let text = format!(
+            "specification {{ element box }}
+            model {{ a = box; b = box; c = box; d = box }}
+            views {{ dynamic view index {{ autoLayout TopBottom
+            {edges}
+            }} }}"
+        );
+        all_directions(case, text);
+    }
+    all_directions(
+        "nested",
+        "specification { element box }
+        model {
+            a = box
+            g = box 'Payments' { h = box 'Processing' { b = box; c = box } }
+            d = box
+            a -> g.h.b 'submit'
+            g.h.b -> g.h.c 'validate'
+            g.h.c -> d 'send'
+        }
+        views { view index { include *, g.*, g.h.*; rank same { g.h.b, g.h.c } } }"
+            .into(),
+    );
+}
+
+fn all_directions(case: &str, text: String) {
+    let ws = c4_model::load(&[c4_model::Source { name: "quality.c4".into(), text }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let mut view = ws.model.compute_view("index").unwrap();
+    for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
+        view.direction = dir;
+        quality(&format!("{case}/{dir:?}"), &view, &ws.model.colors);
     }
 }
 
