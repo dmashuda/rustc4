@@ -1087,3 +1087,33 @@ fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
     assert_eq!(fixed.nodes[4].x, fixed.nodes[6].x);
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
 }
+
+#[test]
+fn packing_keeps_the_exit_to_a_nested_group_opposite_the_arrival() {
+    // A -> B -> C -> D, with a second link from B into the nested group
+    // containing X -> Y. Packing brings X level with B.
+    let mut nodes =
+        vec![container(None, 120.0, 90.0), container(None, 120.0, 90.0), container(Some(1), 120.0, 90.0)];
+    nodes.extend(boxes(7));
+    for (node, parent) in nodes[3..].iter_mut().zip([0, 0, 0, 0, 2, 2, 1]) {
+        node.parent = Some(parent);
+    }
+    let mut edges = vec![line(3, 4), line(4, 5), line(5, 6), line(7, 8), line(8, 9), line(4, 2)];
+    edges[5].label_w = 70.0;
+    edges[5].label_h = 14.0;
+    for dir in [Direction::LeftRight, Direction::RightLeft, Direction::TopBottom, Direction::BottomTop] {
+        let (_, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let packed = retry(Retry::Compact, f64::INFINITY).unwrap();
+        let source = packed.nodes[4];
+        let forward = |(x, y): (f64, f64)| match dir {
+            Direction::LeftRight => x - source.x - source.w,
+            Direction::RightLeft => source.x - x,
+            Direction::TopBottom => y - source.y - source.h,
+            Direction::BottomTop => source.y - y,
+        };
+        let arrow = &packed.edges[5];
+        assert!(arrow.label.is_some());
+        assert!(forward(arrow.points[0]).abs() < 0.01, "{dir:?}");
+        assert!(forward(arrow.points[1]) > 0.0, "{dir:?}");
+    }
+}

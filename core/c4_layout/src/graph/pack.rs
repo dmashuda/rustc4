@@ -40,19 +40,16 @@ impl Graph {
                 n.rank -= shift;
             }
         }
-        for i in 0..g.edges.len() {
-            let e = &g.edges[i];
+        for e in &g.edges {
             if (outer[e.from] == group) == (outer[e.to] == group) {
                 continue;
             }
             let delta = g.nodes[e.to].rank - g.nodes[e.from].rank;
-            // A group anchor can move out another step to leave a row for
-            // the caption. Never reverse a dependency between real boxes.
-            if delta < 0 && matches!(g.nodes[e.to].kind, Kind::Anchor { late: false }) {
-                if -delta < e.minlen {
-                    g.nodes[e.to].rank -= e.minlen;
-                }
-                g.turn(i);
+            // Each incoming group link has its own invisible endpoint.
+            // Keep it ahead of the source, even when the group's first
+            // box moves behind it. Clipping stops the line at the border.
+            if delta < e.minlen && matches!(g.nodes[e.to].kind, Kind::Anchor { late: false }) {
+                g.nodes[e.to].rank = g.nodes[e.from].rank + e.minlen;
             } else if delta != 0 && delta < e.minlen {
                 return None;
             }
