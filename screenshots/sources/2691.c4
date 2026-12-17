@@ -1,0 +1,23 @@
+specification { element block }
+model {
+a = block 'a' { style { size large } }
+b = block 'b' { style { size medium } }
+g = block 'Customer management platform' {
+n0 = block 'n0' { style { size small } }
+n1 = block 'n1' { style { size medium } }
+n2 = block 'n2' { style { size xs } }
+}
+a -> g 
+a -> g.n0 'uses'
+b -> g.n1 
+a -> g.n1 
+g.n0 -> b 
+g.n1 -> b 'uses'
+a -> b 
+g.n1 -> g.n2 'uses'
+g.n2 -> g.n0 'calls'
+}
+views {
+view index { include *, g.*; rank same { b,g.n1 }
+autoLayout TopBottom }
+}

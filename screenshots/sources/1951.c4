@@ -1,0 +1,19 @@
+specification { element block }
+model {
+g = block 'Enterprise Platform Management System' {
+n0 = block 'n0' { style { size large } }
+n1 = block 'n1' { style { size medium } }
+}
+a = block 'a' { style { size small } }
+b = block 'b' { style { size medium } }
+a -> g 'calls'
+a -> g.n0 
+b -> g.n1 
+g.n0 -> g.n1 'publishes all messages'
+b -> g.n0 'publishes all messages'
+g.n1 -> g.n0 'publishes all messages'
+}
+views {
+view index { include *, g.*; rank same { a,b }
+autoLayout TopBottom }
+}

@@ -1,0 +1,19 @@
+specification { element block }
+model {
+a = block 'a' { style { size large } }
+b = block 'b' { style { size medium } }
+c = block 'c' { style { size medium } }
+g = block 'Payment coordination' {
+n0 = block 'n0' { style { size xs } }
+n1 = block 'n1' { style { size medium } }
+}
+a -> g 
+a -> g.n0 
+b -> g.n1 'uses'
+a -> b 'calls'
+c -> b 
+g.n0 -> b 'uses'
+}
+views {
+view index { include *, g.*; autoLayout TopBottom }
+}

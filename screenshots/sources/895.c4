@@ -1,0 +1,18 @@
+specification { element block }
+model {
+g = block 'Internet Banking System' {
+n0 = block 'n0' { style { size small } }
+n1 = block 'n1' { style { size medium } }
+}
+a = block 'a' { style { size large } }
+b = block 'b' { style { size medium } }
+c = block 'c' { style { size medium } }
+a -> g 'calls'
+a -> g.n0 'publishes all messages'
+b -> g.n1 
+a -> b 'publishes all messages'
+b -> g.n0 'publishes all messages'
+}
+views {
+view index { include *, g.*; autoLayout TopBottom }
+}

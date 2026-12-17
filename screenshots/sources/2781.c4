@@ -1,0 +1,19 @@
+specification { element block }
+model {
+g = block 'Payment coordination' {
+n0 = block 'n0' { style { size xs } }
+n1 = block 'n1' { style { size small } }
+n2 = block 'n2' { style { size large } }
+}
+a = block 'a' { style { size large } }
+b = block 'b' { style { size xs } }
+c = block 'c' { style { size medium } }
+a -> g 
+a -> g.n0 'calls'
+b -> g.n1 'publishes all messages'
+c -> g.n0 'uses'
+}
+views {
+view index { include *, g.*; rank same { a,b,g.n0,g.n1 }
+autoLayout BottomTop }
+}

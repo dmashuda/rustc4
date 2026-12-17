@@ -1,0 +1,26 @@
+specification { element block }
+model {
+g = block 'Internet Banking System' {
+n0 = block 'n0' { style { size small } }
+n1 = block 'n1' { style { size small } }
+n2 = block 'n2' { style { size large } }
+n3 = block 'n3' { style { size small } }
+n4 = block 'n4' { style { size small } }
+}
+a = block 'a' { style { size medium } }
+b = block 'b' { style { size medium } }
+c = block 'c' { style { size xs } }
+a -> g 'calls'
+a -> g.n0 
+b -> g.n1 
+g.n2 -> a 'publishes all messages'
+b -> g.n3 'calls'
+g.n2 -> g.n3 
+b -> a 
+g.n1 -> a 'publishes all messages'
+a -> c 'publishes all messages'
+}
+views {
+view index { include *, g.*; rank same { b,g.n1 }
+autoLayout TopBottom }
+}

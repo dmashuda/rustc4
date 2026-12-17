@@ -1,0 +1,23 @@
+specification { element block }
+model {
+a = block 'a' { style { size medium } }
+b = block 'b' { style { size small } }
+g = block 'Enterprise Platform Management System' {
+n0 = block 'n0' { style { size xs } }
+n1 = block 'n1' { style { size large } }
+n2 = block 'n2' { style { size large } }
+n3 = block 'n3' { style { size xs } }
+}
+a -> g 'publishes all messages'
+a -> g.n0 
+b -> g.n1 'uses'
+g.n0 -> g.n3 'uses'
+g.n0 -> a 'uses'
+a -> g.n1 
+g.n3 -> g.n1 'publishes all messages'
+g.n1 -> b 'publishes all messages'
+b -> g.n3 
+}
+views {
+view index { include *, g.*; autoLayout TopBottom }
+}
