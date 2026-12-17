@@ -5,6 +5,14 @@ use super::geometry::{Bounds, clip, crosses};
 
 pub(super) type Point = (f64, f64);
 
+/// A negative dot product means a turn sharper than a right angle.
+pub(super) fn doubles_back(pts: &[Point]) -> bool {
+    pts.windows(3).any(|w| {
+        let [a, b, c] = [w[0], w[1], w[2]];
+        (b.0 - a.0) * (c.0 - b.0) + (b.1 - a.1) * (c.1 - b.1) < 0.0
+    })
+}
+
 /// Boundary contact is legal, including where a line starts at a port.
 pub(super) fn enters(p: Point, q: Point, rect: Bounds) -> bool {
     crosses(p, q, rect.grown(-1e-6))
@@ -47,6 +55,10 @@ fn waypoints(rect: Bounds, p: Point, q: Point, points: &mut Vec<Point>) {
 /// stretch costs a port stub and each crossing costs a row gap.
 pub(super) fn leg(a: Point, b: Point) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() + super::STUB
+}
+
+pub(super) fn cost(line: &[Point], penalty: impl Fn(Point, Point) -> f64) -> f64 {
+    line.windows(2).map(|w| leg(w[0], w[1]) + penalty(w[0], w[1])).sum()
 }
 
 /// Count a crossing once per line. For close parallel lines, charge
