@@ -142,3 +142,46 @@ fn only_between_rows_can_a_blocked_shortcut_go_to_repair() {
     let repair = router.best(0, &draft, routes()).unwrap();
     assert_eq!(repair.pts, routes()[0].pts);
 }
+
+#[test]
+fn a_title_gap_must_fit_the_whole_fan() {
+    let space = Interval { lo: 20.0, hi: 20.0 + 3.0 * FAN_GAP };
+    let ports = space.ports(2, FAN_GAP).unwrap();
+    assert_eq!([ports(0), ports(1)], [20.0 + FAN_GAP, 20.0 + 2.0 * FAN_GAP]);
+    assert!(space.ports(3, FAN_GAP).is_none());
+    let narrow = Interval { lo: 20.0, hi: 24.0 };
+    assert_eq!(narrow.ports(1, FAN_GAP).unwrap()(0), 22.0);
+}
+
+#[test]
+fn short_boxes_reach_the_row_boundary_before_turning() {
+    let (mut g, draft) = row();
+    let (a, b) = (draft.a, draft.b);
+    g.nodes[b].rank = 1;
+    g.nodes[b].y = 200.0;
+    g.set = vec![a, b];
+    g.edges.push(Edge {
+        from: a,
+        to: b,
+        input: Some(0),
+        reversed: false,
+        minlen: 1,
+        weight: 1.0,
+        chain: vec![a, b],
+    });
+    let bands = [(-60.0, 60.0), (140.0, 260.0)];
+    let ports = g.ports(1, &bands, Turn(Direction::TopBottom));
+    let line = g.draft(&g.edges[0], 0, &bands, ports.ends[0]);
+    assert_eq!(
+        line.pts,
+        [
+            (32.0, 30.0),
+            (32.0, 30.0 + STUB),
+            (32.0, 60.0),
+            (168.0, 140.0),
+            (168.0, 170.0 - STUB),
+            (168.0, 170.0)
+        ]
+    );
+    assert_eq!(line.kept, [0, 1, 4, 5]);
+}
