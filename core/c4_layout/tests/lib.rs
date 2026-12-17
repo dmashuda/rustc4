@@ -819,3 +819,29 @@ fn a_view_beside_what_it_was_marks_what_differs() {
     let plain = serde_json::to_value(layout(&now.compute_view("index").unwrap(), &now.colors)).unwrap();
     assert!(plain["nodes"][0].get("mark").is_none() && plain["edges"][0].get("mark").is_none());
 }
+
+#[test]
+fn icons_and_words_share_the_usable_area_of_each_shape() {
+    use c4_model::{IconPosition, ViewNode};
+    let mut node = ViewNode { title: "Order history".into(), ..Default::default() };
+    node.style.icon = Some("https://example.com/i.svg".into());
+    node.style.multiple = true;
+    for name in Shape::NAMES {
+        node.style.shape = Shape::parse(name).unwrap();
+        let [left, right, top, bottom] = shape::insets(node.style.shape);
+        for position in IconPosition::NAMES {
+            node.style.icon_position = IconPosition::parse(position).unwrap();
+            let measure::Measured::Box(s) = measure::measure(&node) else { panic!("expected a box") };
+            let icon = s.icon.unwrap();
+            let x = s.centre - s.words.w / 2.0;
+            let y = s.top;
+            let x0 = x.min(icon.x);
+            let x1 = (x + s.words.w).max(icon.x + icon.w);
+            let y0 = y.min(icon.y);
+            let y1 = (y + s.words.h).max(icon.y + icon.h);
+            assert!(x0 >= left && x1 <= s.w - right && y0 >= top && y1 <= s.h - bottom, "{name} {position}");
+            assert!((x0 - left - (s.w - right - x1)).abs() < 0.01, "{name} {position}");
+            assert!((y0 - top - (s.h - bottom - y1)).abs() < 0.01, "{name} {position}");
+        }
+    }
+}
