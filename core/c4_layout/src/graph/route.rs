@@ -19,15 +19,76 @@ use super::{
 /// Keep ports away from rounded box corners.
 const PORT_INSET: f64 = 18.0;
 
+/// Work along a face as x, with y perpendicular to the box.
+/// Swapping coordinates also maps local geometry back to the graph.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Axis {
+    Horizontal,
+    Vertical,
+}
+
+impl Axis {
+    fn point(self, (x, y): Point) -> Point {
+        match self {
+            Self::Horizontal => (x, y),
+            Self::Vertical => (y, x),
+        }
+    }
+
+    fn orient(self, line: &mut [Point]) {
+        if self == Self::Vertical {
+            for (x, y) in line {
+                std::mem::swap(x, y);
+            }
+        }
+    }
+
+    fn bounds(self, r: Bounds) -> Bounds {
+        let (left, top) = self.point((r.left, r.top));
+        let (right, bottom) = self.point((r.right, r.bottom));
+        Bounds { left, right, top, bottom }
+    }
+
+    fn span(self, n: &super::Node, inset: f64) -> Interval {
+        let (x, _) = self.point((n.x, n.y));
+        let (half, _) = self.point((n.wl, n.h / 2.0));
+        let reach = (half - inset).max(0.0);
+        Interval { lo: x - reach, hi: x + reach }
+    }
+}
+
+enum Adjustment {
+    Slide(usize),
+    Separate(Axis, f64),
+}
+
 #[derive(Clone, Copy)]
 struct End<'a> {
-    side: (usize, bool),
+    side: (usize, Axis, bool),
     x: f64,
     angle: f64,
     at: usize,
     back: bool,
     edge: &'a Edge,
     input: usize,
+}
+
+impl End<'_> {
+    // A reversed graph edge arrives at the start of the stored line.
+    fn arrives(&self) -> bool {
+        self.back != self.edge.reversed
+    }
+}
+
+fn crowded_arrivals(fan: &[End<'_>]) -> bool {
+    let mut last = f64::NEG_INFINITY;
+    for end in fan.iter().filter(|e| e.arrives()) {
+        if end.x - last < stroke::TIP_WIDTH {
+            return true;
+        }
+        last = end.x;
+    }
+    false
 }
 
 /// Adjacent tips closer than a stroked normal arrow form one cluster.
@@ -130,15 +191,14 @@ impl Approach {
         left < u && u < right
     }
 
-    /// A better attachment must not worsen a crossing, add a parallel
-    /// run, or sweep over another line's bend. Separation also requires
-    /// the new diagonal to have no crossings at all.
-    fn gain(self, x: f64, other: &[Point], old: &path::Proximity, separating: bool) -> Option<f64> {
-        let new = path::proximity((x, self.p.1), self.b, other, true);
-        if (separating && new.crossings != 0) || other.iter().any(|&pt| self.swept(x, pt)) {
-            return None;
-        }
-        old.gain(new)
+    /// When splitting a shared stub leave its original side open.
+    /// A slide keeps a margin on both sides of the swept strip.
+    fn lane(self, dx: f64, spacing: bool) -> Bounds {
+        let (x, y) = self.start;
+        let limit = x + dx + if spacing { dx.signum() * CLEAR_BOX } else { 0.0 };
+        let lane =
+            Bounds { left: x.min(limit), right: x.max(limit), top: y.min(self.p.1), bottom: y.max(self.p.1) };
+        if spacing { lane } else { lane.grown(CLEAR_BOX) }
     }
 
     fn blocked(self, x: f64, r: Bounds) -> bool {
@@ -615,18 +675,6 @@ impl<'a> Router<'a> {
             && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
     }
 
-    /// Keep the entire swept lane free so adjacent ports cannot trade places.
-    fn clear_lane(
-        &self,
-        at: usize,
-        edge: &Edge,
-        labels: &[Bounds],
-        lane: Bounds,
-        blocked: impl Fn(Bounds) -> bool,
-    ) -> bool {
-        self.clear_obstacles(edge, labels, blocked) && self.empty_lane(at, lane)
-    }
-
     fn empty_lane(&self, at: usize, lane: Bounds) -> bool {
         !self
             .lines
@@ -635,42 +683,76 @@ impl<'a> Router<'a> {
             .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
     }
 
-    /// Try the full spacing first. If room is tight a partial move can
-    /// still distinguish the tips. Keep the rest of the route fixed.
-    fn separate(
+    /// Slide toward the bend for a clearer diagonal, or take the first
+    /// safe step toward a free slot. Both moves keep the next bend fixed.
+    fn adjust(
         &self,
         at: usize,
         edge: &Edge,
         labels: &[Bounds],
         line: &mut [Point],
-        shift: f64,
+        goal: Adjustment,
     ) -> Option<f64> {
         let approach = Approach::new(line)?;
-        let dx = [shift, shift * 0.75, shift * 0.5].into_iter().find(|&dx| {
-            let x = approach.start.0 + dx;
-            if !self.clear_obstacles(edge, labels, |r| approach.blocked(x, r)) {
-                return false;
+        let Approach { start, p, b, stub, .. } = approach;
+        let (axis, dx, steps) = match goal {
+            Adjustment::Separate(axis, shift) => (axis, shift, [1.0, 0.75, 0.5]),
+            Adjustment::Slide(node) => {
+                let span = Axis::Horizontal.span(&self.g.nodes[node], PORT_INSET);
+                if stub != 1 || (b.0 - p.0).abs() < STUB || p.0 < span.lo || p.0 > span.hi {
+                    return None;
+                }
+                let dx = (b.0.clamp(span.lo, span.hi) - p.0).clamp(-2.0 * STUB, 2.0 * STUB);
+                (Axis::Horizontal, dx, [1.0, 0.5, 0.25])
             }
-            // Two stubs can start together. Leave the old side open, but
-            // keep the swept strip and the space ahead of the new stub free.
-            let (start, p) = (approach.start, approach.p);
-            let limit = x + dx.signum() * CLEAR_BOX;
-            let lane = Bounds {
-                left: start.0.min(limit),
-                right: start.0.max(limit),
-                top: start.1.min(p.1),
-                bottom: start.1.max(p.1),
-            };
-            self.lines.iter().enumerate().all(|(j, other)| {
-                j == at
-                    || (!other.windows(2).any(|w| enters(w[0], w[1], lane))
-                        && approach
-                            .gain(x, other, &path::proximity(p, approach.b, other, true), true)
-                            .is_some())
-            })
-        })?;
-        approach.move_by(line, dx);
-        Some(dx)
+        };
+        let spacing = matches!(goal, Adjustment::Separate(..));
+        let others = || self.lines.iter().enumerate().filter_map(|(i, l)| (i != at).then_some(l));
+        let proximity =
+            |x, other: &[Point]| path::proximity(axis.point((x, p.1)), axis.point(b), other, true);
+        let original: Vec<_> = others().map(|l| proximity(p.0, l)).collect();
+        if !spacing && !original.iter().any(path::Proximity::crowded) {
+            return None;
+        }
+        let mut best = 0.0;
+        let mut shift = None;
+        for step in steps {
+            let delta = dx * step;
+            if !spacing && delta.abs() < STUB / 2.0 {
+                break;
+            }
+            let x = p.0 + delta;
+            let lane = axis.bounds(approach.lane(delta, spacing));
+            let blocked = if spacing { enters } else { crosses };
+            let port = axis.point(start);
+            let gain = others().zip(&original).try_fold(0.0, |sum, (other, old)| {
+                let new = proximity(x, other);
+                // A contact at a shared port must not turn into a
+                // crossing. Elsewhere gain checks the existing crossing.
+                let shared = other.first() == Some(&port) || other.last() == Some(&port);
+                if (spacing && shared && new.crossings != 0)
+                    || other.windows(2).any(|w| blocked(w[0], w[1], lane))
+                    || other.iter().any(|&q| approach.swept(x, axis.point(q)))
+                {
+                    return None;
+                }
+                Some(sum + old.gain(new)?)
+            });
+            let Some(gain) = gain else { continue };
+            if (!spacing && gain <= best)
+                || !self.clear_obstacles(edge, labels, |r| approach.blocked(x, axis.bounds(r)))
+            {
+                continue;
+            }
+            best = gain;
+            shift = Some(delta);
+            if spacing {
+                break;
+            }
+        }
+        let shift = shift?;
+        approach.move_by(line, shift);
+        Some(shift)
     }
 
     /// The actual approaches can differ from the original placeholders.
@@ -689,98 +771,55 @@ impl<'a> Router<'a> {
                     continue;
                 }
                 let end = if back { line.len() - 1 } else { 0 };
-                let at = |k| line[end.abs_diff(k)];
-                let (x, y) = at(0);
-                // Angled ends occupy space too. Approach::new decides
-                // whether the endpoint itself can move.
-                if (y - n.y).abs() < n.h / 2.0 - 0.01 {
+                let (u, v) = line[end];
+                let axis = if (v - n.y).abs() >= n.h / 2.0 - 0.01 {
+                    Axis::Horizontal
+                } else if (u - n.x).abs() >= n.wl - 0.01 {
+                    Axis::Vertical
+                } else {
                     continue;
-                }
+                };
+                let at = |k| axis.point(line[end.abs_diff(k)]);
+                let (x, y) = at(0);
+                let side = (node, axis, y > axis.point((n.x, n.y)).1);
                 let angle = (1..line.len()).find(|&k| at(k).0 != x).map_or(0.0, |k| {
                     let q = at(k);
                     (q.0 - x).atan2((q.1 - at(k - 1).1).abs())
                 });
-                fans.push(End { side: (node, y > n.y), x, angle, at: i, back, edge, input });
+                fans.push(End { side, x, angle, at: i, back, edge, input });
             }
         }
         fans.sort_by(|a, b| a.side.cmp(&b.side).then(a.x.total_cmp(&b.x)).then(a.angle.total_cmp(&b.angle)));
-        for fan in fans.chunk_by_mut(|a, b| a.side == b.side) {
-            let n = &self.g.nodes[fan[0].side.0];
-            let reach = (n.wl - PORT_INSET).max(0.0);
-            let side = Interval { lo: n.x - reach, hi: n.x + reach };
-            spread(fan, side, |end, shift| {
-                let End { at, back, edge, input, .. } = end;
-                let route = routes[input].as_mut()?;
-                let mut pts = self.lines[at].clone();
-                if back {
-                    pts.reverse();
+        // Give every face the usual corner inset first. Only spend
+        // the extra space near corners for still crowded incoming tips.
+        for inset in [PORT_INSET, APART] {
+            for fan in fans.chunk_by_mut(|a, b| a.side == b.side) {
+                let (node, axis, _) = fan[0].side;
+                if inset == APART && !crowded_arrivals(fan) {
+                    continue;
                 }
-                let dx = self.separate(at, edge, labels, &mut pts, shift)?;
-                if back {
-                    pts.reverse();
-                }
-                route.points = self.drawing_points(&pts, edge.reversed);
-                self.lines[at] = pts;
-                Some(dx)
-            });
-        }
-    }
-
-    /// Slide a port along its box, keeping its stub and the next bend.
-    /// Only the first diagonal and its collinear controls may change.
-    fn slide(&self, at: usize, edge: &Edge, labels: &[Bounds], line: &mut [Point], node: usize) {
-        let Some(approach) = Approach::new(line) else { return };
-        let Approach { start, p, b, stub, .. } = approach;
-        if stub != 1 || (b.0 - p.0).abs() < STUB {
-            return;
-        }
-        let others = || self.lines.iter().enumerate().filter_map(|(i, l)| (i != at).then_some(l));
-        let n = &self.g.nodes[node];
-        let reach = n.wl - PORT_INSET;
-        if (p.0 - n.x).abs() > reach {
-            return;
-        }
-        // Moving toward the bend can only shorten the diagonal.
-        let dx = (b.0.clamp(n.x - reach, n.x + reach) - p.0).clamp(-2.0 * STUB, 2.0 * STUB);
-        if dx.abs() < STUB / 2.0 {
-            return;
-        }
-        let original: Vec<_> = others().map(|l| path::proximity(p, b, l, true)).collect();
-        if !original.iter().any(path::Proximity::crowded) {
-            return;
-        }
-        let mut best = 0.0;
-        let mut shift = 0.0;
-        for step in [1.0, 0.5, 0.25] {
-            // Skip tiny shifts that disturb port spacing for little visible gain.
-            if dx.abs() * step < STUB / 2.0 {
-                break;
+                spread(fan, axis.span(&self.g.nodes[node], inset), |end, shift| {
+                    // Keep departures in the fan as fixed neighbors.
+                    if inset == APART && !end.arrives() {
+                        return None;
+                    }
+                    let End { at, back, edge, input, .. } = end;
+                    let route = routes[input].as_mut()?;
+                    let mut pts = self.lines[at].clone();
+                    axis.orient(&mut pts);
+                    if back {
+                        pts.reverse();
+                    }
+                    let dx = self.adjust(at, edge, labels, &mut pts, Adjustment::Separate(axis, shift))?;
+                    if back {
+                        pts.reverse();
+                    }
+                    axis.orient(&mut pts);
+                    route.points = self.drawing_points(&pts, edge.reversed);
+                    self.lines[at] = pts;
+                    Some(dx)
+                });
             }
-            let x = p.0 + dx * step;
-            // Never trade a better crossing for crowding another line.
-            let gain = others()
-                .zip(&original)
-                .try_fold(0.0, |sum, (l, old)| approach.gain(x, l, old, false).map(|gain| sum + gain));
-            let Some(gain) = gain else { continue };
-            if gain <= best {
-                continue;
-            }
-            let lane = Bounds {
-                left: x.min(p.0),
-                right: x.max(p.0),
-                top: p.1.min(start.1),
-                bottom: p.1.max(start.1),
-            }
-            .grown(CLEAR_BOX);
-            let blocked = |r| approach.blocked(x, r);
-            if !self.clear_lane(at, edge, labels, lane, blocked) {
-                continue;
-            }
-            best = gain;
-            shift = x - p.0;
-        }
-        if shift != 0.0 {
-            approach.move_by(line, shift);
         }
     }
 
@@ -799,9 +838,9 @@ impl<'a> Router<'a> {
         let span = Interval { lo: start.0.min(end.0), hi: start.0.max(end.0) };
         if span.width() > 2.0 * STUB {
             let mut pts = line.clone();
-            self.slide(at, edge, labels, &mut pts, edge.from);
+            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.from));
             pts.reverse();
-            self.slide(at, edge, labels, &mut pts, edge.to);
+            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.to));
             pts.reverse();
             if pts != *line {
                 route.points = self.drawing_points(&pts, edge.reversed);
@@ -824,15 +863,15 @@ impl<'a> Router<'a> {
             return;
         }
         for n in [edge.from, edge.to] {
-            let node = &self.g.nodes[n];
-            if (x - node.x).abs() > node.wl - PORT_INSET {
+            let span = Axis::Horizontal.span(&self.g.nodes[n], PORT_INSET);
+            if x < span.lo || x > span.hi {
                 return;
             }
         }
         let (p, q) = ((x, start.1), (x, end.1));
         // Keep the whole swept strip clear so ports cannot trade places.
         let lane = Bounds { left: span.lo, right: span.hi, top: p.1, bottom: q.1 }.grown(CLEAR_BOX);
-        if !self.clear_lane(at, edge, labels, lane, |r| enters(p, q, r)) {
+        if !self.empty_lane(at, lane) || !self.clear_obstacles(edge, labels, |r| enters(p, q, r)) {
             return;
         }
         self.lines[at] = vec![p, q];
@@ -1130,14 +1169,14 @@ impl Graph {
             let stub = y + sign * STUB;
             // A short box may need to reach its row's edge before turning.
             let row = (sign * boundary > sign * stub + 1.0).then_some(boundary);
-            let reach = (node.wl - PORT_INSET).max(0.0);
+            let span = Axis::Horizontal.span(node, PORT_INSET);
             // Use the gap beyond the titles only if the whole fan fits.
             let fan = self.under_titles(n, side, boundary, groups).and_then(|(end, edge)| {
                 let past = end + CLEAR_BOX;
-                if past <= node.x - reach {
+                if past <= span.lo {
                     return None;
                 }
-                let gap = Interval::new(past, node.x + reach)?;
+                let gap = Interval::new(past, span.hi)?;
                 Some((gap.ports(same.len(), FAN_GAP)?, edge))
             });
             for (k, &(_, _, next, edge, end)) in same.iter().enumerate() {
@@ -1147,7 +1186,7 @@ impl Graph {
                     (port(k), Some(*outer))
                 } else {
                     // Aim toward the next point, clear of the box's corners.
-                    (node.x + ((next - node.x) * 0.35).clamp(-reach, reach), None)
+                    ((node.x + (next - node.x) * 0.35).clamp(span.lo, span.hi), None)
                 };
                 let returning = side == Side::Bottom && end == 1;
                 ends[edge][end] = Port {

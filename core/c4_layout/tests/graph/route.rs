@@ -294,10 +294,10 @@ fn a_crowded_diagonal_can_slide_but_cannot_pass_another_port() {
     let before = line.clone();
     let lines = vec![line.clone(), vec![(0.0, 84.0), (140.0, 44.0)], vec![(8.0, 30.0), (8.0, 44.0)]];
     let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
-    router.slide(0, &edge, &[], &mut line, a);
+    router.adjust(0, &edge, &[], &mut line, Adjustment::Slide(a));
     assert_eq!(line, before);
     router.lines.pop();
-    router.slide(0, &edge, &[], &mut line, a);
+    router.adjust(0, &edge, &[], &mut line, Adjustment::Slide(a));
     assert!(line[0].0 > 0.0);
     assert_eq!(line[0].0, line[1].0);
     assert_eq!(line.len(), before.len());
@@ -344,7 +344,7 @@ fn a_slide_cannot_sweep_over_a_label_or_a_bend() {
     let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
     let slide = |router: &Router, labels: &[Bounds]| {
         let mut pts = router.lines[0].clone();
-        router.slide(0, &edge, labels, &mut pts, edge.from);
+        router.adjust(0, &edge, labels, &mut pts, Adjustment::Slide(edge.from));
         pts[0].0
     };
     assert_eq!(slide(&router, &[]), 28.0);
@@ -396,17 +396,22 @@ fn coincident_ports_follow_their_approaches_and_respect_a_blocked_side() {
     occupied.push(vec![(80.0, 30.0), (-20.0, 170.0)]);
     let mut blocked = Router::new(&g, vec![], occupied.clone(), vec![0.0; 4], vec![]);
     routes.push(None);
-    blocked.distribute(&mut routes, &[]);
+    let left = Bounds { left: -47.0, right: -34.0, top: 162.0, bottom: 166.0 };
+    blocked.distribute(&mut routes, &[left]);
     assert_eq!(blocked.lines, occupied);
+    // Removing the outer obstacle frees six pixels near the corner.
+    blocked.distribute(&mut routes, &[]);
+    assert_eq!(blocked.lines[1].last(), Some(&(-38.0, 170.0)));
+    blocked.lines = occupied;
     // Six pixels of spare space allow a half step, preserving the full gap.
     *blocked.lines[2].last_mut().unwrap() = (-14.0, 170.0);
-    blocked.distribute(&mut routes, &[]);
+    blocked.distribute(&mut routes, &[left]);
     assert_eq!(blocked.lines[0].last(), Some(&(-26.0, 170.0)));
     routes.pop();
     g.edges.pop();
     let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 3], vec![]);
     let words = Bounds { left: -30.0, right: -10.0, top: 150.0, bottom: 166.0 };
-    router.distribute(&mut routes, &[words]);
+    router.distribute(&mut routes, &[left, words]);
     assert_eq!(router.lines, lines);
     router.distribute(&mut routes, &[]);
     assert_eq!(router.lines[1], lines[1]);
@@ -427,9 +432,15 @@ fn separation_keeps_the_same_text_margin_as_alignment() {
     let router = Router::new(&g, vec![], lines, vec![], vec![]);
     // Only the half step clears the caption, by two pixels.
     let words = Bounds { left: 8.0, right: 30.0, top: 32.0, bottom: 39.0 };
-    assert_eq!(router.separate(0, &edge, &[words], &mut line, APART), None);
+    assert_eq!(
+        router.adjust(0, &edge, &[words], &mut line, Adjustment::Separate(Axis::Horizontal, APART)),
+        None
+    );
     let clear = Bounds { left: 9.0, ..words };
-    assert_eq!(router.separate(0, &edge, &[clear], &mut line, APART), Some(6.0));
+    assert_eq!(
+        router.adjust(0, &edge, &[clear], &mut line, Adjustment::Separate(Axis::Horizontal, APART)),
+        Some(6.0)
+    );
 }
 
 #[test]
@@ -439,14 +450,22 @@ fn separation_cannot_start_a_close_parallel_run() {
     lines[1] = vec![(36.0, 64.0), (106.0, 134.0)];
     let mut line = lines[0].clone();
     let router = Router::new(&g, vec![], lines, vec![], vec![]);
-    assert_eq!(router.separate(0, &edge, &[], &mut line, APART), None);
+    assert_eq!(router.adjust(0, &edge, &[], &mut line, Adjustment::Separate(Axis::Horizontal, APART)), None);
 }
 
 #[test]
 fn a_cluster_uses_space_inward_from_either_corner() {
     let (_, edge, _) = crossing_diagonal();
     let side = Interval { lo: -36.0, hi: 36.0 };
-    let end = |x| End { side: (0, true), x, angle: 0.0, at: 0, back: true, edge: &edge, input: 0 };
+    let end = |x| End {
+        side: (0, Axis::Horizontal, true),
+        x,
+        angle: 0.0,
+        at: 0,
+        back: true,
+        edge: &edge,
+        input: 0,
+    };
     let mut fan = [-36.0, -36.0, -36.0, 36.0, 36.0, 36.0].map(end);
     spread(&mut fan, side, |_, dx| Some(dx));
     assert_eq!(fan.map(|e| e.x), [-36.0, -24.0, -12.0, 12.0, 24.0, 36.0]);
@@ -533,4 +552,81 @@ fn a_group_detour_can_use_either_side_but_must_leave_occupied_ports_alone() {
         let alternate = router.around_group(0, &d, &old).unwrap();
         assert_eq!(alternate.pts[0], old[0]);
     }
+}
+
+#[test]
+fn side_arrivals_use_the_same_slots_and_clearance_in_either_direction() {
+    for sign in [-1.0, 1.0] {
+        let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+        let target = g.add(Kind::Real, 0, 50.0, 50.0, 50.0);
+        let mut lines = Vec::new();
+        let mut routes = Vec::new();
+        for (i, y) in [-75.0, 75.0].into_iter().enumerate() {
+            let source = g.add(Kind::Real, 0, 40.0, 40.0, 60.0);
+            g.nodes[source].x = 230.0 * sign;
+            g.nodes[source].y = y;
+            let mut line = vec![(50.0 * sign, 0.0), (64.0 * sign, 0.0), (176.0 * sign, y), (190.0 * sign, y)];
+            let reversed = i == 0;
+            let (from, to) = if reversed {
+                (target, source)
+            } else {
+                line.reverse();
+                (source, target)
+            };
+            g.edges.push(Edge {
+                from,
+                to,
+                input: Some(i),
+                minlen: 1,
+                weight: 1.0,
+                reversed,
+                chain: Chain::Between(vec![]),
+            });
+            lines.push(line);
+            routes.push(Some(Route { points: vec![], label: None }));
+        }
+        let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 3], vec![]);
+        let obstacle = Bounds { left: 51.0, right: 63.0, top: -20.0, bottom: -3.0 };
+        let obstacle = if sign < 0.0 { Bounds { left: -63.0, right: -51.0, ..obstacle } } else { obstacle };
+        router.distribute(&mut routes, &[obstacle]);
+        assert_eq!(router.lines[0], lines[0]);
+        assert_eq!(router.lines[1].last(), Some(&(sign * 50.0, APART)));
+        router.lines = lines.clone();
+        router.distribute(&mut routes, &[]);
+        let points = &routes[0].as_ref().unwrap().points;
+        assert_eq!(points.last(), Some(&(sign * 50.0, -7.0)));
+        assert_eq!(points[0], lines[0][3]);
+        // The 14-pixel span has room for seven pixels on one side and five on the other.
+        assert_eq!(router.lines[1].last(), Some(&(sign * 50.0, 5.0)));
+    }
+}
+
+#[test]
+fn extra_corner_space_is_reserved_for_arrivals() {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    // The usual inset leaves only the center slot. The second pass
+    // can move the right arrival, but the left departure must stay put.
+    let node = g.add(Kind::Real, 0, PORT_INSET, PORT_INSET, 60.0);
+    let mut lines = Vec::new();
+    let mut routes = Vec::new();
+    for (i, x) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
+        let from = g.add(Kind::Real, 0, 40.0, 40.0, 60.0);
+        g.nodes[from].x = x;
+        g.nodes[from].y = -200.0;
+        g.edges.push(Edge {
+            from,
+            to: node,
+            input: Some(i),
+            minlen: 1,
+            weight: 1.0,
+            reversed: i == 0,
+            chain: Chain::Between(vec![]),
+        });
+        lines.push(vec![(x, -170.0), (x, -156.0), (0.0, -44.0), (0.0, -30.0)]);
+        routes.push(Some(Route { points: vec![], label: None }));
+    }
+    let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 4], vec![]);
+    router.distribute(&mut routes, &[]);
+    assert_eq!(router.lines[0], lines[0]);
+    assert_eq!(router.lines[2].last(), Some(&(PORT_INSET - APART, -30.0)));
 }
