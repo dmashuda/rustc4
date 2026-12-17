@@ -206,3 +206,35 @@ fn a_title_is_along_the_top_of_its_group_as_drawn_whichever_way() {
         assert_eq!((title.w, title.h), (200.0 - GROUP_PAD, GROUP_PAD_TITLE), "{direction:?}");
     }
 }
+
+#[test]
+fn facing_ports_align_beside_fixed_words_only_in_a_clear_lane() {
+    let (mut g, _) = Graph::build(&[], &[], Direction::RightLeft, None, None);
+    let a = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    let b = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    g.nodes[b].y = 200.0;
+    g.nodes[b].x = 20.0;
+    let edge = Edge {
+        from: a,
+        to: b,
+        input: Some(0),
+        minlen: 1,
+        weight: 1.0,
+        reversed: true,
+        chain: Chain::Between(vec![]),
+    };
+    let line = vec![(0.0, 30.0), (0.0, 44.0), (20.0, 156.0), (20.0, 170.0)];
+    let label = g.turn.rect(Bounds { left: 12.0 + LABEL_GAP, right: 65.0, top: 92.0, bottom: 108.0 });
+    let original: Vec<_> = line.iter().rev().map(|&(x, y)| g.turn.point(x, y)).collect();
+    let mut route = Route { points: original.clone(), label: Some(label) };
+    // A neighbouring port would be swept past even though the new line misses it.
+    let lines = vec![line, vec![(1.0, 30.0), (1.0, 44.0)]];
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
+    router.align(0, &edge, &mut route);
+    assert_eq!(route.points, original);
+    router.lines.pop();
+    router.align(0, &edge, &mut route);
+    assert_eq!(route.points, [(-170.0, 12.0), (-30.0, 12.0)]);
+    assert_eq!(route.label, Some(label));
+    assert_eq!(router.lines[0], [(12.0, 30.0), (12.0, 170.0)]);
+}
