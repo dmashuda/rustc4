@@ -4,10 +4,8 @@
 
 use std::ops::Range;
 
-use c4_model::Direction;
-
 use super::build::{Inputs, LoopPlan, Placed};
-use super::geometry::crosses;
+use super::geometry::{Side, Turn, crosses};
 use super::{
     APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind,
     LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
@@ -16,46 +14,6 @@ use super::{
     Interval,
     path::{self, Point, enters},
 };
-
-/// Everything is worked out as if lines ran top to bottom: this turns it
-/// the way they are to run.
-#[derive(Clone, Copy)]
-pub(super) struct Turn(pub(super) Direction);
-
-impl Turn {
-    fn point(self, x: f64, y: f64) -> (f64, f64) {
-        match self.0 {
-            Direction::TopBottom => (x, y),
-            Direction::BottomTop => (x, -y),
-            Direction::LeftRight => (y, x),
-            Direction::RightLeft => (-y, x),
-        }
-    }
-
-    pub(super) fn rect(self, of: Bounds) -> Rect {
-        let (ax, ay) = self.point(of.left, of.top);
-        let (bx, by) = self.point(of.right, of.bottom);
-        Rect { x: ax.min(bx), y: ay.min(by), w: (ax - bx).abs(), h: (ay - by).abs() }
-    }
-    /// Bring an upright rectangle of text back into graph coordinates.
-    fn unturn(self, rect: Rect) -> Bounds {
-        let (x, y, w, h) = (rect.x, rect.y, rect.w, rect.h);
-        let (left, top, width, height) = match self.0 {
-            Direction::TopBottom => (x, y, w, h),
-            Direction::BottomTop => (x, -y - h, w, h),
-            Direction::LeftRight => (y, x, h, w),
-            Direction::RightLeft => (y, -x - w, h, w),
-        };
-        Bounds { left, top, right: left + width, bottom: top + height }
-    }
-}
-
-/// The side of a box a line leaves or enters by, before turning.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Side {
-    Top,
-    Bottom,
-}
 
 /// A line leaves the box at `point`, straight through its stub, the edge
 /// of a taller row and any intervening titles. It arrives in reverse order.
@@ -132,7 +90,8 @@ struct Group {
 }
 
 impl Group {
-    fn new(g: &Graph, c: usize, turn: Turn) -> Self {
+    fn new(g: &Graph, c: usize) -> Self {
+        let turn = g.turn;
         let border = g.clusters[c].bounds();
         let header = g.clusters[c].header.place(turn.rect(border));
         Self {
@@ -148,7 +107,6 @@ impl Group {
 /// as the boxes, the groups and the lines before it leave room for.
 struct Router<'a> {
     g: &'a Graph,
-    turn: Turn,
     /// What a line must stay clear of, and the box, or the placeholder
     /// with a line's words, it is.
     boxes: Vec<(Bounds, usize)>,
@@ -168,7 +126,7 @@ struct Router<'a> {
 impl<'a> Router<'a> {
     fn new(
         g: &'a Graph,
-        turn: Turn,
+        groups: Vec<Group>,
         lines: Vec<Vec<(f64, f64)>>,
         room: Vec<f64>,
         along: Vec<(usize, usize)>,
@@ -188,8 +146,7 @@ impl<'a> Router<'a> {
             span.lo = span.lo.min(r.left);
             span.hi = span.hi.max(r.right);
         }
-        let groups = (1..g.clusters.len()).map(|c| Group::new(g, c, turn)).collect();
-        Router { g, turn, boxes, groups, span, lines, room, along }
+        Router { g, boxes, groups, span, lines, room, along }
     }
 
     /// All solid regions for this line, in the same coordinates as its
@@ -293,7 +250,7 @@ impl<'a> Router<'a> {
         }
         let (k, count) = self.along[d.input];
         let lane = (k as f64 - (count - 1) as f64 / 2.0) * APART;
-        let flipped = matches!(self.turn.0, Direction::BottomTop | Direction::RightLeft);
+        let flipped = self.g.turn.reversed();
         let side = if lane < 0.0 || (lane == 0.0 && !flipped) { -1.0 } else { 1.0 };
         let cuts = (1..self.g.clusters.len())
             .filter(|&c| self.g.around(c, l.cluster) != self.g.around(c, r.cluster))
@@ -434,7 +391,7 @@ impl<'a> Router<'a> {
             if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| Some(*n) == own) {
                 entry.0 = place.reserved;
             }
-            self.turn.rect(place.text)
+            self.g.turn.rect(place.text)
         });
         if let Some(safe) = self.avoid(&pts, a, b, at) {
             pts = rounded(&safe, STUB / 2.0);
@@ -455,7 +412,7 @@ impl<'a> Router<'a> {
             pts.reverse();
         }
         pts.dedup_by(|p, q| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
-        let turn = self.turn;
+        let turn = self.g.turn;
         (input, Route { points: pts.into_iter().map(|(x, y)| turn.point(x, y)).collect(), label })
     }
 }
@@ -463,7 +420,8 @@ impl<'a> Router<'a> {
 impl Graph {
     /// A box's visible border excludes the strip reserved for its loops.
     /// Other routes still need to keep clear of that strip.
-    pub(super) fn output(&self, count: usize, inputs: &Inputs, bands: &[(f64, f64)], turn: Turn) -> Output {
+    pub(super) fn output(&self, count: usize, inputs: &Inputs, bands: &[Interval]) -> Output {
+        let turn = self.turn;
         let mut routes: Vec<Option<Route>> = (0..count).map(|_| None).collect();
         let mut room = vec![0.0; self.nodes.len()];
         let mut rects = Vec::with_capacity(inputs.placed.len());
@@ -484,7 +442,8 @@ impl Graph {
         }
         // First every line through its placeholders, then each in turn as
         // straight as the others leave room for.
-        let ports = self.ports(count, bands, turn);
+        let groups: Vec<_> = (1..self.clusters.len()).map(|c| Group::new(self, c)).collect();
+        let ports = self.ports(count, bands, &groups);
         let drafts: Vec<Draft> = self
             .edges
             .iter()
@@ -492,7 +451,7 @@ impl Graph {
             .filter_map(|(edge, ends)| Some(self.draft(edge, edge.input?, bands, ends)))
             .collect();
         let lines = drafts.iter().map(|d| d.pts.clone()).collect();
-        let mut router = Router::new(self, turn, lines, room, ports.along);
+        let mut router = Router::new(self, groups, lines, room, ports.along);
         for (at, draft) in drafts.into_iter().enumerate() {
             let (input, route) = router.settle(at, draft);
             routes[input] = Some(route);
@@ -501,7 +460,7 @@ impl Graph {
     }
 
     /// A line through each of its placeholders.
-    fn draft(&self, edge: &Edge, input: usize, bands: &[(f64, f64)], [start, end]: [Port; 2]) -> Draft {
+    fn draft(&self, edge: &Edge, input: usize, bands: &[Interval], [start, end]: [Port; 2]) -> Draft {
         let (a, b) = (edge.from, edge.to);
         let flat = matches!(edge.chain, Chain::Along(_));
         let mut pts = vec![start.point];
@@ -520,11 +479,11 @@ impl Graph {
         for &m in edge.placeholders() {
             let node = &self.nodes[m];
             let from = pts.len();
-            let (top, bottom) = bands[node.rank as usize];
-            if bottom - top > 0.5 && !flat {
+            let band = bands[node.rank as usize];
+            if band.width() > 0.5 && !flat {
                 // Straight down through a row that has boxes in it.
-                pts.push((node.x, top));
-                pts.push((node.x, bottom));
+                pts.push((node.x, band.lo));
+                pts.push((node.x, band.hi));
             } else {
                 pts.push((node.x, node.y));
             }
@@ -551,7 +510,7 @@ impl Graph {
 
     /// Allocate ports in destination order on each side of a box, and
     /// lanes in input order between boxes on the same row.
-    fn ports(&self, count: usize, bands: &[(f64, f64)], turn: Turn) -> Ports {
+    fn ports(&self, count: usize, bands: &[Interval], groups: &[Group]) -> Ports {
         // (box, side, where the line goes next, edge, which end)
         let mut sides: Vec<(usize, Side, f64, usize, usize)> = Vec::new();
         // (one box, the other, input edge)
@@ -581,10 +540,10 @@ impl Graph {
             let (n, side, ..) = same[0];
             let node = &self.nodes[n];
             let real = node.kind == Kind::Real;
-            let (top, bottom) = bands[node.rank as usize];
+            let band = bands[node.rank as usize];
             let (sign, boundary) = match side {
-                Side::Top => (-1.0, top),
-                Side::Bottom => (1.0, bottom),
+                Side::Top => (-1.0, band.lo),
+                Side::Bottom => (1.0, band.hi),
             };
             let y = if real { node.y + sign * node.h / 2.0 } else { node.y };
             let stub = y + sign * STUB;
@@ -592,7 +551,7 @@ impl Graph {
             let row = (sign * boundary > sign * stub + 1.0).then_some(boundary);
             let reach = (node.wl - 18.0).max(0.0);
             // Use the gap beyond the titles only if the whole fan fits.
-            let fan = self.under_titles(n, side, turn, bands).and_then(|(end, edge)| {
+            let fan = self.under_titles(n, side, boundary, groups).and_then(|(end, edge)| {
                 let past = end + CLEAR_BOX;
                 if past <= node.x - reach {
                     return None;
@@ -628,44 +587,25 @@ impl Graph {
         Ports { ends, along }
     }
 
-    /// The titles the side of `n` a line leaves or enters by faces with
-    /// nothing between: its group's, and each around that one whose title
-    /// is just past the last. Where the furthest of them ends, across, and
-    /// the outer edge of the outermost. Only where lines run up or down: a
-    /// title is along a group's top. A box shorter than its row is under a
-    /// title as much as the row is.
-    fn under_titles(&self, n: usize, side: Side, turn: Turn, bands: &[(f64, f64)]) -> Option<(f64, f64)> {
+    /// Follow adjacent headers from the row boundary outwards, keeping
+    /// the furthest title end and the last border the lines must clear.
+    fn under_titles(&self, n: usize, side: Side, mut edge: f64, groups: &[Group]) -> Option<(f64, f64)> {
         let node = &self.nodes[n];
-        if node.kind != Kind::Real {
+        if node.kind != Kind::Real || self.turn.title_side() != Some(side) {
             return None;
         }
-        let top = match (turn.0, side) {
-            (Direction::TopBottom, Side::Top) => true,
-            (Direction::BottomTop, Side::Bottom) => false,
-            _ => return None,
-        };
-        let row = bands[node.rank as usize];
-        let mut edge = if top { row.0 } else { row.1 };
         let mut found: Option<(f64, f64)> = None;
         for c in self.groups_from(node.cluster) {
-            let cluster = &self.clusters[c];
-            let outer = if top { cluster.top } else { cluster.bottom };
+            let group = &groups[c - 1];
+            let outer = if side == Side::Top { group.border.top } else { group.border.bottom };
             if (edge - outer).abs() > GROUP_PAD_TITLE + 1.0 {
                 break;
             }
-            let end = self.title_band(c, turn).right;
+            let end = group.header.right;
             found = Some((found.map_or(end, |(e, _)| e.max(end)), outer));
             edge = outer;
         }
         found
-    }
-
-    /// Where a group's title is, before turning: along its top as drawn,
-    /// as far as the whole title, or as the group is wide where that is
-    /// less and the title is cut short.
-    pub(super) fn title_band(&self, c: usize, turn: Turn) -> Bounds {
-        let group = &self.clusters[c];
-        turn.unturn(group.header.place(turn.rect(group.bounds())).band)
     }
 }
 

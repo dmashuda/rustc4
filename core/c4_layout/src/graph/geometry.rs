@@ -1,5 +1,64 @@
-//! Geometry shared by placement and routing. Everything here is in the
-//! coordinates of the layered graph, before the final turn.
+//! Geometry shared by placement and routing, including the final turn.
+
+use super::{Direction, GROUP_PAD, GROUP_PAD_TITLE, Rect};
+
+/// Everything is worked out as if lines ran top to bottom: this turns it
+/// the way they are to run.
+#[derive(Clone, Copy)]
+pub(super) struct Turn(pub(super) Direction);
+
+impl Turn {
+    pub(super) fn axes(self, w: f64, h: f64) -> (f64, f64) {
+        if self.0.is_horizontal() { (h, w) } else { (w, h) }
+    }
+
+    pub(super) fn reversed(self) -> bool {
+        matches!(self.0, Direction::BottomTop | Direction::RightLeft)
+    }
+
+    /// In a horizontal layout the title lies on the left before turning,
+    /// away from both sides where lines enter and leave rows.
+    pub(super) fn title_side(self) -> Option<Side> {
+        match self.0 {
+            Direction::TopBottom => Some(Side::Top),
+            Direction::BottomTop => Some(Side::Bottom),
+            _ => None,
+        }
+    }
+
+    /// Left, right, top and bottom in graph coordinates.
+    pub(super) fn padding(self) -> [f64; 4] {
+        match self.title_side() {
+            None => [GROUP_PAD_TITLE, GROUP_PAD, GROUP_PAD, GROUP_PAD],
+            Some(Side::Top) => [GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE, GROUP_PAD],
+            Some(Side::Bottom) => [GROUP_PAD, GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE],
+        }
+    }
+
+    pub(super) fn point(self, x: f64, y: f64) -> (f64, f64) {
+        self.axes(x, if self.reversed() { -y } else { y })
+    }
+
+    pub(super) fn rect(self, of: Bounds) -> Rect {
+        let (ax, ay) = self.point(of.left, of.top);
+        let (bx, by) = self.point(of.right, of.bottom);
+        Rect { x: ax.min(bx), y: ay.min(by), w: (ax - bx).abs(), h: (ay - by).abs() }
+    }
+    /// Bring an upright rectangle of text back into graph coordinates.
+    pub(super) fn unturn(self, rect: Rect) -> Bounds {
+        let (left, y) = self.axes(rect.x, rect.y);
+        let (width, height) = self.axes(rect.w, rect.h);
+        let top = if self.reversed() { -y - height } else { y };
+        Bounds { left, top, right: left + width, bottom: top + height }
+    }
+}
+
+/// The side of a box a line leaves or enters by, before turning.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Side {
+    Top,
+    Bottom,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Interval {

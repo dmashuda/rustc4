@@ -4,8 +4,8 @@
 use c4_model::{Direction, Rank};
 
 use super::{
-    Chain, Cluster, Edge, GROUP_PAD, GROUP_PAD_TITLE, Graph, Header, InEdge, InNode, InRank, Kind, LABEL_GAP,
-    LOOP, NODE_SEP, RANK_SEP, ROOT,
+    Chain, Cluster, Edge, Graph, Header, InEdge, InNode, InRank, Kind, LABEL_GAP, LOOP, NODE_SEP, RANK_SEP,
+    ROOT, Turn,
 };
 
 /// What an input node became.
@@ -57,12 +57,11 @@ impl LoopPlan {
 
 impl Cluster {
     /// With nothing in it, nowhere yet.
-    fn new(parent: usize, depth: usize, pad: [f64; 4], min_w: f64, header: Header, key: f64) -> Cluster {
+    fn new(parent: usize, depth: usize, min_w: f64, header: Header, key: f64) -> Cluster {
         Cluster {
             parent,
             children: Vec::new(),
             depth,
-            pad,
             min_w,
             header,
             r1: i32::MAX,
@@ -84,10 +83,12 @@ impl Graph {
         rank_gap: Option<f64>,
         node_gap: Option<f64>,
     ) -> (Graph, Inputs) {
-        let horizontal = direction.is_horizontal();
+        let turn = Turn(direction);
         let mut g = Graph {
+            turn,
+            by_depth: Vec::new(),
             nodes: Vec::new(),
-            clusters: vec![Cluster::new(ROOT, 0, [0.0; 4], 0.0, Header::default(), 0.0)],
+            clusters: vec![Cluster::new(ROOT, 0, 0.0, Header::default(), 0.0)],
             edges: Vec::new(),
             ranks: Vec::new(),
             rank_sep: rank_gap.unwrap_or(RANK_SEP),
@@ -96,12 +97,6 @@ impl Graph {
             first: None,
             last: None,
         };
-        let pad = match direction {
-            Direction::TopBottom => [GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE, GROUP_PAD],
-            Direction::BottomTop => [GROUP_PAD, GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE],
-            // Turned: the title's side becomes the left.
-            Direction::LeftRight | Direction::RightLeft => [GROUP_PAD_TITLE, GROUP_PAD, GROUP_PAD, GROUP_PAD],
-        };
         // Parents come before what is in them.
         let mut placed: Vec<Placed> = Vec::with_capacity(nodes.len());
         for input in nodes {
@@ -109,21 +104,23 @@ impl Graph {
             let parent = around.unwrap_or(ROOT);
             placed.push(if let Some(header) = input.header {
                 let index = g.clusters.len();
-                let min_w = if horizontal { 0.0 } else { input.w };
+                let min_w = turn.axes(input.w, 0.0).0;
                 let depth = g.clusters[parent].depth + 1;
-                g.clusters.push(Cluster::new(parent, depth, pad, min_w, header, index as f64));
+                g.clusters.push(Cluster::new(parent, depth, min_w, header, index as f64));
                 g.clusters[parent].children.push(index);
                 Placed::Group(index)
             } else {
-                let (w, h) = if horizontal { (input.h, input.w) } else { (input.w, input.h) };
+                let (w, h) = turn.axes(input.w, input.h);
                 Placed::Box(g.add(Kind::Real, parent, w / 2.0, w / 2.0, h))
             });
         }
+        g.by_depth.extend(1..g.clusters.len());
+        g.by_depth.sort_by_key(|&c| std::cmp::Reverse(g.clusters[c].depth));
         let real_count = g.nodes.len();
         // Loops reserve space but take no part in ranking or ordering.
         let mut loops: Vec<_> = nodes.iter().map(|_| LoopPlan::default()).collect();
         for (i, edge) in edges.iter().enumerate().filter(|(_, e)| e.source == e.target) {
-            loops[edge.source].push(i, edge.label_size(horizontal));
+            loops[edge.source].push(i, turn.axes(edge.label_w, edge.label_h));
         }
         for (placed, plan) in placed.iter().zip(&loops) {
             if let Placed::Box(node) = *placed {

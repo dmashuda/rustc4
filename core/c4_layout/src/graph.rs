@@ -28,7 +28,7 @@ mod geometry;
 mod path;
 mod route;
 
-use geometry::{Bounds, Interval};
+use geometry::{Bounds, Interval, Turn};
 
 /// Gap between two boxes in a row, and between a box and a line passing it.
 const NODE_SEP: f64 = 46.0;
@@ -165,14 +165,10 @@ impl Kind {
 }
 
 impl InEdge {
-    fn label_size(&self, horizontal: bool) -> (f64, f64) {
-        if horizontal { (self.label_h, self.label_w) } else { (self.label_w, self.label_h) }
-    }
-
     /// How much room its words take across and down a row, before the
     /// drawing is turned; none, if it has no words.
-    fn words(&self, horizontal: bool) -> Option<(f64, f64)> {
-        let (w, h) = self.label_size(horizontal);
+    fn words(&self, turn: Turn) -> Option<(f64, f64)> {
+        let (w, h) = turn.axes(self.label_w, self.label_h);
         (w > 0.0 && h > 0.0).then_some((w, h))
     }
 }
@@ -183,8 +179,6 @@ struct Cluster {
     parent: usize,
     children: Vec<usize>,
     depth: usize,
-    /// Padding inside the border: left, right, top, bottom.
-    pad: [f64; 4],
     min_w: f64,
     header: Header,
     /// First and last row it has anything in.
@@ -245,6 +239,9 @@ impl Edge {
 }
 
 struct Graph {
+    turn: Turn,
+    /// Non-root groups, deepest first and in input order at each depth.
+    by_depth: Vec<usize>,
     nodes: Vec<Node>,
     clusters: Vec<Cluster>,
     edges: Vec<Edge>,
@@ -272,7 +269,6 @@ pub(crate) fn layout_spaced(
     node_gap: Option<f64>,
     ranks: &[InRank],
 ) -> Output {
-    let horizontal = direction.is_horizontal();
     if nodes.is_empty() {
         return Output { nodes: Vec::new(), edges: Vec::new(), width: 2.0 * MARGIN, height: 2.0 * MARGIN };
     }
@@ -280,14 +276,14 @@ pub(crate) fn layout_spaced(
     g.rank_together(ranks, &inputs.placed);
     g.break_cycles();
     g.rank();
-    g.across(edges, horizontal);
+    g.across(edges);
     g.spans();
-    g.fill_in(edges, horizontal);
+    g.fill_in(edges);
     g.order();
     g.place_x();
     let bands = g.place_y();
 
-    g.output(edges.len(), &inputs, &bands, route::Turn(direction))
+    g.output(edges.len(), &inputs, &bands)
 }
 
 /// Connections to one adjacent row. Anchor constraints pull on a node
@@ -366,13 +362,6 @@ impl Graph {
     fn groups_from(&self, c: usize) -> impl Iterator<Item = usize> + '_ {
         let group = |c: usize| (c != ROOT).then_some(c);
         std::iter::successors(group(c), move |&c| group(self.clusters[c].parent))
-    }
-
-    /// Every group, those inside before those around them.
-    fn innermost_first(&self) -> Vec<usize> {
-        let mut groups: Vec<usize> = (1..self.clusters.len()).collect();
-        groups.sort_by_key(|&c| std::cmp::Reverse(self.clusters[c].depth));
-        groups
     }
 
     /// A line's place in a row, in a group: with room for its words
@@ -604,13 +593,13 @@ impl Graph {
     /// row below, before groups learn their rows: it holds the line's words
     /// and is the way round under them where the line cannot go straight
     /// across.
-    fn across(&mut self, inputs: &[InEdge], horizontal: bool) {
+    fn across(&mut self, inputs: &[InEdge]) {
         for e in 0..self.edges.len() {
             let edge = &self.edges[e];
             let (Some(input), None) = (edge.input, edge.rank_span(&self.set)) else { continue };
             let (from, to) = (edge.from, edge.to);
             let cluster = self.common(self.nodes[from].cluster, self.nodes[to].cluster);
-            let words = inputs[input].words(horizontal);
+            let words = inputs[input].words(self.turn);
             let node = self.placeholder(cluster, self.nodes[from].rank + 1, words);
             self.edges[e].chain = Chain::Along(node);
         }
@@ -619,14 +608,17 @@ impl Graph {
     /// The rows each group covers.
     fn spans(&mut self) {
         let last = self.nodes.iter().map(|n| n.rank).max().unwrap_or(0);
-        for i in 0..self.nodes.len() {
-            let rank = self.nodes[i].rank;
-            let mut c = self.nodes[i].cluster;
-            while c != ROOT {
-                self.clusters[c].r1 = self.clusters[c].r1.min(rank);
-                self.clusters[c].r2 = self.clusters[c].r2.max(rank);
-                c = self.clusters[c].parent;
-            }
+        for node in &self.nodes {
+            let group = &mut self.clusters[node.cluster];
+            group.r1 = group.r1.min(node.rank);
+            group.r2 = group.r2.max(node.rank);
+        }
+        for &c in &self.by_depth {
+            let child = &self.clusters[c];
+            let (parent, first, last) = (child.parent, child.r1, child.r2);
+            let outer = &mut self.clusters[parent];
+            outer.r1 = outer.r1.min(first);
+            outer.r2 = outer.r2.max(last);
         }
         self.clusters[ROOT].r1 = 0;
         self.clusters[ROOT].r2 = last;
@@ -656,7 +648,7 @@ impl Graph {
         }
     }
 
-    fn fill_in(&mut self, inputs: &[InEdge], horizontal: bool) {
+    fn fill_in(&mut self, inputs: &[InEdge]) {
         for e in 0..self.edges.len() {
             let Some(input) = self.edges[e].input else { continue };
             if matches!(self.edges[e].chain, Chain::Along(_)) {
@@ -664,7 +656,7 @@ impl Graph {
             }
             let (from, to) = (self.edges[e].from, self.edges[e].to);
             let (r_from, r_to) = (self.nodes[from].rank, self.nodes[to].rank);
-            let words = inputs[input].words(horizontal);
+            let words = inputs[input].words(self.turn);
             let clusters: Vec<(i32, usize)> = (r_from + 1..r_to)
                 .map(|rank| {
                     // A line into a group runs inside the group from the
@@ -701,7 +693,8 @@ impl Graph {
                 present[c][node.rank as usize] = true;
             }
         }
-        for c in self.innermost_first() {
+        for i in 0..self.by_depth.len() {
+            let c = self.by_depth[i];
             for rank in self.clusters[c].r1..=self.clusters[c].r2 {
                 if !present[c][rank as usize] {
                     let node = self.add(Kind::Spine, c, 0.0, 0.0, 0.0);
@@ -921,7 +914,8 @@ impl Graph {
             lo = lo.min(x[left_border(n, child)]);
             hi = hi.max(x[right_border(n, child)]);
         }
-        Interval { lo: lo - group.pad[0], hi: hi + group.pad[1] }
+        let [left, right, ..] = self.turn.padding();
+        Interval { lo: lo - left, hi: hi + right }
     }
 
     fn place_x(&mut self) {
@@ -941,7 +935,6 @@ impl Graph {
         }
 
         let pulls = self.pulls();
-        let by_depth = self.innermost_first();
         let mut members: Vec<Vec<usize>> = vec![Vec::new(); self.clusters.len()];
         for (i, node) in self.nodes.iter().enumerate() {
             members[node.cluster].push(i);
@@ -958,7 +951,7 @@ impl Graph {
         for sweep in 0..32 {
             // Borders depend on the previous solution. Compute their targets
             // before replacing node positions with this sweep's targets.
-            for &c in &by_depth {
+            for &c in &self.by_depth {
                 let span = self.group_span(c, &members[c], &x);
                 x[left_of(c)] = span.lo;
                 x[right_of(c)] = span.hi;
@@ -979,7 +972,7 @@ impl Graph {
         }
         // Borders: tight around what is inside, never past where the
         // solution had them (that room belongs to something else).
-        for &c in &by_depth {
+        for &c in &self.by_depth {
             let span = self.group_span(c, &members[c], &x);
             let cluster = &mut self.clusters[c];
             let (solved_l, solved_r) = (x[left_of(c)], x[right_of(c)]);
@@ -1026,21 +1019,20 @@ impl Graph {
         let n = self.nodes.len();
         let left_of = |c: usize| left_border(n, c);
         let right_of = |c: usize| right_border(n, c);
+        let [left, right, ..] = self.turn.padding();
         let mut cons = Separations::new(n + 2 * self.clusters.len());
         for c in 1..self.clusters.len() {
             let cluster = &self.clusters[c];
             cons.push((left_of(c), right_of(c), cluster.min_w));
             if cluster.parent != ROOT {
-                let outer = &self.clusters[cluster.parent];
-                cons.push((left_of(cluster.parent), left_of(c), outer.pad[0]));
-                cons.push((right_of(c), right_of(cluster.parent), outer.pad[1]));
+                cons.push((left_of(cluster.parent), left_of(c), left));
+                cons.push((right_of(c), right_of(cluster.parent), right));
             }
         }
         for (i, node) in self.nodes.iter().enumerate() {
             if node.cluster != ROOT {
-                let cluster = &self.clusters[node.cluster];
-                cons.push((left_of(node.cluster), i, cluster.pad[0] + node.wl));
-                cons.push((i, right_of(node.cluster), node.wr + cluster.pad[1]));
+                cons.push((left_of(node.cluster), i, left + node.wl));
+                cons.push((i, right_of(node.cluster), node.wr + right));
             }
         }
         let node_sep = self.node_sep;
@@ -1147,65 +1139,67 @@ impl Graph {
             .collect()
     }
 
-    /// Top-to-bottom positions; returns each row's top and bottom.
-    fn place_y(&mut self) -> Vec<(f64, f64)> {
-        let rows = self.ranks.len();
-        let mut height = vec![0.0f64; rows];
+    /// Each row reserves space for its boxes, nested borders and the lines
+    /// to the next row. Routing uses just the interval occupied by boxes.
+    fn place_y(&mut self) -> Vec<Interval> {
+        #[derive(Clone, Default)]
+        struct Row {
+            height: f64,
+            above: f64,
+            below: f64,
+            gap: f64,
+        }
+        let mut rows = vec![Row { gap: self.rank_sep / 2.0, ..Row::default() }; self.ranks.len()];
         for node in &self.nodes {
-            height[node.rank as usize] = height[node.rank as usize].max(node.h);
+            let row = &mut rows[node.rank as usize];
+            row.height = row.height.max(node.h);
         }
-        // Room above a row for the borders (and titles) of the groups that
-        // start in it, and below for those that end in it.
-        let by_depth = self.innermost_first();
-        let mut above = vec![0.0f64; self.clusters.len()];
-        let mut below = vec![0.0f64; self.clusters.len()];
-        let mut extra_above = vec![0.0f64; rows];
-        let mut extra_below = vec![0.0f64; rows];
-        for &c in &by_depth {
-            let cluster = &self.clusters[c];
-            let (mut a, mut b) = (0.0f64, 0.0f64);
-            for &child in &cluster.children {
-                if self.clusters[child].r1 == cluster.r1 {
-                    a = a.max(above[child]);
-                }
-                if self.clusters[child].r2 == cluster.r2 {
-                    b = b.max(below[child]);
-                }
+
+        // Padding stacks only where a child shares its parent's first or last row.
+        let [.., top, bottom] = self.turn.padding();
+        let mut padding = vec![(0.0f64, 0.0f64); self.clusters.len()];
+        for &c in &self.by_depth {
+            let group = &self.clusters[c];
+            let (above, below) = padding[c];
+            padding[c] = (above + top, below + bottom);
+            let first = &mut rows[group.r1 as usize];
+            first.above = first.above.max(padding[c].0);
+            let last = &mut rows[group.r2 as usize];
+            last.below = last.below.max(padding[c].1);
+            let parent = &self.clusters[group.parent];
+            if group.r1 == parent.r1 {
+                padding[group.parent].0 = padding[group.parent].0.max(padding[c].0);
             }
-            above[c] = a + cluster.pad[2];
-            below[c] = b + cluster.pad[3];
-            extra_above[cluster.r1 as usize] = extra_above[cluster.r1 as usize].max(above[c]);
-            extra_below[cluster.r2 as usize] = extra_below[cluster.r2 as usize].max(below[c]);
-        }
-        // A line that moves far sideways between two rows needs the rows
-        // further apart, or it runs almost flat along the boxes.
-        let rank_sep = self.rank_sep;
-        let mut gap = vec![rank_sep / 2.0; rows];
-        for edge in &self.edges {
-            if edge.input.is_some() {
-                for (a, b) in edge.hops() {
-                    let (a, b) = (&self.nodes[a], &self.nodes[b]);
-                    let sideways = (a.x - b.x).abs() * 0.8;
-                    let r = a.rank as usize;
-                    gap[r] = gap[r].max((sideways * 0.3).min(rank_sep * 1.5));
-                }
+            if group.r2 == parent.r2 {
+                padding[group.parent].1 = padding[group.parent].1.max(padding[c].1);
             }
         }
-        let mut bands = Vec::with_capacity(rows);
+
+        // Leave more room for lines travelling far sideways.
+        for edge in self.edges.iter().filter(|e| e.input.is_some()) {
+            for (a, b) in edge.hops() {
+                let (a, b) = (&self.nodes[a], &self.nodes[b]);
+                let sideways = (a.x - b.x).abs() * 0.8;
+                let row = &mut rows[a.rank as usize];
+                row.gap = row.gap.max((sideways * 0.3).min(self.rank_sep * 1.5));
+            }
+        }
         let mut y = 0.0;
-        for r in 0..rows {
-            y += extra_above[r];
-            bands.push((y, y + height[r]));
-            y += height[r] + extra_below[r] + gap[r];
-        }
+        let bands: Vec<_> = rows
+            .into_iter()
+            .map(|row| {
+                y += row.above;
+                let band = Interval { lo: y, hi: y + row.height };
+                y += row.height + row.below + row.gap;
+                band
+            })
+            .collect();
         for node in &mut self.nodes {
-            let (top, bottom) = bands[node.rank as usize];
-            node.y = (top + bottom) / 2.0;
+            node.y = bands[node.rank as usize].middle();
         }
-        for c in 1..self.clusters.len() {
-            let cluster = &mut self.clusters[c];
-            cluster.top = bands[cluster.r1 as usize].0 - above[c];
-            cluster.bottom = bands[cluster.r2 as usize].1 + below[c];
+        for (cluster, (above, below)) in self.clusters.iter_mut().zip(padding).skip(1) {
+            cluster.top = bands[cluster.r1 as usize].lo - above;
+            cluster.bottom = bands[cluster.r2 as usize].hi + below;
         }
         bands
     }
