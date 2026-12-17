@@ -48,21 +48,21 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
         let Some(old) = labels[i] else { continue };
         let edge = &d.edges[i];
         let rival = |r, gap| d.edges.iter().enumerate().any(|(j, e)| i != j && near(e, r, gap));
-        // Leave an existing row of captions alone unless a rival invades
-        // the usual label gap, or the words are squeezed against both lines.
+        // Keep clear rows of captions aligned. Reconsider words that
+        // lost their line or could plausibly belong to a neighboring one.
+        let detached = !near(edge, old, 2.0 * LABEL_GAP);
         let crowded = if near(edge, old, TEXT_CLEARANCE) { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
-        if !rival(old, crowded) {
+        if !detached && !rival(old, crowded) {
             continue;
         }
-        let clear = |&r: &Bounds| {
+        // Clipping can leave a caption inside a group its line never
+        // enters. Otherwise keep the words on their original side.
+        let inside = |g: Bounds| old.within(g) && (!detached || near(edge, g, -LABEL_GAP));
+        let clear = |r: Bounds| {
             r.within(canvas)
                 && !boxes.iter().any(|b| b.grown(CLEAR_BOX).overlaps(r))
                 && groups.iter().all(|&g| {
-                    if old.within(g) {
-                        r.within(g.grown(-LABEL_GAP))
-                    } else {
-                        !r.overlaps(g.grown(LABEL_GAP))
-                    }
+                    if inside(g) { r.within(g.grown(-LABEL_GAP)) } else { !r.overlaps(g.grown(LABEL_GAP)) }
                 })
                 && !labels
                     .iter()
@@ -72,10 +72,7 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 && near(edge, r, LABEL_GAP + TEXT_CLEARANCE)
                 && !rival(r, 2.0 * LABEL_GAP)
         };
-        let distance = |r: &Bounds| (r.left - old.left).hypot(r.top - old.top);
-        if let Some(r) =
-            candidates(edge, old).into_iter().filter(clear).min_by(|a, b| distance(a).total_cmp(&distance(b)))
-        {
+        if let Some(r) = closest(edge, old, detached, clear) {
             labels[i] = Some(r);
             for l in &mut d.edges[i].labels {
                 l.x = round(l.x + (r.left - old.left));
@@ -85,16 +82,27 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
     }
 }
 
-/// Sample both sides of the middle half of each long, nearly straight
-/// cubic. Its controls bound how far the curve can stray from the chord.
-fn candidates(edge: &Edge, old: Bounds) -> Vec<Bounds> {
+/// Sample the middle half of each nearly straight cubic. Only use short
+/// stretches to recover a detached caption.
+fn closest(edge: &Edge, old: Bounds, detached: bool, clear: impl Fn(Bounds) -> bool) -> Option<Bounds> {
     let (hw, hh) = ((old.right - old.left) / 2.0, (old.bottom - old.top) / 2.0);
-    let mut slots = Vec::new();
+    // Prefer the usual normal offset on long legs. If there is no
+    // room, try a horizontal or vertical offset, even on short stubs.
+    let mut best = None;
+    let mut score = (true, f64::INFINITY);
+    let mut consider = |x: f64, y: f64, fallback: bool| {
+        let r = Bounds { left: x - hw, top: y - hh, right: x + hw, bottom: y + hh };
+        let cost = (fallback, (r.left - old.left).hypot(r.top - old.top));
+        if cost < score && clear(r) {
+            best = Some(r);
+            score = cost;
+        }
+    };
     for w in edge.path.windows(4).step_by(3) {
         let (a, b) = (w[0], w[3]);
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let len = dx.hypot(dy);
-        if len < 2.0 * STUB {
+        if len < STUB || (!detached && len < 2.0 * STUB) {
             continue;
         }
         let (nx, ny) = (-dy / len, dx / len);
@@ -106,12 +114,12 @@ fn candidates(edge: &Edge, old: Bounds) -> Vec<Bounds> {
         let gap = hw * nx.abs() + hh * ny.abs() + LABEL_GAP;
         for t in [0.5, 0.25, 0.75] {
             for sign in [-1.0, 1.0] {
-                let left = a.x + t * dx + sign * gap * nx - hw;
-                let top = a.y + t * dy + sign * gap * ny - hh;
-                let r = Bounds { left, top, right: left + 2.0 * hw, bottom: top + 2.0 * hh };
-                slots.push(r);
+                let (x, y) = (a.x + t * dx, a.y + t * dy);
+                consider(x + sign * gap * nx, y + sign * gap * ny, len < 2.0 * STUB);
+                consider(x + sign * (hw + LABEL_GAP), y, true);
+                consider(x, y + sign * (hh + LABEL_GAP), true);
             }
         }
     }
-    slots
+    best
 }
