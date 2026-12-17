@@ -22,15 +22,15 @@ pub(crate) const MIN_H: f64 = 76.0;
 
 const GROUP_BASELINE: f64 = 27.0;
 pub(crate) const GROUP_TITLE_SIZE: f64 = 13.0;
-pub(crate) const EDGE_LABEL_SIZE: f64 = 12.0;
-pub(crate) const EDGE_LABEL_LINE: f64 = 15.0;
+pub(crate) const EDGE_SIZE: f64 = 12.0;
+pub(crate) const EDGE_LINE: f64 = 15.0;
 pub(crate) const EDGE_TECH_SIZE: f64 = 10.5;
 /// What a frame round a block of steps says: its size, the room on
 /// either side of it, and how long it may be.
 pub(crate) const FRAME_TEXT_SIZE: f64 = 11.0;
 pub(crate) const FRAME_TEXT_PAD: f64 = 8.0;
 pub(crate) const FRAME_TEXT_MAX: f64 = 260.0;
-pub(crate) const EDGE_LABEL_MAX: f64 = 150.0;
+pub(crate) const EDGE_MAX: f64 = 150.0;
 
 /// How far behind and to the side each further one of a stack shows.
 pub(crate) const STACK: f64 = 8.0;
@@ -101,7 +101,20 @@ pub(crate) struct Line {
     pub width: f64,
 }
 
+/// Baseline of a line centered in its allotted height, before rounding.
+pub(crate) fn baseline(top: f64, height: f64, size: f64) -> f64 {
+    top + height / 2.0 + size * 0.35
+}
+
 impl TextBlock {
+    pub(crate) fn wrapped(value: &str, role: TextRole, width: f64, size: f64, height: f64) -> Self {
+        let mut block = Self::default();
+        for line in text::clamp_lines(text::wrap(value, width, size, role == TextRole::Title), 3) {
+            block.push(line, role, size, height, 0.0);
+        }
+        block
+    }
+
     fn push(&mut self, text: String, role: TextRole, size: f64, height: f64, gap: f64) {
         if text.is_empty() {
             return;
@@ -109,32 +122,24 @@ impl TextBlock {
         let width = text::width(&text, size, role == TextRole::Title);
         self.w = self.w.max(width);
         self.h += gap;
-        let baseline = self.h + height / 2.0 + size * 0.35;
+        let baseline = baseline(self.h, height, size);
         self.lines.push(Line { text, role, size, baseline, width });
         self.h += height;
     }
 }
 
 fn box_text(node: &ViewNode) -> TextBlock {
-    let mut block = TextBlock::default();
     let scale = text_scale(node.style.text_size);
     let width = TEXT_MAX * size_scale(node.style.size) * scale;
-    let wrap =
-        |value: &str, size, bold, count| text::clamp_lines(text::wrap(value, width, size, bold), count);
-    for line in wrap(&node.title, TITLE_SIZE * scale, true, 3) {
-        block.push(line, TextRole::Title, TITLE_SIZE * scale, TITLE_LINE * scale, 0.0);
-    }
+    let mut block =
+        TextBlock::wrapped(&node.title, TextRole::Title, width, TITLE_SIZE * scale, TITLE_LINE * scale);
     if node.style.size != Size::XSmall {
         let tech = text::fit(node.technology.trim(), width, TECH_SIZE * scale, false);
         block.push(tech, TextRole::Technology, TECH_SIZE * scale, TECH_LINE * scale, 2.0);
-        for (i, line) in wrap(&node.description, DESC_SIZE * scale, false, 4).into_iter().enumerate() {
-            block.push(
-                line,
-                TextRole::Description,
-                DESC_SIZE * scale,
-                DESC_LINE * scale,
-                if i == 0 { 6.0 } else { 0.0 },
-            );
+        let size = DESC_SIZE * scale;
+        let lines = text::clamp_lines(text::wrap(&node.description, width, size, false), 4);
+        for (i, line) in lines.into_iter().enumerate() {
+            block.push(line, TextRole::Description, size, DESC_LINE * scale, if i == 0 { 6.0 } else { 0.0 });
         }
     }
     block
@@ -280,55 +285,52 @@ pub(crate) fn boxes(
 
 /// The words beside a line, and the room they take.
 pub(crate) fn edge_text(edge: &ViewEdge) -> TextBlock {
-    let mut block = TextBlock::default();
-    for line in text::clamp_lines(text::wrap(&edge.label, EDGE_LABEL_MAX, EDGE_LABEL_SIZE, false), 3) {
-        block.push(line, TextRole::EdgeLabel, EDGE_LABEL_SIZE, EDGE_LABEL_LINE, 0.0);
-    }
+    let mut block = TextBlock::wrapped(&edge.label, TextRole::EdgeLabel, EDGE_MAX, EDGE_SIZE, EDGE_LINE);
     if !edge.technology.trim().is_empty() {
-        let tech = text::fit(&format!("[{}]", edge.technology.trim()), EDGE_LABEL_MAX, EDGE_TECH_SIZE, false);
-        block.push(tech, TextRole::EdgeLabel, EDGE_TECH_SIZE, EDGE_LABEL_LINE, 0.0);
+        let tech = text::fit(&format!("[{}]", edge.technology.trim()), EDGE_MAX, EDGE_TECH_SIZE, false);
+        block.push(tech, TextRole::EdgeLabel, EDGE_TECH_SIZE, EDGE_LINE, 0.0);
     }
     block.w = block.w.ceil();
     block
 }
 
 /// What one part of a frame says: its word, then when it happens.
-pub(crate) fn part_text(section: &ViewSection) -> String {
-    let when = if section.title.is_empty() { String::new() } else { format!("[{}]", section.title) };
-    let words = [section.word(), when.as_str()]
-        .iter()
-        .filter(|w| !w.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" ");
+fn part_text(section: &ViewSection) -> String {
+    let words = match (section.word(), section.title.as_str()) {
+        (word, "") => word.to_owned(),
+        ("", title) => format!("[{title}]"),
+        (word, title) => format!("{word} [{title}]"),
+    };
     text::fit(&words, FRAME_TEXT_MAX, FRAME_TEXT_SIZE, false)
 }
 
-/// How wide the tab that says a frame's kind is.
-pub(crate) fn tab_width(kind: &str) -> f64 {
-    (text::width(kind, FRAME_TEXT_SIZE, true) + 2.0 * FRAME_TEXT_PAD).ceil()
-}
-
-/// The room a part's words take in a frame's head.
-fn part_room(words: &str) -> f64 {
-    match words {
-        "" => 0.0,
-        _ => text::width(words, FRAME_TEXT_SIZE, false).ceil() + 2.0 * FRAME_TEXT_PAD,
-    }
-}
-
-/// What the layout of a sequence is told of each block of steps.
+/// Keep the fitted words that determined the width. Only the first
+/// section shares its line with the tab.
 pub(crate) fn frames(view: &ComputedView) -> Vec<sequence::InFrame> {
     view.fragments
         .iter()
         .map(|fragment| {
-            let sections = &fragment.sections;
+            let tab = fragment.kind.name();
+            let tab_width = (text::width(tab, FRAME_TEXT_SIZE, true) + 2.0 * FRAME_TEXT_PAD).ceil();
+            let mut width = tab_width;
+            let mut parts = Vec::new();
+            for section in &fragment.sections {
+                let words = part_text(section);
+                let offset = if parts.is_empty() { tab_width } else { 0.0 };
+                if !words.is_empty() {
+                    let room = text::width(&words, FRAME_TEXT_SIZE, false).ceil() + 2.0 * FRAME_TEXT_PAD;
+                    width = width.max(offset + room);
+                }
+                parts.push((section.first, offset, words));
+            }
             sequence::InFrame {
                 depth: fragment.depth,
-                first: sections.first().map_or(0, |s| s.first),
-                end: sections.last().map_or(0, |s| s.end),
-                head_w: tab_width(fragment.kind.name()) + part_room(&part_text(&sections[0])),
-                parts: sections[1..].iter().map(|s| (s.first, part_room(&part_text(s)))).collect(),
+                first: parts.first().map_or(0, |p| p.0),
+                end: fragment.sections.last().map_or(0, |s| s.end),
+                tab,
+                tab_width,
+                width,
+                parts,
             }
         })
         .collect()
