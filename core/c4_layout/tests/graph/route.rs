@@ -441,3 +441,24 @@ fn separation_cannot_start_a_close_parallel_run() {
     let router = Router::new(&g, vec![], lines, vec![], vec![]);
     assert_eq!(router.separate(0, &edge, &[], &mut line, APART), None);
 }
+
+#[test]
+fn a_cluster_uses_space_inward_from_either_corner() {
+    let (_, edge, _) = crossing_diagonal();
+    let side = Interval { lo: -36.0, hi: 36.0 };
+    let end = |x| End { side: (0, true), x, angle: 0.0, at: 0, back: true, edge: &edge, input: 0 };
+    let mut fan = [-36.0, -36.0, -36.0, 36.0, 36.0, 36.0].map(end);
+    spread(&mut fan, side, |_, dx| Some(dx));
+    assert_eq!(fan.map(|e| e.x), [-36.0, -24.0, -12.0, 12.0, 24.0, 36.0]);
+    spread(&mut fan, side, |_, _| panic!("already spaced"));
+
+    // The outline alone would fit in ten pixels, but the stroke does not.
+    let mut tight = [-36.0, -36.0, -26.0].map(end);
+    spread(&mut tight, side, |_, dx| Some(dx));
+    assert_eq!(tight.map(|e| e.x), [-36.0, -24.0, -12.0]);
+
+    // A blocked outer end can make just one slot available.
+    let mut blocked = [-36.0, -36.0, -36.0].map(end);
+    spread(&mut blocked, side, |_, dx| (dx.abs() <= APART).then_some(dx));
+    assert_eq!(blocked.map(|e| e.x), [-36.0, -36.0, -24.0]);
+}
