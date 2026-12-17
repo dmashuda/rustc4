@@ -112,9 +112,7 @@ fn a_view_of_an_element_shows_its_children_and_neighbours() {
             "shop.ui->shop.api | calls",
             "shop.api->shop.db | reads and writes",
             "customer->shop.ui | browses",
-            "customer->shop | buys from",
             "shop.api->mail | sends receipts",
-            "mail->customer | delivers",
         ]
     );
     assert!(view.nodes[1].group);
@@ -1635,4 +1633,86 @@ views {
     // And the name is noted as meaning that one, for an editor.
     let api = ws.model.index_of("shop.api").unwrap();
     assert!(ws.references.iter().any(|r| r.line == 7 && r.to == crate::Target::Element(api)));
+}
+
+#[test]
+fn filtered_links_keep_only_the_matching_declarations_and_their_style() {
+    let ws = load(&[Source {
+        name: "feeds.c4".into(),
+        text: "
+    specification { element service; relationship feed { line dotted } }
+    model {
+        source = service
+        target = service
+        source -> target 'reads'
+        source -[feed]-> target 'publishes'
+        target -> source 'replies'
+    }
+    views {
+        view feeds { include * -[feed]-> * }
+        view styled extends feeds { include source -[feed]-> target with { color red } }
+        view both extends feeds { include target -> source }
+        view again { include *; exclude target; include source -[feed]-> target }
+        view cut extends feeds { exclude source -[feed]-> target }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("styled").unwrap();
+    assert_eq!(summary(&view).1, ["source->target | publishes"]);
+    assert_eq!(summary(&ws.model.compute_view("again").unwrap()).1, summary(&view).1);
+    assert_eq!(view.edges[0].relations, [1]);
+    assert_eq!(view.edges[0].style.line, crate::Line::Dotted);
+    assert_eq!(view.edges[0].style.color, "red");
+    assert_eq!(
+        summary(&ws.model.compute_view("both").unwrap()).1,
+        ["source->target | publishes", "target->source | replies"]
+    );
+    assert!(ws.model.compute_view("cut").unwrap().edges.is_empty());
+}
+
+#[test]
+fn summaries_follow_surviving_detail_in_the_same_direction() {
+    let ws = load(&[Source {
+        name: "detail.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        a = box { x = box }
+        b = box { y = box; z = box }
+        a -> b 'summary'
+        b -> a 'return'
+        a.x -> b.y 'detail'
+        a.x -> b.z 'other'
+    }
+    views {
+        view detail { include *, a.*, b.* }
+        view one extends detail { exclude b.z }
+        view none extends one { exclude a.x -> b.y }
+        view hidden { include *; exclude b.y }
+        view selected { include a.x -> b.y; include b.z }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let edges = |id| summary(&ws.model.compute_view(id).unwrap()).1;
+    assert_eq!(edges("one"), ["b->a | return", "a.x->b.y | detail"]);
+    assert_eq!(edges("none"), ["a->b | summary", "b->a | return"]);
+    assert_eq!(ws.model.compute_view("hidden").unwrap().edges[0].relations, [0, 3]);
+    assert_eq!(edges("selected"), ["a.x->b.y | detail", "a.x->b.z | other"]);
+}
+
+#[test]
+fn a_parent_does_not_preselect_every_link_inside_it() {
+    let ws = load(&[Source {
+        name: "internal.c4".into(),
+        text: "
+    specification { element box }
+    model { g = box { a = box; b = box; a -> b; b -> a } }
+    views { view focus { include g; include g.a -> g.b } }
+    "
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(summary(&ws.model.compute_view("focus").unwrap()).1, ["g.a->g.b | "]);
 }

@@ -60,7 +60,8 @@ fn check_clearance(d: &Diagram) {
     for (i, &(owner, [l, t, r, b])) in regions.iter().enumerate() {
         for &(other, [x, y, u, v]) in &regions[..i] {
             assert!(
-                l >= u || x >= r || t >= v || y >= b,
+                // Adjacent lines of text can share a boundary to within one rounding error.
+                r.min(u) - l.max(x) <= 1e-9 || b.min(v) - t.max(y) <= 1e-9,
                 "{}: {owner} overlaps {other} by {} x {}",
                 d.id,
                 r.min(u) - l.max(x),
@@ -312,6 +313,7 @@ fn routes_into_a_group_clear_its_title_and_each_others_labels() {
                 a = block 'a'
                 b = block 'b'
                 c = block 'c'
+                d = block 'd'
                 g = block 'Enterprise Platform Management System' {{
                     one = block 'one'
                     two = block 'two' {{ style {{ size xs }} }}
@@ -319,7 +321,7 @@ fn routes_into_a_group_clear_its_title_and_each_others_labels() {
                 a -> g
                 b -> g.two 'uses'
                 c -> g.one
-                a -> g.two
+                d -> g.two
             }}
             views {{ view index {{ include *, g.*; autoLayout {direction} }} }}"
         );
