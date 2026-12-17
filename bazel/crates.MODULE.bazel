@@ -47,6 +47,14 @@ crate.spec(
     repositories = ["crates"],
     version = "0.45",
 )
+
+# Writes the PNG a band of rows at a time (//cli only). resvg's own png is
+# older and can only be given the whole picture at once.
+crate.spec(
+    package = "png",
+    repositories = ["crates"],
+    version = "0.18",
+)
 crate.from_specs(
     name = "crates",
     supported_platform_triples = CRATE_TRIPLES,

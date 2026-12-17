@@ -38,6 +38,7 @@ rust_library(
         "//core/c4_query",
         "//core/c4_render",
         "//core/c4_review",
+        "@crates//:png",
         "@crates//:resvg",
         "@crates//:serde_json",
     ],
@@ -57,6 +58,15 @@ rust_test(
     size = "small",
     crate = ":cli_lib",
     data = ["//examples"],
+)
+
+# What drawing icons asks the allocator for. On its own, so that no other
+# test runs on an allocator that counts: allocation/icons.rs says why.
+rust_test(
+    name = "icon_allocation_test",
+    size = "small",
+    srcs = ["allocation/icons.rs"],
+    deps = [":cli_lib"],
 )
 
 # Every Rust file, for the check of how they are laid out.

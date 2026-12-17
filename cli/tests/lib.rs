@@ -119,6 +119,10 @@ fn exports_every_view_in_each_format() {
     assert_eq!((code, err.as_str()), (0, ""));
     let png = std::fs::read(dir.join("index.png")).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    // Written beside it and put in its place: what it was written as is gone.
+    let left =
+        std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+    assert_eq!(left.filter(|name| name.ends_with(".tmp")).count(), 0);
 }
 
 #[test]

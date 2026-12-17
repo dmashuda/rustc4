@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use c4_model::{Source, Workspace, plural};
 use c4_render::SvgOptions;
 
+mod fresh;
 mod lsp;
 mod mcp;
 mod png;
@@ -386,14 +387,29 @@ fn export_view(
             plural(fetched.count(), "icon", "icons")
         );
     }
+    let path = o.out.join(format!("{id}.{}", format.name()));
     let bytes = match format {
         Format::Svg => svg.into_bytes(),
         Format::Json => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
-        Format::Png(renderer) => renderer.render(&svg, o.scale)?,
+        Format::Png(renderer) => {
+            write_png(renderer, &svg, o.scale, &path)?;
+            return Ok(path);
+        }
     };
-    let path = o.out.join(format!("{id}.{}", format.name()));
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
+}
+
+/// A PNG is written as it is drawn, since a large one is not held whole:
+/// beside the file, which has it once all of it is there. A picture that
+/// could not be drawn leaves no half of one, and what was there before.
+fn write_png(renderer: &png::Renderer, svg: &str, scale: f32, path: &Path) -> Result<(), String> {
+    let (fresh, file) = fresh::Fresh::create(path)?;
+    let mut file = std::io::BufWriter::new(file);
+    renderer.render(svg, scale, &mut file).map_err(|e| fresh.wrong(&e))?;
+    file.flush().map_err(|e| fresh.wrong(&e))?;
+    drop(file);
+    fresh.place()
 }
 
 /// `build`: the model as a site.
