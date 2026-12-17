@@ -271,6 +271,66 @@ fn all_directions(case: &str, text: String) {
 }
 
 #[test]
+fn a_detour_places_words_beside_the_long_leg_instead_of_doubling_back() {
+    let source = "specification { element block }
+        model {
+          g = block 'Internet Banking System' {
+            n0 = block 'n0'
+            n1 = block 'n1'
+            n2 = block 'n2'
+            n3 = block 'n3'
+            n4 = block 'n4'
+          }
+          a = block 'a'
+          b = block 'b'
+          c = block 'c'
+          a -> g.n0
+          b -> g.n1
+          g.n2 -> g.n3
+          b -> a
+          a -> c 'publishes all messages'
+        }
+        views { view index { include *, g.*; rank same { b, g.n1 }
+            autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "detour.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let d = crate::layout(&ws.model.compute_view("index").unwrap(), &ws.model.colors);
+    check_clearance(&d);
+    let group = d.nodes.iter().find(|n| n.id == "g").unwrap();
+    let edge = d.edges.iter().find(|e| e.id == "a->c").unwrap();
+    assert!(edge.labels[0].y > group.y + group.height);
+}
+
+#[test]
+fn a_rounded_detour_stays_clear_of_the_navigation_icon() {
+    let source = "specification { element block }
+        model {
+          a = block 'a'
+          b = block 'b'
+          g = block 'Customer management platform' {
+            n0 = block 'n0' { style { size small } }
+            n1 = block 'n1'
+            n2 = block 'n2' { style { size xs } }
+          }
+          a -> g
+          a -> g.n0 'uses'
+          b -> g.n1
+          a -> g.n1
+          g.n0 -> b
+          g.n1 -> b 'uses'
+          a -> b
+          g.n1 -> g.n2 'uses'
+          g.n2 -> g.n0 'calls'
+        }
+        views { view index { include *, g.*; rank same { b, g.n1 }
+            autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "detour.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let d = crate::layout(&ws.model.compute_view("index").unwrap(), &ws.model.colors);
+    check_clearance(&d);
+}
+
+#[test]
 fn a_detour_never_enters_a_box_even_at_its_own_end() {
     for (direction, title, target, size) in [
         ("LeftRight", "Enterprise Platform Management System", "one", "medium"),
