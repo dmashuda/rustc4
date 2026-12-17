@@ -6,11 +6,11 @@ use std::ops::Range;
 
 use c4_model::Direction;
 
-use super::build::{Inputs, Placed};
+use super::build::{Inputs, LoopPlan, Placed};
 use super::geometry::crosses;
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, InEdge, Kind,
-    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind, LABEL_GAP,
+    LOOP, MARGIN, Output, Rect, Route, STUB,
 };
 use super::{
     Interval,
@@ -461,38 +461,26 @@ impl<'a> Router<'a> {
 }
 
 impl Graph {
-    /// Where each input node is: a box, or a group's border.
-    pub(super) fn rects(&self, inputs: &Inputs, turn: Turn) -> Vec<Rect> {
-        inputs
-            .placed
-            .iter()
-            .zip(&inputs.room)
-            .map(|(placed, room)| match *placed {
-                Placed::Box(node) => {
-                    // Without the room kept beside it for its loops.
-                    let all = self.nodes[node].bounds();
-                    turn.rect(Bounds { right: all.right - room, ..all })
-                }
-                Placed::Group(cluster) => turn.rect(self.clusters[cluster].bounds()),
-            })
-            .collect()
-    }
-
-    /// The route of each input edge that is not a loop; `bands` are the top
-    /// and bottom of each row.
-    pub(super) fn routes(
-        &self,
-        count: usize,
-        inputs: &Inputs,
-        bands: &[(f64, f64)],
-        turn: Turn,
-    ) -> Vec<Option<Route>> {
-        // The room kept beside each box for its loops.
+    /// A box's visible border excludes the strip reserved for its loops.
+    /// Other routes still need to keep clear of that strip.
+    pub(super) fn output(&self, count: usize, inputs: &Inputs, bands: &[(f64, f64)], turn: Turn) -> Output {
+        let mut routes: Vec<Option<Route>> = (0..count).map(|_| None).collect();
         let mut room = vec![0.0; self.nodes.len()];
-        for (placed, &extra) in inputs.placed.iter().zip(&inputs.room) {
-            if let Placed::Box(node) = *placed {
-                room[node] = extra;
-            }
+        let mut rects = Vec::with_capacity(inputs.placed.len());
+        for (&placed, plan) in inputs.placed.iter().zip(&inputs.loops) {
+            let (bounds, height) = match placed {
+                Placed::Box(node) => {
+                    room[node] = plan.room;
+                    let all = self.nodes[node].bounds();
+                    (Bounds { right: all.right - plan.room, ..all }, self.nodes[node].h)
+                }
+                Placed::Group(cluster) => {
+                    let border = self.clusters[cluster].bounds();
+                    (border, border.bottom - border.top)
+                }
+            };
+            plan.place(bounds, height, turn, &mut routes);
+            rects.push(turn.rect(bounds));
         }
         // First every line through its placeholders, then each in turn as
         // straight as the others leave room for.
@@ -505,12 +493,11 @@ impl Graph {
             .collect();
         let lines = drafts.iter().map(|d| d.pts.clone()).collect();
         let mut router = Router::new(self, turn, lines, room, ports.along);
-        let mut routes: Vec<Option<Route>> = (0..count).map(|_| None).collect();
         for (at, draft) in drafts.into_iter().enumerate() {
             let (input, route) = router.settle(at, draft);
             routes[input] = Some(route);
         }
-        routes
+        fit(rects, routes)
     }
 
     /// A line through each of its placeholders.
@@ -681,36 +668,18 @@ impl Graph {
         let group = &self.clusters[c];
         turn.unturn(group.header.place(turn.rect(group.bounds())).band)
     }
+}
 
-    /// The loops: out of the side of a box and back.
-    pub(super) fn loops(
-        &self,
-        edges: &[InEdge],
-        inputs: &Inputs,
-        horizontal: bool,
-        turn: Turn,
-        routes: &mut [Option<Route>],
-    ) {
-        // Several loops on one box share its side, one under another.
-        for (k, &input) in inputs.loops.iter().enumerate() {
-            let edge = &edges[input];
-            let on_box = inputs.loops.iter().filter(|&&j| edges[j].source == edge.source).count();
-            let nth = inputs.loops[..k].iter().filter(|&&j| edges[j].source == edge.source).count();
-            let (right, top, h) = match inputs.placed[edge.source] {
-                Placed::Box(node) => {
-                    let n = &self.nodes[node];
-                    (n.x + n.wr - inputs.room[edge.source], n.y - n.h / 2.0, n.h)
-                }
-                Placed::Group(cluster) => {
-                    let c = &self.clusters[cluster];
-                    (c.right, c.top, c.bottom - c.top)
-                }
-            };
-            let slice = h / on_box as f64;
-            let middle = top + slice * (nth as f64 + 0.5);
-            let half = (slice / 2.0 - 4.0).clamp(2.0, 14.0);
-            let (words_w, words_h) =
-                if horizontal { (edge.label_h, edge.label_w) } else { (edge.label_w, edge.label_h) };
+impl LoopPlan {
+    fn place(&self, bounds: Bounds, height: f64, turn: Turn, routes: &mut [Option<Route>]) {
+        if self.lines.is_empty() {
+            return;
+        }
+        let right = bounds.right;
+        let slice = height / self.lines.len() as f64;
+        let half = (slice / 2.0 - 4.0).clamp(2.0, 14.0);
+        for (nth, &(input, words_w, words_h)) in self.lines.iter().enumerate() {
+            let middle = bounds.top + slice * (nth as f64 + 0.5);
             let label = (words_w > 0.0).then(|| {
                 let x = right + LOOP + LABEL_GAP;
                 turn.rect(Bounds {
@@ -733,7 +702,7 @@ impl Graph {
 }
 
 /// Everything moved so the drawing starts at the margin, and how big it is.
-pub(super) fn fit(mut out_nodes: Vec<Rect>, routes: Vec<Option<Route>>) -> Output {
+fn fit(mut out_nodes: Vec<Rect>, routes: Vec<Option<Route>>) -> Output {
     let mut out_edges: Vec<Route> =
         routes.into_iter().map(|r| r.unwrap_or(Route { points: Vec::new(), label: None })).collect();
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
