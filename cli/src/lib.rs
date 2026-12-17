@@ -389,7 +389,7 @@ fn export_view(
     let bytes = match format {
         Format::Svg => svg.into_bytes(),
         Format::Json => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
-        Format::Png(renderer) => renderer.render(&svg, o.scale)?,
+        Format::Png(renderer) => renderer.render(&svg, o.scale).map_err(|e| format!("{id}.png: {e}"))?,
     };
     let path = o.out.join(format!("{id}.{}", format.name()));
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;

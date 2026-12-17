@@ -38,6 +38,7 @@ rust_library(
         "//core/c4_query",
         "//core/c4_render",
         "//core/c4_review",
+        "@crates//:png",
         "@crates//:resvg",
         "@crates//:serde_json",
     ],

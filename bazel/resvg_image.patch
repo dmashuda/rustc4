@@ -1,0 +1,27 @@
+An SVG picture inside an SVG (here: a box's icon) was drawn on a second
+canvas as large as the whole one, and all of that laid over it: each icon
+cost as much as the diagram is large. It is drawn on what it covers.
+Not yet upstream as of resvg 0.51.0.
+
+--- a/src/image.rs
++++ b/src/image.rs
+@@ -39,11 +39,16 @@
+     transform: tiny_skia::Transform,
+     pixmap: &mut tiny_skia::PixmapMut,
+ ) -> Option<()> {
+-    let mut sub_pixmap = tiny_skia::Pixmap::new(pixmap.width(), pixmap.height()).unwrap();
++    // Only the pixels the image covers, not a second canvas for each image.
++    let canvas = tiny_skia::IntRect::from_xywh(0, 0, pixmap.width(), pixmap.height())?;
++    let area = tree.size().to_rect(0.0, 0.0)?.transform(transform)?;
++    let area = area.round_out()?.intersect(&canvas)?;
++    let mut sub_pixmap = tiny_skia::Pixmap::new(area.width(), area.height())?;
++    let transform = transform.post_translate(-(area.x() as f32), -(area.y() as f32));
+     crate::render(tree, transform, &mut sub_pixmap.as_mut());
+     pixmap.draw_pixmap(
+-        0,
+-        0,
++        area.x(),
++        area.y(),
+         sub_pixmap.as_ref(),
+         &tiny_skia::PixmapPaint::default(),
+         tiny_skia::Transform::default(),
