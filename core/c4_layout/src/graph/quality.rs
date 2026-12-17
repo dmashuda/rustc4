@@ -117,15 +117,18 @@ pub(crate) fn choose(
     let mut count = pairs(&current);
     // Reordering must remove crossings. Packing must save area and can
     // also improve a crossing-free view. Both keep the other safeguards.
-    for kind in [Retry::Align, Retry::Compact] {
-        let packing = matches!(kind, Retry::Compact);
+    for kind in [Retry::Align, Retry::Compact, Retry::Local] {
+        let packing = !matches!(kind, Retry::Align);
         if !packing && count == 0 {
             continue;
         }
         let area = best.width * best.height;
-        let Some(next) = retry(kind, area) else { continue };
+        // Canvas dimensions are rounded up to whole pixels. Skip routing
+        // when the boxes alone already rule out a smaller canvas.
+        let limit = if packing { area - 1.0 } else { area };
+        let Some(next) = retry(kind, limit) else { continue };
         let new_area = next.width * next.height;
-        if new_area > area || (packing && new_area == area) {
+        if new_area > limit {
             continue;
         }
         let candidate = paths(&next);

@@ -457,7 +457,7 @@ fn retry_alignment_only_for_crossings_and_packing_only_for_space() {
     let mut smaller = clear.clone();
     smaller.width -= 1.0;
     let chosen = choose(clear.clone(), |kind, _| {
-        assert!(matches!(kind, crate::graph::Retry::Compact));
+        assert!(!matches!(kind, crate::graph::Retry::Align));
         Some(smaller.clone())
     });
     assert_eq!(chosen, smaller);
@@ -495,4 +495,23 @@ fn parallel_workflows_can_share_a_column_without_a_rank_rule() {
     assert_eq!(x("p.edit"), x("q.translate"));
     assert!(x("p.draft") < x("p.edit") && x("p.edit") < x("p.review"));
     assert!(x("q.translate") < x("q.proofread") && x("q.proofread") < x("q.approve"));
+}
+
+#[test]
+fn captions_follow_connections_across_nested_containers() {
+    all_directions(
+        "handoff",
+        "specification { element task }
+        model {
+            p = task 'Print' { a = task; b = task; c = task }
+            q = task 'Shipping' { team = task 'Dispatch' { x = task; y = task } }
+            p.a -> p.b
+            p.b -> p.c
+            q.team.x -> q.team.y
+            p.b -> q.team 'Send order'
+            p.c -> q.team.y 'Confirm'
+        }
+        views { view index { include *, p.**, q.** } }"
+            .into(),
+    );
 }

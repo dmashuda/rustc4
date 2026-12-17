@@ -1059,6 +1059,7 @@ fn empty_layout_has_only_the_margins_and_no_retry() {
     assert_eq!((first.width, first.height), (2.0 * MARGIN, 2.0 * MARGIN));
     assert!(retry(Retry::Align, f64::INFINITY).is_none());
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
+    assert!(retry(Retry::Local, f64::INFINITY).is_none());
 }
 
 #[test]
@@ -1086,6 +1087,7 @@ fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
     let (fixed, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &rules);
     assert_eq!(fixed.nodes[4].x, fixed.nodes[6].x);
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
+    assert!(retry(Retry::Local, f64::INFINITY).is_none());
 }
 
 #[test]
@@ -1115,5 +1117,49 @@ fn packing_keeps_the_exit_to_a_nested_group_opposite_the_arrival() {
         assert!(arrow.label.is_some());
         assert!(forward(arrow.points[0]).abs() < 0.01, "{dir:?}");
         assert!(forward(arrow.points[1]) > 0.0, "{dir:?}");
+    }
+}
+
+#[test]
+fn local_rows_do_not_charge_both_containers_for_each_large_box() {
+    let mut nodes =
+        vec![container(None, 120., 90.), container(None, 120., 90.), container(Some(1), 120., 90.)];
+    nodes.extend(boxes(4));
+    for (n, c) in nodes[3..].iter_mut().zip([0, 0, 2, 2]) {
+        n.parent = Some(c);
+    }
+    for i in [3, 6] {
+        nodes[i].w = 240.;
+        nodes[i].h = 200.;
+    }
+    let edges = [line(3, 4), line(5, 6)];
+    for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
+        let (shared, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let local = retry(Retry::Local, f64::INFINITY).unwrap();
+        assert!(local.width * local.height < shared.width * shared.height, "{dir:?}");
+        assert!(!overlap(&local.nodes[0], &local.nodes[1]));
+        for (i, n) in nodes.iter().enumerate() {
+            if let Some(c) = n.parent {
+                assert!(inside(&local.nodes[i], &local.nodes[c]));
+            }
+        }
+    }
+}
+
+#[test]
+fn parallel_targets_can_move_together() {
+    let mut nodes = vec![container(None, 120., 90.), container(None, 120., 90.), container(None, 120., 90.)];
+    nodes.extend(boxes(6));
+    for (n, c) in nodes[3..].iter_mut().zip([0, 0, 1, 1, 2, 2]) {
+        n.parent = Some(c);
+    }
+    let edges = [line(3, 4), line(5, 6), line(7, 8), line(3, 5), line(3, 7)];
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[]);
+    let pair = retry(Retry::Compact, f64::INFINITY).unwrap();
+    assert_ne!(pair.nodes[5].y, pair.nodes[7].y);
+    let local = retry(Retry::Local, f64::INFINITY).unwrap();
+    for i in [5, 7] {
+        assert_eq!(local.nodes[3].y, local.nodes[i].y);
+        assert!(local.nodes[i].y < local.nodes[i + 1].y);
     }
 }

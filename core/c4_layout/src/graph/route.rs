@@ -1221,7 +1221,7 @@ impl Graph {
         for &m in edge.placeholders() {
             let node = &self.nodes[m];
             let from = pts.len();
-            let band = bands[node.rank as usize];
+            let band = bands[m];
             if band.width() > 0.5 && !flat {
                 // Straight down through a row that has boxes in it.
                 pts.push((node.x, band.lo));
@@ -1282,7 +1282,7 @@ impl Graph {
             let (n, side, ..) = same[0];
             let node = &self.nodes[n];
             let real = node.kind == Kind::Real;
-            let band = bands[node.rank as usize];
+            let band = bands[n];
             let (sign, boundary) = match side {
                 Side::Top => (-1.0, band.lo),
                 Side::Bottom => (1.0, band.hi),
