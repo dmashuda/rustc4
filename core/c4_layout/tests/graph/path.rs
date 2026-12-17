@@ -31,3 +31,28 @@ fn close_parallel_runs_cost_their_shared_length_past_the_stub() {
     assert_eq!(penalty(a, b, &[(0.0, 12.0), (100.0, 12.0)]), 0.0);
     assert_eq!(penalty(a, b, &[(50.0, -20.0), (50.0, 20.0)]), super::super::RANK_SEP);
 }
+
+#[test]
+fn prefer_a_clear_crossing_away_from_turns_and_parallel_runs() {
+    let cost = |line: &[Point]| proximity((0.0, 0.0), (100.0, 0.0), line, true);
+    let clear = || cost(&[(50.0, -30.0), (50.0, 30.0)]);
+    let shallow = cost(&[(0.0, -20.0), (50.0, 0.0), (100.0, 20.0)]);
+    let bend = cost(&[(95.0, -30.0), (95.0, 30.0)]);
+    assert!(!clear().crowded());
+    assert!(shallow.gain(clear()).unwrap() > 0.0);
+    assert!(bend.gain(clear()).unwrap() > 0.0);
+    let close = cost(&[(0.0, 5.0), (100.0, 5.0)]);
+    assert!(close.gain(cost(&[(0.0, 15.0), (100.0, 15.0)])).unwrap() > 0.0);
+    assert!(close.gain(clear()).is_none());
+    assert!(clear().gain(close).is_none());
+}
+
+#[test]
+fn a_slide_cannot_add_another_crossing_of_the_same_line() {
+    let cost = |line: &[Point]| proximity((0.0, 0.0), (100.0, 0.0), line, true);
+    let once = cost(&[(35.0, -30.0), (35.0, 30.0)]);
+    let twice = cost(&[(35.0, -30.0), (35.0, 30.0), (65.0, 30.0), (65.0, -30.0)]);
+    assert!(once.gain(twice).is_none());
+    let split = cost(&[(35.0, -30.0), (35.0, 0.0), (35.0, 30.0)]);
+    assert_eq!(once.gain(split), Some(0.0));
+}

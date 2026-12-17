@@ -399,7 +399,117 @@ impl<'a> Router<'a> {
         self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
     }
 
-    /// Once every line has settled, remove shallow doglegs without moving
+    /// Keep the entire swept lane free so adjacent ports cannot trade places.
+    fn clear_lane(
+        &self,
+        at: usize,
+        edge: &Edge,
+        labels: &[Bounds],
+        lane: Bounds,
+        blocked: impl Fn(Bounds) -> bool,
+    ) -> bool {
+        // Some labels reserve only their text, others already include
+        // padding. Measure clearance from the actual text in both cases.
+        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
+        !self.obstacles(edge.from, edge.to, None).any(&blocked)
+            && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
+            && !self
+                .lines
+                .iter()
+                .enumerate()
+                .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
+    }
+
+    /// Slide a port along its box, keeping its stub and the next bend.
+    /// Only the first diagonal and its collinear controls may change.
+    fn slide(&self, at: usize, edge: &Edge, labels: &[Bounds], line: &mut [Point], node: usize) {
+        let [start, p, q, ..] = line else { return };
+        if start.0 != p.0 || p.0 == q.0 || (p.1 - start.1) * (q.1 - p.1) <= 0.0 {
+            return;
+        }
+        let (start, p, q) = (*start, *p, *q);
+        let slope = (q.0 - p.0) / (q.1 - p.1);
+        let end =
+            line[2..].iter().take_while(|&&(x, y)| (p.0 + slope * (y - p.1) - x).abs() < 0.01).count() + 1;
+        let b = line[end];
+        if end >= line.len() - 1 || (b.0 - p.0).abs() < STUB || (b.1 - p.1).abs() <= STUB {
+            return;
+        }
+        let others = || self.lines.iter().enumerate().filter_map(|(i, l)| (i != at).then_some(l));
+        let n = &self.g.nodes[node];
+        let reach = n.wl - PORT_INSET;
+        if (p.0 - n.x).abs() > reach {
+            return;
+        }
+        // Moving toward the bend can only shorten the diagonal.
+        let dx = (b.0.clamp(n.x - reach, n.x + reach) - p.0).clamp(-2.0 * STUB, 2.0 * STUB);
+        if dx.abs() < STUB / 2.0 {
+            return;
+        }
+        let original: Vec<_> = others().map(|l| path::proximity(p, b, l, true)).collect();
+        if !original.iter().any(path::Proximity::crowded) {
+            return;
+        }
+        let mut best = 0.0;
+        let mut shift = 0.0;
+        for step in [1.0, 0.5, 0.25] {
+            // Skip tiny shifts that disturb port spacing for little visible gain.
+            if dx.abs() * step < STUB / 2.0 {
+                break;
+            }
+            let x = p.0 + dx * step;
+            let a = (x, p.1);
+            // Never trade a better crossing for crowding another line.
+            let gain = others().zip(&original).try_fold(0.0, |sum, (l, old)| {
+                let new = path::proximity(a, b, l, true);
+                old.gain(new).map(|gain| sum + gain)
+            });
+            let Some(gain) = gain else { continue };
+            if gain <= best {
+                continue;
+            }
+            let lane = Bounds {
+                left: x.min(p.0),
+                right: x.max(p.0),
+                top: p.1.min(start.1),
+                bottom: p.1.max(start.1),
+            }
+            .grown(CLEAR_BOX);
+            // The old and new diagonals bound a triangle. At each height
+            // compare the two x coordinates, including for upward routes.
+            let swept = |(u, v): Point| {
+                let t = (v - p.1) / (b.1 - p.1);
+                if !(0.0..1.0).contains(&t) {
+                    return false;
+                }
+                let left = (1.0 - t) * p.0.min(x) + t * b.0;
+                let right = (1.0 - t) * p.0.max(x) + t * b.0;
+                left < u && u < right
+            };
+            // A box can be entirely inside the triangle without touching
+            // any edge. A bend there can also change sides of the line.
+            let blocked = |r: Bounds| {
+                enters((x, start.1), a, r)
+                    || enters(a, b, r)
+                    || enters(p, b, r)
+                    || enters(p, a, r)
+                    || swept(((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0))
+            };
+            if !self.clear_lane(at, edge, labels, lane, blocked) || others().flatten().copied().any(swept) {
+                continue;
+            }
+            best = gain;
+            shift = x - p.0;
+        }
+        if shift != 0.0 {
+            line[0].0 += shift;
+            for pt in &mut line[1..end] {
+                pt.0 += shift * (b.1 - pt.1) / (b.1 - p.1);
+            }
+        }
+    }
+
+    /// Once every line has settled, adjust its ports without moving
     /// labels or changing the choices made for later lines. Work in graph
     /// coordinates so the same test covers all four drawing directions.
     fn align(&mut self, at: usize, edge: &Edge, route: &mut Route, labels: &[Bounds]) {
@@ -412,7 +522,19 @@ impl<'a> Router<'a> {
         let line = &self.lines[at];
         let (start, end) = (line[0], line[line.len() - 1]);
         let span = Interval { lo: start.0.min(end.0), hi: start.0.max(end.0) };
-        if !(1.0..=2.0 * STUB).contains(&span.width()) {
+        if span.width() > 2.0 * STUB {
+            let mut pts = line.clone();
+            self.slide(at, edge, labels, &mut pts, edge.from);
+            pts.reverse();
+            self.slide(at, edge, labels, &mut pts, edge.to);
+            pts.reverse();
+            if pts != *line {
+                route.points = self.drawing_points(&pts, edge.reversed);
+                self.lines[at] = pts;
+            }
+            return;
+        }
+        if span.width() < 1.0 {
             return;
         }
         // Keep the line beside its words, or split the adjustment evenly.
@@ -435,17 +557,7 @@ impl<'a> Router<'a> {
         let (p, q) = ((x, start.1), (x, end.1));
         // Keep the whole swept strip clear so ports cannot trade places.
         let lane = Bounds { left: span.lo, right: span.hi, top: p.1, bottom: q.1 }.grown(CLEAR_BOX);
-        // Some labels reserve only their text, others already include
-        // padding. Measure clearance from the actual text in both cases.
-        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
-        if self.obstacles(edge.from, edge.to, None).any(|r| enters(p, q, r))
-            || words.any(|r| enters(p, q, r.grown(TEXT_CLEARANCE)))
-            || self
-                .lines
-                .iter()
-                .enumerate()
-                .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
-        {
+        if !self.clear_lane(at, edge, labels, lane, |r| enters(p, q, r)) {
             return;
         }
         self.lines[at] = vec![p, q];
@@ -542,13 +654,20 @@ impl<'a> Router<'a> {
             (node.kind != Kind::Real).then(|| self.g.clusters[node.cluster].bounds())
         };
         stroke::clip_ends(&mut pts, border(a), border(b));
-        self.lines[at] = pts.clone();
+        let points = self.drawing_points(&pts, reversed);
+        self.lines[at] = pts;
+        (input, Route { points, label })
+    }
+
+    /// Marker direction needs two distinct points at each end, including
+    /// when an adjusted route is rebuilt from the stored controls.
+    fn drawing_points(&self, line: &[Point], reversed: bool) -> Vec<Point> {
+        let mut points: Vec<_> = line.iter().map(|&(x, y)| self.g.turn.point(x, y)).collect();
         if reversed {
-            pts.reverse();
+            points.reverse();
         }
-        pts.dedup_by(|p, q| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
-        let turn = self.g.turn;
-        (input, Route { points: pts.into_iter().map(|(x, y)| turn.point(x, y)).collect(), label })
+        points.dedup_by(|p, q| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
+        points
     }
 }
 
