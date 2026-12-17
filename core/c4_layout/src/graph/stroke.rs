@@ -30,7 +30,15 @@ impl Bounds {
     }
 
     fn exit(self, p: Corner, q: Corner) -> Corner {
-        let Some(part) = clip(p, q, self) else { return p };
+        // The tolerance in exits can put p just outside a side. Include p
+        // without moving the far border where a parallel segment exits.
+        let border = Bounds {
+            left: self.left.min(p.0),
+            right: self.right.max(p.0),
+            top: self.top.min(p.1),
+            bottom: self.bottom.max(p.1),
+        };
+        let part = clip(p, q, border).expect("the segment starts inside the border");
         (p.0 + (q.0 - p.0) * part.hi, p.1 + (q.1 - p.1) * part.hi)
     }
 }

@@ -53,3 +53,15 @@ fn a_tighter_bend_clears_text_without_moving_the_arrow() {
     assert_eq!(plain.markers, tight.markers);
     assert_eq!(plain.path.last(), tight.path.last());
 }
+
+#[test]
+fn a_segment_just_outside_a_group_side_is_cut_at_the_far_border() {
+    let border = Bounds { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 };
+    let x = border.right + 5e-7;
+    let mut source = vec![(x, 5.0), (x, 30.0)];
+    let mut target = vec![(-20.0, x), (5.0, x)];
+    clip_ends(&mut source, Some(border), None);
+    clip_ends(&mut target, None, Some(border));
+    assert_eq!(source[0], (x, border.bottom));
+    assert_eq!(target[1], (border.left, x));
+}
