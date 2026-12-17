@@ -600,3 +600,33 @@ fn side_arrivals_use_the_same_slots_and_clearance_in_either_direction() {
         assert_eq!(router.lines[1].last(), Some(&(sign * 50.0, 5.0)));
     }
 }
+
+#[test]
+fn extra_corner_space_is_reserved_for_arrivals() {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    // The usual inset leaves only the center slot. The second pass
+    // can move the right arrival, but the left departure must stay put.
+    let node = g.add(Kind::Real, 0, PORT_INSET, PORT_INSET, 60.0);
+    let mut lines = Vec::new();
+    let mut routes = Vec::new();
+    for (i, x) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
+        let from = g.add(Kind::Real, 0, 40.0, 40.0, 60.0);
+        g.nodes[from].x = x;
+        g.nodes[from].y = -200.0;
+        g.edges.push(Edge {
+            from,
+            to: node,
+            input: Some(i),
+            minlen: 1,
+            weight: 1.0,
+            reversed: i == 0,
+            chain: Chain::Between(vec![]),
+        });
+        lines.push(vec![(x, -170.0), (x, -156.0), (0.0, -44.0), (0.0, -30.0)]);
+        routes.push(Some(Route { points: vec![], label: None }));
+    }
+    let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 4], vec![]);
+    router.distribute(&mut routes, &[]);
+    assert_eq!(router.lines[0], lines[0]);
+    assert_eq!(router.lines[2].last(), Some(&(PORT_INSET - APART, -30.0)));
+}

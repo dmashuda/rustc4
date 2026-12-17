@@ -73,11 +73,16 @@ struct End<'a> {
     input: usize,
 }
 
-/// Only arrivals need the extra space near the corners. A reversed
-/// graph edge has its arrow at the start of the stored line.
+impl End<'_> {
+    // A reversed graph edge arrives at the start of the stored line.
+    fn arrives(&self) -> bool {
+        self.back != self.edge.reversed
+    }
+}
+
 fn crowded_arrivals(fan: &[End<'_>]) -> bool {
     let mut last = f64::NEG_INFINITY;
-    for end in fan.iter().filter(|e| e.back != e.edge.reversed) {
+    for end in fan.iter().filter(|e| e.arrives()) {
         if end.x - last < stroke::TIP_WIDTH {
             return true;
         }
@@ -794,6 +799,10 @@ impl<'a> Router<'a> {
                     continue;
                 }
                 spread(fan, axis.span(&self.g.nodes[node], inset), |end, shift| {
+                    // Keep departures in the fan as fixed neighbors.
+                    if inset == APART && !end.arrives() {
+                        return None;
+                    }
                     let End { at, back, edge, input, .. } = end;
                     let route = routes[input].as_mut()?;
                     let mut pts = self.lines[at].clone();
