@@ -7,6 +7,7 @@
 
 use std::fmt::Write;
 
+use c4_layout::shape::*;
 use c4_layout::{Anchor, Diagram, Edge, Label, Legend, LineStyle, Mark, Node, Shape};
 
 #[derive(Debug, Clone, Default)]
@@ -116,20 +117,20 @@ fn person(out: &mut String, at: &Outline) {
         out,
         r#"<rect x="{}" y="{}" width="{}" height="{}" rx="18" {paint}/><circle cx="{}" cy="{}" r="19" {paint}/>"#,
         n(x),
-        n(y + 24.0),
+        n(y + SHOULDER_TOP),
         n(w),
-        n(h - 24.0),
+        n(h - SHOULDER_TOP),
         n(x + w / 2.0),
         n(y + 19.75),
     );
 }
 
-/// A window: a bar with three buttons over a page.
-fn browser(out: &mut String, at: &Outline) {
+/// A screen inside a rounded frame, with space for the controls.
+fn screen(out: &mut String, at: &Outline, [left, right, top, bottom]: [f64; 4], outer: u8, inner: u8) {
     let Outline { x, y, w, h, fill, stroke, border, .. } = *at;
     let _ = write!(
         out,
-        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{outer}" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
         n(x),
         n(y),
         n(w),
@@ -137,41 +138,36 @@ fn browser(out: &mut String, at: &Outline) {
     );
     let _ = write!(
         out,
-        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="3" fill="{fill}"/>"#,
-        n(x + 4.0),
-        n(y + 22.0),
-        n(w - 8.0),
-        n(h - 26.0)
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{inner}" fill="{fill}"/>"#,
+        n(x + left),
+        n(y + top),
+        n(w - (left + right)),
+        n(h - (top + bottom))
     );
+}
+
+fn browser(out: &mut String, at: &Outline) {
+    screen(out, at, [4.0, 4.0, BROWSER_BAR, 4.0], 6, 3);
+    let Outline { x, y, .. } = *at;
     for i in 0..3 {
         let _ = write!(
             out,
             r##"<circle cx="{}" cy="{}" r="3.5" fill="#fff" fill-opacity="0.55"/>"##,
             n(x + 13.0 + 12.0 * i as f64),
-            n(y + 11.0)
+            n(y + BROWSER_BAR / 2.0)
         );
     }
 }
 
 /// A phone: a screen, and a button beside it.
 fn mobile(out: &mut String, at: &Outline) {
-    let Outline { x, y, w, h, fill, stroke, border, .. } = *at;
+    let Outline { x, y, w, h, fill, .. } = *at;
+    let (left, right) = MOBILE_BEZELS;
+    screen(out, at, [left, right, 5.0, 5.0], 10, 4);
     let _ = write!(
         out,
-        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="10" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
-        n(x),
-        n(y),
-        n(w),
-        n(h)
-    );
-    let _ = write!(
-        out,
-        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="4" fill="{fill}"/><circle cx="{}" cy="{}" r="5" fill="{fill}"/>"#,
-        n(x + 10.0),
-        n(y + 5.0),
-        n(w - 32.0),
-        n(h - 10.0),
-        n(x + w - 11.0),
+        r#"<circle cx="{}" cy="{}" r="5" fill="{fill}"/>"#,
+        n(x + w - right / 2.0),
         n(y + h / 2.0),
     );
 }
@@ -179,7 +175,7 @@ fn mobile(out: &mut String, at: &Outline) {
 /// A drum, seen from a little above.
 fn cylinder(out: &mut String, at: &Outline) {
     let Outline { x, y, w, h, stroke, paint, .. } = *at;
-    let (rx, ry) = (w / 2.0, 10.0);
+    let (rx, ry) = (w / 2.0, RIM_RADIUS);
     let _ = write!(
         out,
         r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}V{bottom}A{rx} {ry} 0 0 1 {x0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
@@ -199,15 +195,15 @@ fn component(out: &mut String, at: &Outline) {
     let _ = write!(
         out,
         r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
-        n(x + 10.0),
+        n(x + TAB_WIDTH / 2.0),
         n(y),
-        n(w - 10.0),
+        n(w - TAB_WIDTH / 2.0),
         n(h)
     );
     for i in 0..2 {
         let _ = write!(
             out,
-            r#"<rect x="{}" y="{}" width="20" height="10" rx="2" {paint}/>"#,
+            r#"<rect x="{}" y="{}" width="{TAB_WIDTH}" height="10" rx="2" {paint}/>"#,
             n(x),
             n(y + 14.0 + 18.0 * i as f64),
         );
@@ -227,11 +223,11 @@ fn document(out: &mut String, at: &Outline) {
         x3 = n(x + w),
         y0 = n(y),
         y1 = n(y + 6.0),
-        base = n(y + h - 7.0),
+        base = n(y + h - WAVE_HEIGHT / 2.0),
         c1 = n(x + w * 0.75),
         c2 = n(x + w * 0.5),
         low = n(y + h + 10.0),
-        high = n(y + h - 24.0),
+        high = n(y + h - (WAVE_HEIGHT + 10.0)),
     );
 }
 
@@ -239,7 +235,7 @@ fn document(out: &mut String, at: &Outline) {
 fn bucket(out: &mut String, at: &Outline) {
     let Outline { x, y, w, h, stroke, paint, .. } = *at;
     // A cylinder that narrows to its base.
-    let (rx, ry, lean) = (w / 2.0, 10.0, 12.0);
+    let (rx, ry, lean) = (w / 2.0, RIM_RADIUS, BUCKET_LEAN);
     let _ = write!(
         out,
         r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
@@ -262,34 +258,34 @@ fn agent(out: &mut String, at: &Outline, behind: bool) {
     // Ears and an antenna first, so the head covers where they
     // join; one of a stack behind another is only the head.
     if !behind {
-        let ear = (h - 16.0) * 0.4;
+        let ear = (h - ANTENNA_HEIGHT) * 0.4;
         let _ = write!(
             out,
             r#"<g fill="{stroke}"><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{ear_y}" width="12" height="{ear_h}" rx="3"/><rect x="{}" y="{}" width="4" height="10"/><circle cx="{}" cy="{}" r="5"/></g>"#,
             n(x),
             n(x + w - 12.0),
             n(x + w / 2.0 - 2.0),
-            n(y + 8.0),
+            n(y + ANTENNA_HEIGHT / 2.0),
             n(x + w / 2.0),
             n(y + 5.75),
-            ear_y = n(y + 16.0 + (h - 16.0 - ear) / 2.0),
+            ear_y = n(y + ANTENNA_HEIGHT + (h - ANTENNA_HEIGHT - ear) / 2.0),
             ear_h = n(ear),
         );
     }
     let _ = write!(
         out,
         r#"<rect x="{}" y="{}" width="{}" height="{}" rx="6" {paint}/>"#,
-        n(x + 8.0),
-        n(y + 16.0),
-        n(w - 16.0),
-        n(h - 16.0)
+        n(x + EAR_OVERHANG),
+        n(y + ANTENNA_HEIGHT),
+        n(w - 2.0 * EAR_OVERHANG),
+        n(h - ANTENNA_HEIGHT)
     );
 }
 
 /// A drum on its side.
 fn queue(out: &mut String, at: &Outline) {
     let Outline { x, y, w, h, stroke, paint, .. } = *at;
-    let (rx, ry) = (10.0, h / 2.0);
+    let (rx, ry) = (RIM_RADIUS, h / 2.0);
     let _ = write!(
         out,
         r#"<path d="M{left} {y0}H{right}A{rx} {ry} 0 0 1 {right} {y1}H{left}A{rx} {ry} 0 0 1 {left} {y0}Z" {paint}/><path d="M{right} {y0}A{rx} {ry} 0 0 0 {right} {y1}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,

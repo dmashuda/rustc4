@@ -4,9 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, IconPosition, Shape, Size, ViewEdge, ViewNode, ViewSection};
+use c4_model::{ComputedView, IconPosition, Size, ViewEdge, ViewNode, ViewSection};
 
-use crate::{TextRole, graph, sequence, text};
+use crate::{TextRole, graph, sequence, shape, text};
 
 pub(crate) const TITLE_SIZE: f64 = 15.0;
 pub(crate) const TITLE_LINE: f64 = 19.0;
@@ -140,36 +140,12 @@ fn box_text(node: &ViewNode) -> TextBlock {
     block
 }
 
-/// Space the outline reserves around its content, left, right, top and bottom.
-fn insets(shape: Shape) -> [f64; 4] {
-    match shape {
-        Shape::Rectangle => [0.0, 0.0, 0.0, 0.0],
-        // A head above the shoulders.
-        Shape::Person => [0.0, 0.0, 34.0, 0.0],
-        // The bar with its three dots.
-        Shape::Browser => [0.0, 0.0, 22.0, 0.0],
-        // The bezel, with the home button's side wider.
-        Shape::Mobile => [12.0, 22.0, 0.0, 0.0],
-        // The lid, and the curve of the base.
-        Shape::Cylinder | Shape::Storage => [0.0, 0.0, 20.0, 6.0],
-        // A cylinder on its side.
-        Shape::Queue => [6.0, 22.0, 0.0, 0.0],
-        // The two tabs on its left side, half out of it.
-        Shape::Component => [24.0, 0.0, 0.0, 0.0],
-        // The wave of its torn edge.
-        Shape::Document => [0.0, 0.0, 0.0, 14.0],
-        // The lid, and sides that lean in to a narrower base.
-        Shape::Bucket => [14.0, 14.0, 20.0, 6.0],
-        // An ear on each side and an antenna above.
-        Shape::Agent => [10.0, 10.0, 16.0, 0.0],
-    }
-}
-
 /// The front shape, its text origin (middle, top) and its icon, all
 /// relative to its top left. The graph can now place them as a unit.
 pub(crate) struct Sized {
     pub w: f64,
     pub h: f64,
+    pub stack: f64,
     pub words: TextBlock,
     pub centre: f64,
     pub top: f64,
@@ -181,33 +157,37 @@ fn size(node: &ViewNode) -> Sized {
     let words = box_text(node);
     let big = size_scale(look.size);
     let pad = padding_scale(look.padding);
-    let [left, right, above, below] = insets(look.shape);
-    let side = if look.icon.is_some() { icon_side(look.icon_scale()) } else { 0.0 };
-    let beside = matches!(look.icon_position, IconPosition::Left | IconPosition::Right);
-    let space = if side == 0.0 { 0.0 } else { side + ICON_GAP };
-    let (cw, ch) =
-        if beside { (words.w + space, words.h.max(side)) } else { (words.w.max(side), words.h + space) };
-    let w = ((cw + 2.0 * PAD_X * pad).max(MIN_W * big) + left + right).ceil();
-    let h = ((ch + 2.0 * PAD_Y * pad).max(MIN_H * big) + above + below).ceil();
+    let [left, right, above, below] = shape::insets(look.shape);
+    let stack = if look.multiple { STACK } else { 0.0 };
+    let side = look.icon.as_ref().map(|_| icon_side(look.icon_scale()));
+    // Direction from the words to the icon. On the other axis they share a centre.
+    let (dx, dy) = match look.icon_position {
+        IconPosition::Left => (-1.0, 0.0),
+        IconPosition::Right => (1.0, 0.0),
+        IconPosition::Top => (0.0, -1.0),
+        IconPosition::Bottom => (0.0, 1.0),
+    };
+    let extent = |text: f64, direction: f64| match side {
+        None => text,
+        Some(side) if direction == 0.0 => text.max(side),
+        Some(side) => text + (side + ICON_GAP),
+    };
+    let cw = (extent(words.w, dx) + 2.0 * PAD_X * pad).max(MIN_W * big);
+    let ch = (extent(words.h, dy) + 2.0 * PAD_Y * pad).max(MIN_H * big);
+    let w = (cw + left + right).ceil();
+    let h = (ch + above + below).ceil();
+    // Centre within the usable area after rounding the front outline.
     let (x, y) = ((w + left - right) / 2.0, (h + above - below) / 2.0);
-    let mut centre = x;
-    let mut top = y - words.h / 2.0;
-    let icon = look.icon.as_ref().map(|_| {
-        let sign = match look.icon_position {
-            IconPosition::Left | IconPosition::Top => 1.0,
-            IconPosition::Right | IconPosition::Bottom => -1.0,
-        };
-        let (mut ix, mut iy) = (x - side / 2.0, y - side / 2.0);
-        if beside {
-            centre += sign * space / 2.0;
-            ix -= sign * (words.w + ICON_GAP) / 2.0;
-        } else {
-            top += sign * space / 2.0;
-            iy -= sign * (words.h + ICON_GAP) / 2.0;
-        }
-        graph::Rect { x: ix, y: iy, w: side, h: side }
+    let shift = side.map_or(0.0, |side| (side + ICON_GAP) / 2.0);
+    let centre = x - dx * shift;
+    let top = y - words.h / 2.0 - dy * shift;
+    let icon = side.map(|side| graph::Rect {
+        x: x - side / 2.0 + dx * (words.w + ICON_GAP) / 2.0,
+        y: y - side / 2.0 + dy * (words.h + ICON_GAP) / 2.0,
+        w: side,
+        h: side,
     });
-    Sized { w, h, words, centre, top, icon }
+    Sized { w, h, stack, words, centre, top, icon }
 }
 
 pub(crate) enum Measured {
@@ -285,9 +265,7 @@ pub(crate) fn boxes(
             let parent = node.parent.as_deref().and_then(|p| index.get(p).copied());
             match sized {
                 Measured::Box(s) => {
-                    // Room for the ones behind, so nothing is laid over them.
-                    let behind = if node.style.multiple { STACK } else { 0.0 };
-                    graph::InNode { parent, w: s.w + behind, h: s.h + behind, header: None }
+                    graph::InNode { parent, w: s.w + s.stack, h: s.h + s.stack, header: None }
                 }
                 Measured::Group(header) => graph::InNode {
                     parent,

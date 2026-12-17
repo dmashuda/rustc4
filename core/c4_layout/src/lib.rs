@@ -8,6 +8,7 @@ mod graph;
 mod legend;
 mod measure;
 mod sequence;
+pub mod shape;
 pub mod text;
 pub mod theme;
 

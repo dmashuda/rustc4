@@ -92,11 +92,9 @@ pub(crate) fn node(
             (labels, icon, tint, swatch.fill.clone())
         }
         Measured::Box(s) => {
-            if node.style.multiple {
-                // The rear copy extends past the right and bottom edges.
-                rect.w -= STACK;
-                rect.h -= STACK;
-                behind.push(Point { x: round(rect.x + STACK), y: round(rect.y + STACK) });
+            (rect.w, rect.h) = (s.w, s.h);
+            if s.stack > 0.0 {
+                behind.push(Point { x: round(rect.x + s.stack), y: round(rect.y + s.stack) });
             }
             let words = labels(&s.words, rect.x + s.centre, rect.y + s.top, Anchor::Middle, |role| {
                 if role == TextRole::Title { &swatch.text } else { &swatch.text_soft }
