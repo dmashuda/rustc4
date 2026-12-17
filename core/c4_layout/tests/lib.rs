@@ -845,3 +845,28 @@ fn icons_and_words_share_the_usable_area_of_each_shape() {
         }
     }
 }
+
+#[test]
+fn a_fitted_frame_heading_and_wrapped_legend_keep_their_measured_room() {
+    let d = drawn(&format!(
+        "specification {{ element box {{ notation '{}' }} }}
+        model {{ a = box; b = box }}
+        views {{ dynamic view index {{ variant sequence
+            opt '{}' {{ a -> a 'ask' }}
+            a -> b
+        }} }}",
+        "A long notation ".repeat(12),
+        "condition ".repeat(12)
+    ));
+    let frame = &d.frames[0];
+    let (tab, heading) = (&frame.labels[0], &frame.labels[1]);
+    assert!(heading.text.ends_with('…'));
+    assert_eq!(heading.x, tab.x + frame.tab_width);
+    assert_eq!(heading.y, tab.y);
+    assert!(heading.x + text::width(&heading.text, heading.size, false) <= frame.x + frame.width);
+    let legend = d.legend.unwrap();
+    let lines = &legend.labels[1..];
+    assert_eq!(lines.len(), 3);
+    assert!(lines[2].text.ends_with('…'));
+    assert_eq!(lines[1].y - lines[0].y, lines[2].y - lines[1].y);
+}

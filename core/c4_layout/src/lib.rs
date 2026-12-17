@@ -78,7 +78,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
 
     // Where everything goes.
     let (placed, lines_down, framed) = if sequence {
-        sequence::layout(&in_nodes, &in_edges, &measure::frames(view))
+        sequence::layout(&in_nodes, &in_edges, measure::frames(view))
     } else {
         let ranks: Vec<graph::InRank> = view
             .ranks
@@ -133,7 +133,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         nodes,
         edges,
         lifelines: draw::lifelines(view, &lines_down),
-        frames: draw::frames(view, &framed),
+        frames: draw::frames(framed),
         legend: None,
     };
     if options.legend

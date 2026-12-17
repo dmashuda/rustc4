@@ -51,27 +51,23 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
 }
 
 /// Translate measured baselines without repeating any of the spacing rules.
-fn labels<'a>(
+pub(crate) fn labels<'a>(
     block: &TextBlock,
     x: f64,
     top: f64,
     anchor: Anchor,
     color: impl Fn(TextRole) -> &'a str,
-) -> Vec<Label> {
-    block
-        .lines
-        .iter()
-        .map(|line| Label {
-            x: round(x),
-            y: round(top + line.baseline),
-            text: line.text.clone(),
-            size: round(line.size),
-            bold: line.role == TextRole::Title,
-            color: color(line.role).to_string(),
-            anchor,
-            role: line.role,
-        })
-        .collect()
+) -> impl Iterator<Item = Label> {
+    block.lines.iter().map(move |line| Label {
+        x: round(x),
+        y: round(top + line.baseline),
+        text: line.text.clone(),
+        size: round(line.size),
+        bold: line.role == TextRole::Title,
+        color: color(line.role).to_string(),
+        anchor,
+        role: line.role,
+    })
 }
 
 /// One box where it was placed, or one group round what is in it.
@@ -100,7 +96,7 @@ pub(crate) fn node(
                 if role == TextRole::Title { &swatch.text } else { &swatch.text_soft }
             });
             let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
-            (words, icon, 1.0, swatch.stroke)
+            (words.collect(), icon, 1.0, swatch.stroke)
         }
     };
     Node {
@@ -139,7 +135,7 @@ pub(crate) fn edge_labels(
             if horizontal { (rect.x + rect.w / 2.0, Anchor::Middle) } else { (rect.x, Anchor::Start) };
         let top = rect.y + (rect.h - words.h) / 2.0;
         debug_assert!(words.w <= rect.w.max(rect.h) + 1.0);
-        labels(words, x, top, anchor, |_| color)
+        labels(words, x, top, anchor, |_| color).collect()
     })
 }
 
@@ -209,37 +205,36 @@ pub(crate) fn mark_edge(edge: &mut Edge, delta: Delta) {
     edge.mark = Some(mark);
 }
 
-/// What a frame says, at the top of one of its parts.
-fn frame_label(x: f64, top: f64, text: String, bold: bool) -> Label {
+/// A left-aligned caption in a sequence frame or legend.
+pub(crate) fn caption(x: f64, y: f64, text: String, size: f64, bold: bool, role: TextRole) -> Label {
     Label {
         x: round(x),
-        y: baseline(top, sequence::FRAME_HEAD, FRAME_TEXT_SIZE),
+        y: round(y),
         text,
-        size: FRAME_TEXT_SIZE,
+        size,
         bold,
         color: theme::LABEL_GRAY.to_string(),
         anchor: Anchor::Start,
-        role: TextRole::EdgeLabel,
+        role,
     }
 }
 
-/// The frame round each block of a sequence's steps.
-pub(crate) fn frames(view: &ComputedView, framed: &[sequence::Frame]) -> Vec<Frame> {
-    view.fragments
-        .iter()
-        .zip(framed)
-        .map(|(fragment, at)| {
+pub(crate) fn frames(framed: Vec<sequence::Frame>) -> Vec<Frame> {
+    framed
+        .into_iter()
+        .map(|at| {
+            let frame = at.text;
             let graph::Rect { x, y, w, h } = at.rect;
-            let tab = tab_width(fragment.kind.name());
-            let mut labels = vec![frame_label(x + FRAME_TEXT_PAD, y, fragment.kind.name().to_string(), true)];
-            let first = part_text(&fragment.sections[0]);
-            if !first.is_empty() {
-                labels.push(frame_label(x + tab + FRAME_TEXT_PAD, y, first, false));
-            }
-            for (section, &top) in fragment.sections[1..].iter().zip(&at.parts) {
-                let words = part_text(section);
+            let label = |offset, top, text, bold| {
+                let x = x + offset + FRAME_TEXT_PAD;
+                let y = baseline(top, sequence::FRAME_HEAD, FRAME_TEXT_SIZE);
+                caption(x, y, text, FRAME_TEXT_SIZE, bold, TextRole::EdgeLabel)
+            };
+            let mut labels = vec![label(0.0, y, frame.tab.into(), true)];
+            let tops = std::iter::once(y).chain(at.parts.iter().copied());
+            for ((_, offset, words), top) in frame.parts.into_iter().zip(tops) {
                 if !words.is_empty() {
-                    labels.push(frame_label(x + FRAME_TEXT_PAD, top, words, false));
+                    labels.push(label(offset, top, words, false));
                 }
             }
             Frame {
@@ -248,7 +243,7 @@ pub(crate) fn frames(view: &ComputedView, framed: &[sequence::Frame]) -> Vec<Fra
                 width: round(w),
                 height: round(h),
                 color: theme::LINE_GRAY.to_string(),
-                tab_width: tab,
+                tab_width: frame.tab_width,
                 tab_height: sequence::FRAME_HEAD,
                 dividers: at
                     .parts
@@ -277,12 +272,6 @@ pub(crate) fn lifelines(view: &ComputedView, lines_down: &[sequence::Lifeline]) 
             line: LineStyle::Dashed,
         })
         .collect()
-}
-
-/// Where the baseline of text of a size is, for it to stand in the middle
-/// of a line that starts at `top`.
-fn baseline(top: f64, line: f64, size: f64) -> f64 {
-    round(top + line / 2.0 + size * 0.35)
 }
 
 /// Two decimals: plenty for a pixel, and short in SVG and JSON.

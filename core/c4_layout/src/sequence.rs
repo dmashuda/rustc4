@@ -40,14 +40,17 @@ pub(crate) struct InFrame {
     /// Its steps: from this edge up to, not including, `end`.
     pub first: usize,
     pub end: usize,
-    /// The room the words at its top need.
-    pub head_w: f64,
-    /// Where each further part of it starts, and the room its words need.
-    pub parts: Vec<(usize, f64)>,
+    pub tab: &'static str,
+    pub tab_width: f64,
+    /// Minimum width across all sections, including the tab.
+    pub width: f64,
+    /// First step, horizontal offset and fitted label of each section, including the first.
+    pub parts: Vec<(usize, f64, String)>,
 }
 
 /// Where a frame is, and the y of the line over each further part.
 pub(crate) struct Frame {
+    pub text: InFrame,
     pub rect: Rect,
     pub parts: Vec<f64>,
 }
@@ -120,10 +123,7 @@ fn sides(frames: &[InFrame], edges: &[InEdge], middle: &[f64]) -> Vec<(f64, f64)
         let levels = within.iter().filter(inside).map(|&g| frames[g].depth - frame.depth).max().unwrap_or(0);
         let pad = FRAME_PAD + FRAME_STEP * levels as f64;
         let left = (lo - pad).max(MARGIN / 4.0);
-        let mut right = (hi + pad).max(left + frame.head_w);
-        for &(_, room) in &frame.parts {
-            right = right.max(left + room);
-        }
+        let mut right = (hi + pad).max(left + frame.width);
         for &g in within.iter().filter(inside) {
             right = right.max(sides[g].1 + FRAME_STEP);
         }
@@ -137,7 +137,7 @@ fn sides(frames: &[InFrame], edges: &[InEdge], middle: &[f64]) -> Vec<(f64, f64)
 pub(crate) fn layout(
     nodes: &[InNode],
     edges: &[InEdge],
-    frames: &[InFrame],
+    frames: Vec<InFrame>,
 ) -> (Output, Vec<Lifeline>, Vec<Frame>) {
     let middle = middles(nodes, edges);
     let beyond = edges
@@ -164,13 +164,13 @@ pub(crate) fn layout(
         // The frames that open before this step, outermost first, and
         // the further parts that start with it.
         for (f, frame) in frames.iter().enumerate() {
-            if frame.first == i {
+            if frame.parts.iter().any(|&(first, ..)| first == i) {
                 y += FRAME_LEAD;
-                tops[f] = y;
-                y += FRAME_HEAD - HEAD_OVER;
-            } else if frame.parts.iter().any(|&(first, _)| first == i) {
-                y += FRAME_LEAD;
-                parts[f].push(y);
+                if frame.first == i {
+                    tops[f] = y;
+                } else {
+                    parts[f].push(y);
+                }
                 y += FRAME_HEAD - HEAD_OVER;
             }
         }
@@ -213,13 +213,14 @@ pub(crate) fn layout(
     }
     let bottom = y + LEAD;
 
-    let sides = sides(frames, edges, &middle);
+    let sides = sides(&frames, edges, &middle);
     let mut placed: Vec<Frame> = Vec::with_capacity(frames.len());
-    for f in 0..frames.len() {
+    for (f, (text, parts)) in frames.into_iter().zip(parts).enumerate() {
         let (left, right) = sides[f];
         placed.push(Frame {
             rect: Rect { x: left, y: tops[f], w: right - left, h: bottoms[f] - tops[f] },
-            parts: parts[f].clone(),
+            text,
+            parts,
         });
     }
     let beyond = sides.iter().map(|s| s.1).fold(beyond, f64::max);
