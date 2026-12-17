@@ -9,7 +9,7 @@ use super::geometry::{Side, Turn, crosses};
 use super::stroke;
 use super::{
     APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind,
-    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
+    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB, TEXT_CLEARANCE,
 };
 use super::{
     Interval,
@@ -18,8 +18,6 @@ use super::{
 
 /// Keep ports away from rounded box corners.
 const PORT_INSET: f64 = 18.0;
-/// Space between a line and nearby text, whichever is placed last.
-const TEXT_CLEARANCE: f64 = 3.0;
 
 /// A line leaves the box at `point`, straight through its stub, the edge
 /// of a taller row and any intervening titles. It arrives in reverse order.

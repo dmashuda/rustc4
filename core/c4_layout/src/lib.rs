@@ -136,6 +136,9 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         frames: draw::frames(framed),
         legend: None,
     };
+    if !sequence {
+        graph::labels::associate(&mut diagram, &in_nodes);
+    }
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)
     {

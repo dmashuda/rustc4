@@ -426,3 +426,44 @@ fn a_group_header_shares_space_between_the_icon_title_and_navigation() {
         assert!(plain.labels[0].text.chars().count() > title.text.chars().count());
     }
 }
+
+#[test]
+fn crowded_labels_read_with_their_own_arrow() {
+    for (source, view, id) in [
+        (include_str!("../../../examples/bigbank.c4"), "index", "customer->bigbank.supportStaff"),
+        (include_str!("../../../examples/shop.c4"), "checkout", "shop.api.orders->shop.db#6.1"),
+    ] {
+        let model =
+            c4_model::load(&[c4_model::Source { name: "example.c4".into(), text: source.into() }]).model;
+        let d = crate::layout(&model.compute_view(view).unwrap(), &model.colors);
+        let owner = d.edges.iter().find(|e| e.id == id).unwrap();
+        let label = &owner.labels[0];
+        let [l, t, r, b] = label.ink(crate::text::width(&label.text, label.size, label.bold));
+        let near = |edge: &Edge, gap: f64| {
+            crate::graph::stroke::path_hits(&edge.path, [l - gap, t - gap, r + gap, b + gap])
+        };
+        assert!(near(owner, 11.0) && !near(owner, 2.0), "{id}");
+        for other in d.edges.iter().filter(|e| e.id != id) {
+            assert!(!near(other, 13.0), "{id} reads with {}", other.id);
+        }
+    }
+}
+
+#[test]
+fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
+    let model = c4_model::load(&[c4_model::Source {
+        name: "bigbank.c4".into(),
+        text: include_str!("../../../examples/bigbank.c4").into(),
+    }])
+    .model;
+    let d = crate::layout(&model.compute_view("mobileApp").unwrap(), &model.colors);
+    let row: Vec<_> = d
+        .edges
+        .iter()
+        .flat_map(|e| &e.labels)
+        .filter(|l| l.text == "Makes API calls to")
+        .map(|l| l.y)
+        .collect();
+    assert_eq!(row.len(), 3);
+    assert!(row.iter().all(|y| *y == row[0]));
+}
