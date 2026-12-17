@@ -27,6 +27,18 @@ fn near(edge: &Edge, r: Bounds, gap: f64) -> bool {
     path_hits(&edge.path, [b.left, b.top, b.right, b.bottom])
 }
 
+pub(super) fn crowding(d: &Diagram) -> usize {
+    d.edges
+        .iter()
+        .filter(|edge| {
+            ink(edge).is_some_and(|r| {
+                !near(edge, r, 2.0 * LABEL_GAP)
+                    || d.edges.iter().any(|e| e.id != edge.id && near(e, r, LABEL_GAP))
+            })
+        })
+        .count()
+}
+
 pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
     let mut labels: Vec<_> = d.edges.iter().map(ink).collect();
     let canvas = Bounds { left: MARGIN, top: MARGIN, right: d.width - MARGIN, bottom: d.height - MARGIN };

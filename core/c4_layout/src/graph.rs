@@ -26,6 +26,7 @@ mod build;
 mod geometry;
 pub(crate) mod labels;
 mod path;
+pub(crate) mod quality;
 mod route;
 pub(crate) mod stroke;
 
@@ -255,19 +256,19 @@ struct Graph {
     last: Option<(usize, bool)>,
 }
 
+/// Yield the normal layout first. Placement and routing run again only
+/// when the caller requests another order and that order actually differs.
 /// `rank_gap` and `node_gap`: how far apart rows are, and the boxes in a
 /// row, where the view says rather than leaving it to the layout.
-pub(crate) fn layout_spaced(
+pub(crate) fn layouts(
     nodes: &[InNode],
     edges: &[InEdge],
     direction: Direction,
     rank_gap: Option<f64>,
     node_gap: Option<f64>,
     ranks: &[InRank],
-) -> Output {
-    if nodes.is_empty() {
-        return Output { nodes: Vec::new(), edges: Vec::new(), width: 2.0 * MARGIN, height: 2.0 * MARGIN };
-    }
+) -> impl Iterator<Item = Output> {
+    let count = edges.len();
     let (mut g, inputs) = Graph::build(nodes, edges, direction, rank_gap, node_gap);
     g.rank_together(ranks, &inputs.placed);
     g.break_cycles();
@@ -276,10 +277,32 @@ pub(crate) fn layout_spaced(
     g.spans();
     g.fill_in(edges);
     g.order();
-    g.place_x();
-    let bands = g.place_y();
-
-    g.output(edges.len(), &inputs, &bands)
+    let mut area = 0.0;
+    (0..2).map_while(move |attempt| {
+        if nodes.is_empty() {
+            return (attempt == 0).then(|| Output {
+                nodes: Vec::new(),
+                edges: Vec::new(),
+                width: 2.0 * MARGIN,
+                height: 2.0 * MARGIN,
+            });
+        }
+        if attempt > 0 && !g.align_branches() {
+            return None;
+        }
+        g.place_x();
+        let bands = g.place_y();
+        // Routing can only add to the space taken by the boxes and groups.
+        if attempt > 0 {
+            let frame = g.frame();
+            if (frame.right - frame.left + 2.0 * MARGIN) * (frame.bottom - frame.top + 2.0 * MARGIN) > area {
+                return None;
+            }
+        }
+        let output = g.output(count, &inputs, &bands);
+        area = output.width.ceil() * output.height.ceil();
+        Some(output)
+    })
 }
 
 /// Connections to one adjacent row. Anchor constraints pull on a node
@@ -802,18 +825,26 @@ impl Graph {
         // Same-row links use temporary detours that may disappear when
         // routed, so their crossing count is a poor guide for this pass.
         const RESTART: usize = 12;
+        let mut stable = 0;
         let between_rows = self.edges.iter().all(|e| !matches!(e.chain, Chain::Along(_)));
         for sweep in 0..2 * RESTART {
             if best.0 == 0 {
                 break;
             }
             if between_rows && sweep == RESTART {
+                stable = 0;
                 // Give the incumbent the same local swaps it gets at the end.
                 self.ranks = best.1;
                 number(&self.ranks, &mut pos);
                 self.swap_neighbours(&up, &down, &mut pos);
                 best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
             }
+            // With settled group keys, two unchanged sweeps would repeat
+            // forever. Skip to the restart if there is one.
+            if stable == 2 {
+                continue;
+            }
+            let mut changed = false;
             let downward = sweep % 2 == 0;
             let try_leftmost = between_rows && (RESTART..RESTART + 2).contains(&sweep);
             let neighbours = if downward { &up } else { &down };
@@ -827,12 +858,15 @@ impl Graph {
                         adjacent.average(&pos, pos[node])
                     };
                 }
-                self.ranks[r] = self.arrange(&self.ranks[r], &value);
+                let row = self.arrange(&self.ranks[r], &value);
+                changed |= row != self.ranks[r];
+                self.ranks[r] = row;
                 for (i, &node) in self.ranks[r].iter().enumerate() {
                     pos[node] = i as f64;
                 }
             }
             self.rekey(&pos);
+            stable = if changed || try_leftmost || sweep == 0 { 0 } else { stable + 1 };
             let count = self.crossings(&down, &pos, &mut left);
             if count < best.0 {
                 best = (count, self.ranks.clone());
@@ -906,6 +940,45 @@ impl Graph {
                 self.clusters[c].key = sum[c] / count[c] as f64;
             }
         }
+    }
+
+    fn frame(&self) -> Bounds {
+        let nodes = self.nodes.iter().filter(|n| n.kind == Kind::Real).map(|n| n.bounds());
+        Bounds::enclosing(nodes.chain(self.clusters.iter().skip(1).map(|c| c.bounds())))
+    }
+
+    /// After placement, use actual distances rather than positions in a
+    /// row. Aim each branch at the boxes it connects, and each group at
+    /// its external neighbours. Siblings keep one order across all rows.
+    fn align_branches(&mut self) -> bool {
+        let mut goals = vec![Neighbours::default(); self.nodes.len()];
+        let mut groups = vec![Neighbours::default(); self.clusters.len()];
+        let x: Vec<_> = self.nodes.iter().map(|n| n.x).collect();
+        for e in self.edges.iter().filter(|e| e.input.is_some()) {
+            for (i, other) in [(e.from, e.to), (e.to, e.from)] {
+                goals[i].lines.push(other);
+                for c in self.groups_from(self.nodes[i].cluster).take_while(|&c| !self.in_cluster(other, c)) {
+                    groups[c].lines.push(other);
+                }
+            }
+            for &m in e.placeholders() {
+                goals[m].lines.extend([e.from, e.to]);
+            }
+        }
+        let value: Vec<_> = goals.iter().zip(&x).map(|(goal, &current)| goal.average(&x, current)).collect();
+        for (c, goal) in self.clusters.iter_mut().zip(groups) {
+            c.key = goal.average(&x, (c.left + c.right) / 2.0);
+        }
+        let rows = self.ranks.iter().map(|row| self.arrange(row, &value)).collect::<Vec<_>>();
+        if rows == self.ranks {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.ranks, rows);
+        let (up, down) = self.neighbours();
+        let mut pos = value;
+        number(&self.ranks, &mut pos);
+        self.swap_neighbours(&up, &down, &mut pos);
+        old != self.ranks
     }
 
     // ---------------------------------------------------------- 4. place --
@@ -1235,19 +1308,22 @@ fn right_border(n: usize, c: usize) -> usize {
 /// too close to something further left, and joins that in turn.
 fn project(cons: &Separations, topo: &[usize], want: &mut [f64], weight: &[f64]) {
     struct Block {
-        vars: Vec<usize>,
+        // The block index is its first variable. Splice in another block
+        // at the tail without allocating a list per variable per sweep.
+        last: usize,
         /// Sum of weights, and of weight * (want - offset).
         w: f64,
         wd: f64,
         pos: f64,
     }
     let n = want.len();
+    let mut next = vec![None; n];
     let mut block_of: Vec<usize> = (0..n).collect();
     let mut offset = vec![0.0f64; n];
     let mut blocks: Vec<Block> = (0..n)
         .map(|v| {
             let w = weight[v].max(1e-4);
-            Block { vars: vec![v], w, wd: w * want[v], pos: want[v] }
+            Block { last: v, w, wd: w * want[v], pos: want[v] }
         })
         .collect();
 
@@ -1256,7 +1332,8 @@ fn project(cons: &Separations, topo: &[usize], want: &mut [f64], weight: &[f64])
             let b = block_of[v];
             // The constraint into this block that is broken the most.
             let mut worst = None;
-            for &r in &blocks[b].vars {
+            let members = || std::iter::successors(Some(b), |&v| next[v]);
+            for r in members() {
                 for &(l, gap) in &cons.left[r] {
                     let lb = block_of[l];
                     if lb == b {
@@ -1273,14 +1350,14 @@ fn project(cons: &Separations, topo: &[usize], want: &mut [f64], weight: &[f64])
             // Move this block's members into the left one, placed so the
             // broken constraint just holds.
             let shift = offset[l] + gap - offset[r];
-            let moved = std::mem::take(&mut blocks[b].vars);
-            let (w, wd) = (blocks[b].w, blocks[b].wd);
-            for &var in &moved {
+            let (w, wd, last) = (blocks[b].w, blocks[b].wd, blocks[b].last);
+            for var in members() {
                 offset[var] += shift;
                 block_of[var] = lb;
             }
             let left = &mut blocks[lb];
-            left.vars.extend(moved);
+            next[left.last] = Some(b);
+            left.last = last;
             left.w += w;
             left.wd += wd - shift * w;
             left.pos = left.wd / left.w;

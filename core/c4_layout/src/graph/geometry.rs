@@ -107,6 +107,22 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
+    pub fn enclosing(regions: impl Iterator<Item = Bounds>) -> Self {
+        let mut frame = Bounds {
+            left: f64::INFINITY,
+            right: f64::NEG_INFINITY,
+            top: f64::INFINITY,
+            bottom: f64::NEG_INFINITY,
+        };
+        for r in regions {
+            frame.left = frame.left.min(r.left);
+            frame.right = frame.right.max(r.right);
+            frame.top = frame.top.min(r.top);
+            frame.bottom = frame.bottom.max(r.bottom);
+        }
+        frame
+    }
+
     /// Bigger by `by` on every side; smaller, if it is less than nothing.
     pub fn grown(self, by: f64) -> Bounds {
         Bounds { left: self.left - by, top: self.top - by, right: self.right + by, bottom: self.bottom + by }

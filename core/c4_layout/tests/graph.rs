@@ -1,6 +1,18 @@
 use super::geometry::crosses;
 use super::*;
 
+// These tests exercise placement before the renderer compares finished curves.
+fn layout_spaced(
+    nodes: &[InNode],
+    edges: &[InEdge],
+    direction: Direction,
+    rank_gap: Option<f64>,
+    node_gap: Option<f64>,
+    ranks: &[InRank],
+) -> Output {
+    layouts(nodes, edges, direction, rank_gap, node_gap, ranks).next().unwrap()
+}
+
 fn layout(nodes: &[InNode], edges: &[InEdge], direction: Direction) -> Output {
     layout_spaced(nodes, edges, direction, None, None, &[])
 }
@@ -1020,4 +1032,31 @@ fn a_shared_destination_should_not_split_a_separate_branch() {
     let x = |i: usize| out.nodes[i].x;
     assert!((x(1) < x(0) && x(1) < x(2)) || (x(1) > x(0) && x(1) > x(2)), "{:?}", out.nodes);
     assert_eq!(x(1) < x(0), x(4) < x(3));
+}
+
+#[test]
+fn sibling_groups_follow_their_external_neighbours_in_every_row() {
+    let mut nodes = vec![container(None, 100.0, 80.0), container(None, 100.0, 80.0)];
+    nodes.extend(boxes(6));
+    for (i, node) in nodes[4..].iter_mut().enumerate() {
+        node.parent = Some(i % 2);
+    }
+    // Only the first member of each group has an external connection.
+    // The other two members must switch sides with their groups.
+    let (mut g, _) = Graph::build(&nodes, &[line(2, 5), line(3, 4)], Direction::TopBottom, None, None);
+    g.ranks = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
+    for (i, n) in g.nodes.iter_mut().enumerate() {
+        n.x = (i % 2) as f64 * 200.0;
+        n.rank = (i / 2) as i32;
+    }
+    assert!(g.align_branches());
+    assert_eq!(g.ranks, [vec![0, 1], vec![3, 2], vec![5, 4]]);
+}
+
+#[test]
+fn empty_layout_has_only_the_margins_and_no_retry() {
+    let mut choices = layouts(&[], &[], Direction::TopBottom, None, None, &[]);
+    let first = choices.next().unwrap();
+    assert_eq!((first.width, first.height), (2.0 * MARGIN, 2.0 * MARGIN));
+    assert!(choices.next().is_none());
 }
