@@ -120,3 +120,25 @@ fn a_shortcut_must_not_hide_a_nearly_parallel_return_line() {
     assert!(route.pts.contains(&(35.0, 93.0)));
     assert_eq!(route.label.unwrap().text.left, 35.0 + LABEL_GAP);
 }
+
+#[test]
+fn a_blocked_middle_lane_leaves_the_first_clear_offset() {
+    let (g, mut draft) = row();
+    draft.words = None;
+    let mut router = Router::new(&g, Turn(Direction::TopBottom), vec![], vec![0.0; 3], vec![(0, 1)]);
+    router.boxes.push((Bounds { left: 90.0, right: 110.0, top: -4.0, bottom: 4.0 }, 3));
+    let route = router.choose(0, draft);
+    assert_eq!(route.pts, [(50.0, -APART), (150.0, -APART)]);
+}
+
+#[test]
+fn only_between_rows_can_a_blocked_shortcut_go_to_repair() {
+    let (g, mut draft) = row();
+    let router = Router::new(&g, Turn(Direction::TopBottom), vec![], vec![0.0; 3], vec![(0, 1)]);
+    // Both paths pass through the first box.
+    let routes = || [0.0, 5.0].map(|y| Candidate { pts: vec![(0.0, y), (150.0, y)], label: None });
+    assert!(router.best(0, &draft, routes()).is_none());
+    draft.flat = false;
+    let repair = router.best(0, &draft, routes()).unwrap();
+    assert_eq!(repair.pts, routes()[0].pts);
+}
