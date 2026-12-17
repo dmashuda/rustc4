@@ -16,6 +16,11 @@ use super::{
     path::{self, Point, enters},
 };
 
+/// Keep ports away from rounded box corners.
+const PORT_INSET: f64 = 18.0;
+/// Space between a line and nearby text, whichever is placed last.
+const TEXT_CLEARANCE: f64 = 3.0;
+
 /// A line leaves the box at `point`, straight through its stub, the edge
 /// of a taller row and any intervening titles. It arrives in reverse order.
 #[derive(Clone, Copy, Default)]
@@ -221,7 +226,7 @@ impl<'a> Router<'a> {
     /// `but`, of every group's border (or well inside it) and title, and
     /// of every line but `at`.
     fn fits(&self, at: usize, but: &[usize], place: Bounds) -> bool {
-        let pad = place.grown(3.0);
+        let pad = place.grown(TEXT_CLEARANCE);
         self.boxes.iter().all(|&(r, n)| but.contains(&n) || !place.overlaps(r))
             && self.groups.iter().all(|group| {
                 let border = group.border;
@@ -383,6 +388,62 @@ impl<'a> Router<'a> {
         self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
     }
 
+    /// Once every line has settled, remove shallow doglegs without moving
+    /// labels or changing the choices made for later lines. Work in graph
+    /// coordinates so the same test covers all four drawing directions.
+    fn align(&mut self, at: usize, edge: &Edge, route: &mut Route, labels: &[Bounds]) {
+        if !matches!(edge.chain, Chain::Between(_))
+            || self.g.nodes[edge.from].kind != Kind::Real
+            || self.g.nodes[edge.to].kind != Kind::Real
+        {
+            return;
+        }
+        let line = &self.lines[at];
+        let (start, end) = (line[0], line[line.len() - 1]);
+        let span = Interval { lo: start.0.min(end.0), hi: start.0.max(end.0) };
+        if !(1.0..=2.0 * STUB).contains(&span.width()) {
+            return;
+        }
+        // Keep the line beside its words, or split the adjustment evenly.
+        let x = match route.label {
+            Some(rect) => {
+                let label = self.g.turn.unturn(rect);
+                if label.left >= span.middle() { label.left - LABEL_GAP } else { label.right + LABEL_GAP }
+            }
+            None => span.middle(),
+        };
+        if x < span.lo - 0.01 || x > span.hi + 0.01 {
+            return;
+        }
+        for n in [edge.from, edge.to] {
+            let node = &self.g.nodes[n];
+            if (x - node.x).abs() > node.wl - PORT_INSET {
+                return;
+            }
+        }
+        let (p, q) = ((x, start.1), (x, end.1));
+        // Keep the whole swept strip clear so ports cannot trade places.
+        let lane = Bounds { left: span.lo, right: span.hi, top: p.1, bottom: q.1 }.grown(CLEAR_BOX);
+        // Some labels reserve only their text, others already include
+        // padding. Measure clearance from the actual text in both cases.
+        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
+        if self.obstacles(edge.from, edge.to, None).any(|r| enters(p, q, r))
+            || words.any(|r| enters(p, q, r.grown(TEXT_CLEARANCE)))
+            || self
+                .lines
+                .iter()
+                .enumerate()
+                .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
+        {
+            return;
+        }
+        self.lines[at] = vec![p, q];
+        route.points = vec![self.g.turn.point(x, p.1), self.g.turn.point(x, q.1)];
+        if edge.reversed {
+            route.points.reverse();
+        }
+    }
+
     /// Commit only the winning label before routing the next line.
     fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
         let Draft { input, a, b, flat, reversed, .. } = draft;
@@ -452,6 +513,14 @@ impl Graph {
         for (at, draft) in drafts.into_iter().enumerate() {
             let (input, route) = router.settle(at, draft);
             routes[input] = Some(route);
+        }
+        let labels: Vec<_> =
+            routes.iter().flatten().filter_map(|r| r.label).map(|r| turn.unturn(r)).collect();
+        let visible = self.edges.iter().filter_map(|edge| Some((edge, edge.input?)));
+        for (at, (edge, input)) in visible.enumerate() {
+            if let Some(route) = &mut routes[input] {
+                router.align(at, edge, route, &labels);
+            }
         }
         fit(rects, routes)
     }
@@ -546,7 +615,7 @@ impl Graph {
             let stub = y + sign * STUB;
             // A short box may need to reach its row's edge before turning.
             let row = (sign * boundary > sign * stub + 1.0).then_some(boundary);
-            let reach = (node.wl - 18.0).max(0.0);
+            let reach = (node.wl - PORT_INSET).max(0.0);
             // Use the gap beyond the titles only if the whole fan fits.
             let fan = self.under_titles(n, side, boundary, groups).and_then(|(end, edge)| {
                 let past = end + CLEAR_BOX;
