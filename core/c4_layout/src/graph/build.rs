@@ -37,10 +37,22 @@ impl Placed {
 pub(super) struct Inputs {
     /// For each input node.
     pub(super) placed: Vec<Placed>,
-    /// The input edges from a box to itself.
-    pub(super) loops: Vec<usize>,
-    /// How much further each input box reaches to the side, for its loops.
-    pub(super) room: Vec<f64>,
+    pub(super) loops: Vec<LoopPlan>,
+}
+
+/// Self-loops on one input node share a strip beside it, in input order.
+#[derive(Default)]
+pub(super) struct LoopPlan {
+    pub(super) room: f64,
+    /// Input edge and label dimensions before turning the drawing.
+    pub(super) lines: Vec<(usize, f64, f64)>,
+}
+
+impl LoopPlan {
+    fn push(&mut self, input: usize, (w, h): (f64, f64)) {
+        self.room = self.room.max(LOOP + if w > 0.0 { LABEL_GAP + w } else { 0.0 });
+        self.lines.push((input, w, h));
+    }
 }
 
 impl Cluster {
@@ -108,20 +120,14 @@ impl Graph {
             });
         }
         let real_count = g.nodes.len();
-        // A line from a box to itself is a loop out of its side. It takes no
-        // part in ranking or ordering; the box only reaches further to the
-        // side (before turning: to the right), for the loop and its words.
-        let mut loops: Vec<usize> = Vec::new();
-        let mut room = vec![0.0; nodes.len()];
+        // Loops reserve space but take no part in ranking or ordering.
+        let mut loops: Vec<_> = nodes.iter().map(|_| LoopPlan::default()).collect();
         for (i, edge) in edges.iter().enumerate().filter(|(_, e)| e.source == e.target) {
-            loops.push(i);
-            let words = if horizontal { edge.label_h } else { edge.label_w };
-            let need = LOOP + if words > 0.0 { LABEL_GAP + words } else { 0.0 };
-            room[edge.source] = f64::max(room[edge.source], need);
+            loops[edge.source].push(i, edge.label_size(horizontal));
         }
-        for (i, &extra) in room.iter().enumerate() {
-            if let Placed::Box(node) = placed[i] {
-                g.nodes[node].wr += extra;
+        for (placed, plan) in placed.iter().zip(&loops) {
+            if let Placed::Box(node) = *placed {
+                g.nodes[node].wr += plan.room;
             }
         }
         for (i, edge) in edges.iter().enumerate().filter(|(_, e)| e.source != e.target) {
@@ -161,7 +167,7 @@ impl Graph {
                 chain: Vec::new(),
             });
         }
-        (g, Inputs { placed, loops, room })
+        (g, Inputs { placed, loops })
     }
 
     /// Puts the boxes each `rank` names in one row.

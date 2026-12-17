@@ -849,3 +849,64 @@ fn a_long_line_is_straight_where_nothing_is_in_its_way() {
         .count();
     assert!(turns <= 4, "{turns} turns: {pts:?}");
 }
+
+#[test]
+fn interleaved_loops_share_each_box_in_input_order() {
+    let edges = [
+        InEdge { source: 0, target: 0, label_w: 48.0, label_h: 12.0 },
+        line(1, 1),
+        line(0, 1),
+        InEdge { source: 0, target: 0, label_w: 24.0, label_h: 16.0 },
+    ];
+    for direction in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
+    {
+        let out = layout(&boxes(2), &edges, direction);
+        let horizontal = direction.is_horizontal();
+        for (index, fraction) in [(0, 0.25), (1, 0.5), (3, 0.75)] {
+            let fraction = match direction {
+                Direction::BottomTop | Direction::RightLeft => 1.0 - fraction,
+                _ => fraction,
+            };
+            let edge = &edges[index];
+            let node = out.nodes[edge.source];
+            let route = &out.edges[index];
+            let p = &route.points;
+            let middle = if horizontal { node.x + node.w * fraction } else { node.y + node.h * fraction };
+            assert_eq!(p.len(), 4);
+            if horizontal {
+                assert_eq!(p[0].1, node.y + node.h);
+                assert_eq!((p[0].0 + p[3].0) / 2.0, middle);
+            } else {
+                assert_eq!(p[0].0, node.x + node.w);
+                assert_eq!((p[0].1 + p[3].1) / 2.0, middle);
+            }
+            if index == 1 {
+                assert!(route.label.is_none());
+                continue;
+            }
+            let label = route.label.unwrap();
+            assert_eq!((label.w, label.h), (edge.label_w, edge.label_h));
+            if horizontal {
+                assert_eq!(label.y, node.y + node.h + LOOP + LABEL_GAP);
+                assert_eq!(label.x + label.w / 2.0, middle);
+            } else {
+                assert_eq!(label.x, node.x + node.w + LOOP + LABEL_GAP);
+                assert_eq!(label.y + label.h / 2.0, middle);
+            }
+        }
+    }
+}
+
+#[test]
+fn group_loops_attach_to_the_visible_border() {
+    let nodes = [container(None, 140.0, 80.0), InNode { parent: Some(0), w: 80.0, h: 60.0, header: None }];
+    let edges = [line(0, 0), line(1, 1), InEdge { source: 0, target: 0, label_w: 44.0, label_h: 12.0 }];
+    let out = layout(&nodes, &edges, Direction::TopBottom);
+    let group = out.nodes[0];
+    for i in [0, 2] {
+        let p = &out.edges[i].points;
+        assert_eq!(p[0].0, group.x + group.w);
+        assert_eq!(p[3].0, group.x + group.w);
+    }
+    assert_eq!(out.edges[2].label.unwrap().y + 6.0, group.y + group.h * 0.75);
+}

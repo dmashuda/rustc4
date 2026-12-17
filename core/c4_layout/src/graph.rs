@@ -165,10 +165,14 @@ impl Kind {
 }
 
 impl InEdge {
+    fn label_size(&self, horizontal: bool) -> (f64, f64) {
+        if horizontal { (self.label_h, self.label_w) } else { (self.label_w, self.label_h) }
+    }
+
     /// How much room its words take across and down a row, before the
     /// drawing is turned; none, if it has no words.
     fn words(&self, horizontal: bool) -> Option<(f64, f64)> {
-        let (w, h) = if horizontal { (self.label_h, self.label_w) } else { (self.label_w, self.label_h) };
+        let (w, h) = self.label_size(horizontal);
         (w > 0.0 && h > 0.0).then_some((w, h))
     }
 }
@@ -249,10 +253,7 @@ pub(crate) fn layout_spaced(
     g.place_x();
     let bands = g.place_y();
 
-    let turn = route::Turn(direction);
-    let mut routes = g.routes(edges.len(), &inputs, &bands, turn);
-    g.loops(edges, &inputs, horizontal, turn, &mut routes);
-    route::fit(g.rects(&inputs, turn), routes)
+    g.output(edges.len(), &inputs, &bands, route::Turn(direction))
 }
 
 /// A preference for a node to line up with its neighbours. Both positioning
