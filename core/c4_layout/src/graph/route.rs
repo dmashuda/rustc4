@@ -586,13 +586,11 @@ impl<'a> Router<'a> {
         })
     }
 
-    /// Require fewer bends and less distance, with no new line conflicts.
-    /// Check the connecting legs against later drafts' bends as well.
+    /// Price each extra leg like the detour search. Keep the shortcut
+    /// clear of other lines and the bends of outstanding drafts.
     fn shorter(&self, at: usize, pts: &[Point], old: &[Point], margin: f64) -> bool {
-        let length =
-            |line: &[Point]| line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
-        pts.len() < old.len()
-            && length(pts) + margin < length(old)
+        let cost = |line: &[Point]| path::cost(line, |_, _| 0.0);
+        cost(pts) + margin < cost(old)
             && pts.windows(2).all(|w| self.detour_cost(at, w[0], w[1]) == 0.0)
             && self.clear_turns(at, pts)
     }

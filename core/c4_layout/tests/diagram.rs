@@ -517,3 +517,46 @@ fn captions_follow_connections_across_nested_containers() {
             .into(),
     );
 }
+
+#[test]
+fn shared_entry_stays_above_both_regions_and_replication_takes_the_short_route() {
+    let model = c4_model::load(&[c4_model::Source {
+        name: "shop.c4".into(),
+        text: include_str!("../../../examples/shop.c4").into(),
+    }])
+    .model;
+    let d = crate::layout(&model.compute_view("production").unwrap(), &model.colors);
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+    let (entry, eu, us) = (node("prod.edge"), node("prod.eu"), node("prod.us"));
+    assert!(entry.y + entry.height < eu.y.min(us.y));
+    let center = |n: &Node| n.x + n.width / 2.0;
+    let left = center(node("prod.eu.k8s.api"));
+    let right = center(node("prod.us.k8s.api"));
+    assert!((center(entry) - (left + right) / 2.0).abs() < entry.width / 2.0);
+    let edge =
+        d.edges.iter().find(|e| e.source == "prod.eu.primary" && e.target == "prod.us.replica").unwrap();
+    let line = samples(edge);
+    let distance = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
+    let length: f64 = line.windows(2).map(|p| distance(p[0], p[1])).sum();
+    assert!(length < 1.1 * distance(line[0], *line.last().unwrap()));
+}
+
+#[test]
+fn a_crossing_must_remove_a_substantial_detour() {
+    use crate::graph::quality::choose;
+    let model = c4_model::load(&[c4_model::Source {
+        name: "shop.c4".into(),
+        text: include_str!("../../../examples/shop.c4").into(),
+    }])
+    .model;
+    let mut direct = crate::layout(&model.compute_view("index").unwrap(), &model.colors);
+    let segment = |a, b| edge(&[a, a, b, b]);
+    direct.edges = vec![segment((0.0, 0.0), (200.0, 0.0)), segment((100.0, -10.0), (100.0, 10.0))];
+    for height in [30.0, 200.0] {
+        let mut around = direct.clone();
+        around.width += 1.0;
+        around.edges[0] = edge(&[(0.0, 0.0), (0.0, height), (200.0, height), (200.0, 0.0)]);
+        let chosen = choose(around.clone(), |_, _| Some(direct.clone()));
+        assert_eq!(&chosen, if height > 100.0 { &direct } else { &around });
+    }
+}

@@ -27,6 +27,10 @@
     --warn: #f0b060;
     --dot: #2a2f38;
   }
+
+  .world text[data-neutral] {
+    fill: var(--text);
+  }
 }
 
 * {

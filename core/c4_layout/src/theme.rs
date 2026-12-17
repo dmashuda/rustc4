@@ -17,10 +17,23 @@ fn swatch(fill: &str, stroke: &str, text: &str, text_soft: &str) -> Swatch {
     Swatch { fill: fill.into(), stroke: stroke.into(), text: text.into(), text_soft: text_soft.into() }
 }
 
-/// Lines and the text beside them, and group titles, are drawn on the page
-/// itself, which may be light or dark: a middle gray reads on both.
-pub const LINE_GRAY: &str = "#8a919e";
-pub const LABEL_GRAY: &str = "#737a87";
+/// Default lines and labels on a light page.
+pub const LINE_GRAY: &str = "#626f83";
+pub const LABEL_GRAY: &str = "#414e63";
+
+/// Pick the neutral ink for a known page background. Keep the model's
+/// own colours independent of the page.
+pub fn label_gray(background: Option<&str>) -> &'static str {
+    match background {
+        Some(bg)
+            if bg.eq_ignore_ascii_case("black")
+                || c4_model::parse_hex(bg).is_some_and(|rgb| luminance(rgb) < 0.25) =>
+        {
+            "#d1d9e6"
+        }
+        _ => LABEL_GRAY,
+    }
+}
 
 pub fn element(name: &str, custom: &BTreeMap<String, String>) -> Swatch {
     match name {
@@ -77,16 +90,19 @@ fn mix(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
     (ch(a.0, b.0), ch(a.1, b.1), ch(a.2, b.2))
 }
 
-/// A swatch around a color someone picked: a darker border, and text in
-/// whichever of light and dark stands out against it.
-fn from_rgb(rgb: (u8, u8, u8)) -> Swatch {
+fn luminance(rgb: (u8, u8, u8)) -> f64 {
     let linear = |c: u8| {
         let c = c as f64 / 255.0;
         if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
     };
-    let luminance = 0.2126 * linear(rgb.0) + 0.7152 * linear(rgb.1) + 0.0722 * linear(rgb.2);
+    0.2126 * linear(rgb.0) + 0.7152 * linear(rgb.1) + 0.0722 * linear(rgb.2)
+}
+
+/// A swatch around a color someone picked: a darker border, and text in
+/// whichever of light and dark stands out against it.
+fn from_rgb(rgb: (u8, u8, u8)) -> Swatch {
     let (black, white) = ((0, 0, 0), (255, 255, 255));
-    let (text, text_soft) = if luminance > 0.4 {
+    let (text, text_soft) = if luminance(rgb) > 0.4 {
         (mix(rgb, black, 0.85), mix(rgb, black, 0.6))
     } else {
         (mix(rgb, white, 0.92), mix(rgb, white, 0.7))

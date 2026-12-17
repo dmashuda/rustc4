@@ -47,20 +47,25 @@ fn dash(line: LineStyle) -> &'static str {
     }
 }
 
-fn text(out: &mut String, label: &Label) {
+fn text(out: &mut String, label: &Label, gray: Option<&str>) {
     let anchor = match label.anchor {
         Anchor::Start => "",
         Anchor::Middle => r#" text-anchor="middle""#,
     };
+    let (fill, neutral) = if let Some(gray) = gray.filter(|_| label.color == c4_layout::theme::LABEL_GRAY) {
+        (gray, r#" data-neutral="true""#)
+    } else {
+        (label.color.as_str(), "")
+    };
     let weight = if label.bold { r#" font-weight="700""# } else { "" };
     let _ = write!(
         out,
-        r#"<text class="{role:?}" x="{x}" y="{y}" font-size="{size}"{weight}{anchor} fill="{fill}">{text}</text>"#,
+        r#"<text class="{role:?}" x="{x}" y="{y}" font-size="{size}"{weight}{anchor} fill="{fill}"{neutral}>{text}</text>"#,
         role = label.role,
         x = n(label.x),
         y = n(label.y),
         size = n(label.size),
-        fill = esc(&label.color),
+        fill = esc(fill),
         text = esc(&label.text),
     );
 }
@@ -367,7 +372,7 @@ fn node(out: &mut String, node: &Node) {
         );
     }
     for label in &node.labels {
-        text(out, label);
+        text(out, label, None);
     }
     if let Some(center) = node.navigation_center() {
         // A magnifying glass in the corner: there is a closer view. Under
@@ -409,7 +414,7 @@ fn edge(out: &mut String, edge: &Edge) {
 
 /// What the looks in the diagram mean. Its samples are the same shapes and
 /// lines as the diagram's, without ids: there is nothing to tap.
-fn legend(out: &mut String, legend: &Legend) {
+fn legend(out: &mut String, legend: &Legend, gray: &str) {
     let _ = write!(
         out,
         r#"<g class="legend"><rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="none" stroke="{}" stroke-opacity="0.55" stroke-width="1.25"/>"#,
@@ -426,7 +431,7 @@ fn legend(out: &mut String, legend: &Legend) {
         line(out, edge, false);
     }
     for label in &legend.labels {
-        text(out, label);
+        text(out, label, Some(gray));
     }
     out.push_str("</g>");
 }
@@ -487,6 +492,7 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
 
 pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
     let mut out = String::new();
+    let gray = c4_layout::theme::label_gray(options.background.as_deref());
     let (w, h) = (n(diagram.width), n(diagram.height));
     let _ = write!(
         out,
@@ -546,7 +552,7 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             );
         }
         for label in &frame.labels {
-            text(&mut out, label);
+            text(&mut out, label, Some(gray));
         }
         out.push_str("</g>");
     }
@@ -567,14 +573,15 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
             marked(&mut out, item.mark.as_ref());
             out.push('>');
+            let ink = (item.color == c4_layout::theme::LINE_GRAY).then_some(gray);
             for label in &item.labels {
-                text(&mut out, label);
+                text(&mut out, label, ink);
             }
             out.push_str("</g>");
         }
     }
     if let Some(item) = &diagram.legend {
-        legend(&mut out, item);
+        legend(&mut out, item, gray);
     }
     out.push_str("</svg>");
     out

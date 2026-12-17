@@ -1017,7 +1017,14 @@ impl Graph {
             }
         }
         let value: Vec<_> = goals.iter().zip(&x).map(|(goal, &current)| goal.average(&x, current)).collect();
-        for (c, goal) in self.clusters.iter_mut().zip(groups) {
+        // Order parallel branches by their upstream neighbours. A link
+        // between branches should pull the endpoints together without
+        // making the entire containers trade places.
+        for (c, mut goal) in self.clusters.iter_mut().zip(groups) {
+            let upstream = |&i: &usize| self.nodes[i].rank < c.r1;
+            if goal.lines.iter().any(upstream) {
+                goal.lines.retain(upstream);
+            }
             c.key = goal.average(&x, (c.left + c.right) / 2.0);
         }
         let rows = self.ranks.iter().map(|row| self.arrange(row, &value)).collect::<Vec<_>>();
