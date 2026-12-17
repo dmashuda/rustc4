@@ -464,7 +464,7 @@ impl<'a> Router<'a> {
         let options = [(*p, *q), below(p.1.max(q.1) + STUB), below(node.y)];
         let routes = options.into_iter().filter_map(|(u, v)| {
             let pts = vec![*start, u, v, *end];
-            if !self.shorter(at, &pts, &d.pts) {
+            if !self.shorter(at, &pts, &d.pts, 0.0) {
                 return None;
             }
             let label = gaps.iter().find_map(|gap| self.beside(at, m, &pts, *gap, u.1, v.1))?;
@@ -493,11 +493,11 @@ impl<'a> Router<'a> {
 
     /// Require fewer bends and less distance, with no new line conflicts.
     /// Check the connecting legs against later drafts' bends as well.
-    fn shorter(&self, at: usize, pts: &[Point], old: &[Point]) -> bool {
+    fn shorter(&self, at: usize, pts: &[Point], old: &[Point], margin: f64) -> bool {
         let length =
             |line: &[Point]| line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
         pts.len() < old.len()
-            && length(pts) < length(old)
+            && length(pts) + margin < length(old)
             && pts.windows(2).all(|w| self.detour_cost(at, w[0], w[1]) == 0.0)
             && self.clear_turns(at, pts)
     }
@@ -569,9 +569,8 @@ impl<'a> Router<'a> {
 
     /// Keep the label beside the full stretch of line that passes it.
     /// Try the original side first. Only switch sides inside the drawing.
-    fn movable(&self, at: usize, d: &Draft, m: usize) -> Option<Candidate> {
+    fn alongside(&self, at: usize, m: usize, pts: Vec<Point>) -> Option<Candidate> {
         let node = &self.g.nodes[m];
-        let pts = self.straighten(d, Some(m));
         let span = extent(&pts, node.bounds())?;
         let right = Placement::right(node, span.hi);
         let left = Placement::left(node, span.lo);
@@ -594,7 +593,7 @@ impl<'a> Router<'a> {
                 .or_else(|| self.return_path(at, d, own?))
                 .unwrap_or_else(|| Candidate { pts: std::mem::take(&mut d.pts), label });
         }
-        let moving = own.and_then(|m| self.movable(at, d, m));
+        let moving = own.and_then(|m| self.alongside(at, m, self.straighten(d, Some(m))));
         if let Some((_, corners)) = &d.words {
             d.kept.extend(corners.clone());
             d.kept.sort_unstable();
@@ -625,12 +624,15 @@ impl<'a> Router<'a> {
         lane: Bounds,
         blocked: impl Fn(Bounds) -> bool,
     ) -> bool {
-        self.clear_obstacles(edge, labels, blocked)
-            && !self
-                .lines
-                .iter()
-                .enumerate()
-                .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
+        self.clear_obstacles(edge, labels, blocked) && self.empty_lane(at, lane)
+    }
+
+    fn empty_lane(&self, at: usize, lane: Bounds) -> bool {
+        !self
+            .lines
+            .iter()
+            .enumerate()
+            .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
     }
 
     /// Try the full spacing first. If room is tight a partial move can
@@ -840,6 +842,20 @@ impl<'a> Router<'a> {
         }
     }
 
+    fn connect(
+        &self,
+        at: usize,
+        (start, p): (Point, Point),
+        (end, q): (Point, Point),
+        obstacles: &[Bounds],
+    ) -> Option<Vec<Point>> {
+        let via = path::detour(p, q, obstacles, |x, y| self.detour_cost(at, x, y))?;
+        let mut pts = vec![start, p];
+        pts.extend(via);
+        pts.extend([q, end]);
+        Some(pts)
+    }
+
     /// A repair around one obstacle can turn back on itself or hug
     /// the original caption. Search once between the two stubs instead.
     fn bypass(&self, at: usize, d: &Draft, old: &Candidate) -> Option<Candidate> {
@@ -854,16 +870,13 @@ impl<'a> Router<'a> {
             return None;
         }
         let obstacles: Vec<_> = self.obstacles(d.a, d.b, m).collect();
-        let via = path::detour(*p, *q, &obstacles, |p, q| self.detour_cost(at, p, q))?;
-        let mut pts = vec![*start, *p];
-        pts.extend(via);
-        pts.extend([*q, *end]);
+        let pts = self.connect(at, (*start, *p), (*end, *q), &obstacles)?;
         if crowded {
             let cost = |line: &[Point]| path::cost(line, |p, q| self.detour_cost(at, p, q));
             if !self.clear_turns(at, &pts) || cost(&pts) >= cost(&old.pts) {
                 return None;
             }
-        } else if path::doubles_back(&pts) || !self.shorter(at, &pts, &old.pts) {
+        } else if path::doubles_back(&pts) || !self.shorter(at, &pts, &old.pts, 0.0) {
             return None;
         }
         let label = match m {
@@ -879,6 +892,49 @@ impl<'a> Router<'a> {
         Some(Candidate { pts, label })
     }
 
+    /// A group between two boxes can make the facing ports a long way
+    /// around. Keep those ports in contention and try each free side too.
+    fn around_group(&self, at: usize, d: &Draft, old: &[Point]) -> Option<Candidate> {
+        let [start, p, .., q, end] = old else { return None };
+        let (a, b) = (&self.g.nodes[d.a], &self.g.nodes[d.b]);
+        if !self.groups.iter().enumerate().any(|(i, g)| {
+            !self.g.around(i + 1, a.cluster)
+                && !self.g.around(i + 1, b.cluster)
+                && enters(*start, *end, g.border)
+        }) {
+            return None;
+        }
+        let m = d.label_node();
+        let obstacles: Vec<_> = self.obstacles(d.a, d.b, m).collect();
+        let ports = |n: &super::Node, original| {
+            let side = |x: f64, dx: f64| {
+                let u = x + dx;
+                let lane = Bounds { left: x.min(u), right: x.max(u), top: n.y, bottom: n.y }.grown(CLEAR_BOX);
+                self.empty_lane(at, lane).then_some(((x, n.y), (u, n.y)))
+            };
+            let r = n.bounds();
+            [Some(original), side(r.left, -STUB), side(r.right, STUB)].into_iter().flatten()
+        };
+        let ends = ports(b, (*end, *q));
+        let pairs = ports(a, (*start, *p)).flat_map(|from| ends.clone().map(move |to| (from, to)));
+        let options = pairs.filter_map(|(from, to)| {
+            let pts = self.connect(at, from, to, &obstacles)?;
+            // Moving a port or caption should save at least a stub.
+            if pts.windows(2).any(|w| w[0].1 > w[1].1)
+                || path::doubles_back(&pts)
+                || !self.shorter(at, &pts, old, STUB)
+            {
+                return None;
+            }
+            match m {
+                Some(m) => self.alongside(at, m, pts),
+                None => Some(Candidate { pts, label: None }),
+            }
+        });
+        // A repaired route is already available. Never accept a blocked fallback.
+        self.best(at, d, options).filter(|c| self.first_blocked(d, c).is_none())
+    }
+
     fn reserve(&mut self, m: usize, place: Placement) {
         if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| *n == m) {
             entry.0 = place.reserved;
@@ -891,12 +947,16 @@ impl<'a> Router<'a> {
         let mut route = self.choose(at, &mut draft);
         if let Some(safe) = self.avoid(at, &draft, &route) {
             route.pts = safe;
-            if !flat
-                && self.g.nodes[a].kind == Kind::Real
-                && self.g.nodes[b].kind == Kind::Real
-                && let Some(better) = self.bypass(at, &draft, &route)
-            {
-                route = better;
+            if !flat && self.g.nodes[a].kind == Kind::Real && self.g.nodes[b].kind == Kind::Real {
+                if let Some(better) = self.bypass(at, &draft, &route) {
+                    route = better;
+                }
+                if self.room[a] == 0.0
+                    && self.room[b] == 0.0
+                    && let Some(better) = self.around_group(at, &draft, &route.pts)
+                {
+                    route = better;
+                }
             }
             route.pts = stroke::rounded(&route.pts, STUB / 2.0);
         } else if !flat {

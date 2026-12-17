@@ -498,3 +498,39 @@ fn a_repair_can_drop_a_hairpin_but_cannot_cut_across_another_line() {
     router.lines.push(vec![(-20.0, 100.0), (20.0, 100.0)]);
     assert!(router.bypass(0, &d, &old).is_none());
 }
+
+#[test]
+fn a_group_detour_can_use_either_side_but_must_leave_occupied_ports_alone() {
+    for sign in [-1.0, 1.0] {
+        let (mut g, _) =
+            Graph::build(&[container(None, 100.0, 100.0)], &[], Direction::TopBottom, None, None);
+        let group = &mut g.clusters[1];
+        (group.left, group.right) = if sign > 0.0 { (-150.0, 80.0) } else { (-80.0, 150.0) };
+        (group.top, group.bottom) = (70.0, 220.0);
+        let a = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+        let b = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+        g.nodes[b].y = 300.0;
+        let d =
+            Draft { a, b, input: 0, flat: false, reversed: false, pts: vec![], kept: vec![], words: None };
+        let far = -180.0 * sign;
+        let old = vec![
+            (0.0, 30.0),
+            (0.0, 44.0),
+            (far, 55.0),
+            (far, 228.0),
+            (far * 0.9, 244.0),
+            (0.0, 256.0),
+            (0.0, 270.0),
+        ];
+        let mut router =
+            Router::new(&g, vec![Group::new(&g, 1)], vec![old.clone()], vec![0.0; g.nodes.len()], vec![]);
+        let route = router.around_group(0, &d, &old).unwrap();
+        let side = (50.0 * sign, 0.0);
+        assert_eq!(route.pts[0], side);
+        assert_eq!(route.pts.last(), Some(&(side.0, 300.0)));
+        assert!(router.first_blocked(&d, &route).is_none());
+        router.lines.push(vec![side, (side.0 + STUB * sign, 0.0)]);
+        let alternate = router.around_group(0, &d, &old).unwrap();
+        assert_eq!(alternate.pts[0], old[0]);
+    }
+}
