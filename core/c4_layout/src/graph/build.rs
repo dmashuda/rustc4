@@ -4,8 +4,8 @@
 use c4_model::{Direction, Rank};
 
 use super::{
-    Cluster, Edge, GROUP_PAD, GROUP_PAD_TITLE, Graph, Header, InEdge, InNode, InRank, Kind, LABEL_GAP, LOOP,
-    NODE_SEP, RANK_SEP, ROOT,
+    Chain, Cluster, Edge, GROUP_PAD, GROUP_PAD_TITLE, Graph, Header, InEdge, InNode, InRank, Kind, LABEL_GAP,
+    LOOP, NODE_SEP, RANK_SEP, ROOT,
 };
 
 /// What an input node became.
@@ -149,7 +149,7 @@ impl Graph {
                             weight: 0.0,
                             input: None,
                             reversed: false,
-                            chain: Vec::new(),
+                            chain: Chain::Between(Vec::new()),
                         });
                     }
                 }
@@ -164,7 +164,7 @@ impl Graph {
                 weight: 1.0,
                 input: Some(i),
                 reversed: false,
-                chain: Vec::new(),
+                chain: Chain::Between(Vec::new()),
             });
         }
         (g, Inputs { placed, loops })

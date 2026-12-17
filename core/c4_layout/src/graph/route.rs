@@ -9,8 +9,8 @@ use c4_model::Direction;
 use super::build::{Inputs, LoopPlan, Placed};
 use super::geometry::crosses;
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind, LABEL_GAP,
-    LOOP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind,
+    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
 };
 use super::{
     Interval,
@@ -502,11 +502,8 @@ impl Graph {
 
     /// A line through each of its placeholders.
     fn draft(&self, edge: &Edge, input: usize, bands: &[(f64, f64)], [start, end]: [Port; 2]) -> Draft {
-        let chain = &edge.chain;
-        let (a, b) = (chain[0], chain[chain.len() - 1]);
-        // Between two boxes of one row: out of the bottom of one, round
-        // under, and into the bottom of the other.
-        let flat = self.set[a] == self.set[b];
+        let (a, b) = (edge.from, edge.to);
+        let flat = matches!(edge.chain, Chain::Along(_));
         let mut pts = vec![start.point];
         let mut kept = vec![0];
         if let Some(stub) = start.stub {
@@ -520,7 +517,7 @@ impl Graph {
         }
         // The placeholder with the line's words, and its corners.
         let mut words = None;
-        for &m in &chain[1..chain.len() - 1] {
+        for &m in edge.placeholders() {
             let node = &self.nodes[m];
             let from = pts.len();
             let (top, bottom) = bands[node.rank as usize];
@@ -560,19 +557,21 @@ impl Graph {
         // (one box, the other, input edge)
         let mut pairs: Vec<(usize, usize, usize)> = Vec::new();
         for (i, e) in self.edges.iter().enumerate() {
-            let (Some(input), c) = (e.input, &e.chain) else { continue };
-            if c.len() < 2 {
-                continue;
-            }
-            let (first, last) = (c[0], c[c.len() - 1]);
+            let Some(input) = e.input else { continue };
+            let (first, last) = (e.from, e.to);
+            let middle = e.placeholders();
+            let next = middle.first().copied().unwrap_or(last);
+            let prev = middle.last().copied().unwrap_or(first);
             // A line along a row leaves both its boxes by their bottoms.
-            let flat = self.set[first] == self.set[last];
-            sides.push((first, Side::Bottom, self.nodes[c[1]].x, i, 0));
-            let into = if flat { Side::Bottom } else { Side::Top };
-            sides.push((last, into, self.nodes[c[c.len() - 2]].x, i, 1));
-            if flat {
-                pairs.push((first.min(last), first.max(last), input));
-            }
+            let into = match e.chain {
+                Chain::Along(_) => {
+                    pairs.push((first.min(last), first.max(last), input));
+                    Side::Bottom
+                }
+                Chain::Between(_) => Side::Top,
+            };
+            sides.push((first, Side::Bottom, self.nodes[next].x, i, 0));
+            sides.push((last, into, self.nodes[prev].x, i, 1));
         }
         sides.sort_by(|p, q| {
             (p.0, p.1).cmp(&(q.0, q.1)).then(p.2.total_cmp(&q.2)).then((p.3, p.4).cmp(&(q.3, q.4)))

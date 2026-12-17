@@ -167,7 +167,7 @@ fn short_boxes_reach_the_row_boundary_before_turning() {
         reversed: false,
         minlen: 1,
         weight: 1.0,
-        chain: vec![a, b],
+        chain: Chain::Between(Vec::new()),
     });
     let bands = [(-60.0, 60.0), (140.0, 260.0)];
     let ports = g.ports(1, &bands, Turn(Direction::TopBottom));

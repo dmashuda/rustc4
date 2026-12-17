@@ -206,8 +206,42 @@ struct Edge {
     /// The input edge this draws; `None` only holds an anchor in place.
     input: Option<usize>,
     reversed: bool,
-    /// `from`, a placeholder per row between, `to`.
-    chain: Vec<usize>,
+    chain: Chain,
+}
+
+/// Only the intermediate nodes. A single placeholder can mean either
+/// a detour below the endpoints or a row between them.
+enum Chain {
+    Along(usize),
+    Between(Vec<usize>),
+}
+
+impl Edge {
+    /// Before placeholders exist, only edges between distinct rank sets
+    /// constrain the row order. Reversing a line swaps its representatives.
+    fn rank_span(&self, set: &[usize]) -> Option<(usize, usize)> {
+        let (from, to) = (set[self.from], set[self.to]);
+        (from != to).then_some((from, to))
+    }
+
+    fn placeholders(&self) -> &[usize] {
+        match &self.chain {
+            Chain::Along(m) => std::slice::from_ref(m),
+            Chain::Between(nodes) => nodes,
+        }
+    }
+
+    /// Each step in upper-to-lower order. Both ends of a line along a
+    /// row lead down to the same placeholder.
+    fn hops(&self) -> impl Iterator<Item = (usize, usize)> {
+        let middle = self.placeholders();
+        let last = match &self.chain {
+            Chain::Along(m) => (self.to, *m),
+            Chain::Between(nodes) => (nodes.last().copied().unwrap_or(self.from), self.to),
+        };
+        let starts = [self.from].into_iter().chain(middle.iter().copied());
+        starts.zip(middle.iter().copied()).chain([last])
+    }
 }
 
 struct Graph {
@@ -290,15 +324,6 @@ impl Graph {
         self.set[a.max(b)] = a.min(b);
     }
 
-    /// Each step of a line, as (the node in the upper row, the one below).
-    fn hops(&self, edge: &Edge) -> Vec<(usize, usize)> {
-        let chain = &edge.chain;
-        if chain.len() == 3 && self.set[chain[0]] == self.set[chain[2]] {
-            return vec![(chain[0], chain[1]), (chain[2], chain[1])];
-        }
-        chain.windows(2).map(|pair| (pair[0], pair[1])).collect()
-    }
-
     /// Whether cluster `a` is `b` or around it.
     fn around(&self, a: usize, mut b: usize) -> bool {
         loop {
@@ -375,8 +400,8 @@ impl Graph {
         // Nothing comes before the first row, or after the last.
         let (first, last) = (self.first.map(|f| f.0), self.last.map(|l| l.0));
         for e in 0..self.edges.len() {
-            let (from, to) = (self.set[self.edges[e].from], self.set[self.edges[e].to]);
-            if from != to && self.edges[e].input.is_some() && (Some(to) == first || Some(from) == last) {
+            let Some((from, to)) = self.edges[e].rank_span(&self.set) else { continue };
+            if self.edges[e].input.is_some() && (Some(to) == first || Some(from) == last) {
                 self.turn(e);
             }
         }
@@ -385,8 +410,8 @@ impl Graph {
         for _ in 0..=self.edges.len() {
             let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
             for (i, e) in self.edges.iter().enumerate() {
-                if self.set[e.from] != self.set[e.to] {
-                    out[self.set[e.from]].push(i);
+                if let Some((from, _)) = e.rank_span(&self.set) {
+                    out[from].push(i);
                 }
             }
             // 0 unseen, 1 on the path being walked, 2 done.
@@ -454,13 +479,13 @@ impl Graph {
         let n = self.nodes.len();
         // A set of boxes on one row is ranked as the node that stands for
         // it; a line between two of them says nothing about rows.
-        let set = self.set.clone();
+        let set = &self.set;
         let mut ins: Vec<Vec<usize>> = vec![Vec::new(); n];
         let mut outs: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (i, e) in self.edges.iter().enumerate() {
-            if set[e.from] != set[e.to] {
-                outs[set[e.from]].push(i);
-                ins[set[e.to]].push(i);
+            if let Some((from, to)) = e.rank_span(set) {
+                outs[from].push(i);
+                ins[to].push(i);
             }
         }
         // Longest path from the top: every box as high as its lines allow.
@@ -557,15 +582,13 @@ impl Graph {
     /// across.
     fn across(&mut self, inputs: &[InEdge], horizontal: bool) {
         for e in 0..self.edges.len() {
-            let (from, to) = (self.edges[e].from, self.edges[e].to);
-            let Some(input) = self.edges[e].input else { continue };
-            if self.set[from] != self.set[to] {
-                continue;
-            }
+            let edge = &self.edges[e];
+            let (Some(input), None) = (edge.input, edge.rank_span(&self.set)) else { continue };
+            let (from, to) = (edge.from, edge.to);
             let cluster = self.common(self.nodes[from].cluster, self.nodes[to].cluster);
             let words = inputs[input].words(horizontal);
             let node = self.placeholder(cluster, self.nodes[from].rank + 1, words);
-            self.edges[e].chain = vec![from, node, to];
+            self.edges[e].chain = Chain::Along(node);
         }
     }
 
@@ -612,7 +635,7 @@ impl Graph {
     fn fill_in(&mut self, inputs: &[InEdge], horizontal: bool) {
         for e in 0..self.edges.len() {
             let Some(input) = self.edges[e].input else { continue };
-            if !self.edges[e].chain.is_empty() {
+            if matches!(self.edges[e].chain, Chain::Along(_)) {
                 continue;
             }
             let (from, to) = (self.edges[e].from, self.edges[e].to);
@@ -636,13 +659,11 @@ impl Graph {
                 })
                 .collect();
             let label_rank = self.label_rank(from, to, &clusters);
-            let mut chain = vec![from];
-            for (rank, cluster) in clusters {
-                let here = words.filter(|_| rank == label_rank);
-                chain.push(self.placeholder(cluster, rank, here));
-            }
-            chain.push(to);
-            self.edges[e].chain = chain;
+            let middle = clusters
+                .into_iter()
+                .map(|(rank, cluster)| self.placeholder(cluster, rank, words.filter(|_| rank == label_rank)))
+                .collect();
+            self.edges[e].chain = Chain::Between(middle);
         }
 
         // A group with nothing in one of its rows still needs a place in
@@ -743,7 +764,7 @@ impl Graph {
         let mut segments: Vec<(usize, usize)> = Vec::new();
         for edge in &self.edges {
             if edge.input.is_some() {
-                for (a, b) in self.hops(edge) {
+                for (a, b) in edge.hops() {
                     down[a].push(b);
                     up[b].push(a);
                     segments.push((a, b));
@@ -1080,8 +1101,9 @@ impl Graph {
     /// straight across with them over it.
     fn room_for_words(&self, cons: &mut Vec<(usize, usize, f64)>) {
         for edge in &self.edges {
-            let [a, m, b] = edge.chain[..] else { continue };
-            if self.set[a] != self.set[b] || self.nodes[m].kind != Kind::Label {
+            let Chain::Along(m) = edge.chain else { continue };
+            let (a, b) = (edge.from, edge.to);
+            if self.nodes[m].kind != Kind::Label {
                 continue;
             }
             let row = &self.ranks[self.nodes[a].rank as usize];
@@ -1108,22 +1130,21 @@ impl Graph {
             // its ends line up with what is above and below them instead.
             // Its placeholder, below, only drifts toward the middle of them,
             // giving way to everything else in its row.
-            if let [a, m, b] = edge.chain[..]
-                && self.set[a] == self.set[b]
-            {
+            if let Chain::Along(m) = edge.chain {
+                let (a, b) = (edge.from, edge.to);
                 pulls[m].extend([(a, 0.02), (b, 0.02)]);
                 along.push((a, b));
                 continue;
             }
             if edge.input.is_some() {
-                for pair in edge.chain.windows(2) {
-                    let w = match (soft(self.nodes[pair[0]].kind), soft(self.nodes[pair[1]].kind)) {
+                for (a, b) in edge.hops() {
+                    let w = match (soft(self.nodes[a].kind), soft(self.nodes[b].kind)) {
                         (true, true) => 24.0,
                         (false, false) => 1.0,
                         _ => 2.0,
                     };
-                    pulls[pair[0]].push((pair[1], w));
-                    pulls[pair[1]].push((pair[0], w));
+                    pulls[a].push((b, w));
+                    pulls[b].push((a, w));
                 }
             } else {
                 let (anchor, member) = if matches!(self.nodes[edge.from].kind, Kind::Anchor { .. }) {
@@ -1187,7 +1208,7 @@ impl Graph {
         let mut gap = vec![rank_sep / 2.0; rows];
         for edge in &self.edges {
             if edge.input.is_some() {
-                for (a, b) in self.hops(edge) {
+                for (a, b) in edge.hops() {
                     let (a, b) = (&self.nodes[a], &self.nodes[b]);
                     let sideways = (a.x - b.x).abs() * 0.8;
                     let r = a.rank as usize;
