@@ -929,3 +929,46 @@ fn one_placeholder_can_be_below_both_ends_or_between_them() {
     assert_eq!(along.hops().collect::<Vec<_>>(), [(0, a), (1, a)]);
     assert_eq!(between.hops().collect::<Vec<_>>(), [(1, b), (b, 2)]);
 }
+
+#[test]
+fn only_drawn_lines_with_distinct_ends_cross() {
+    // In left-to-right order, 0 -> 4 crosses both copies of 1 -> 3.
+    // The constraint 1 -> 2 pulls the average left without adding crossings.
+    let edges = [line(0, 4), line(0, 3), line(1, 3), line(1, 3), line(1, 2)];
+    let (mut g, _) = Graph::build(&boxes(5), &edges, Direction::TopBottom, None, None);
+    g.edges[4].input = None;
+    g.ranks = vec![vec![0, 1], vec![2, 3, 4]];
+    for node in &mut g.nodes[2..] {
+        node.rank = 1;
+    }
+    let (up, down) = g.neighbours();
+    let mut pos = [0.0; 5];
+    number(&g.ranks, &mut pos);
+    assert_eq!(down[1].average(&pos, pos[1]), 2.0 / 3.0);
+    assert_eq!(up[2].average(&pos, pos[2]), 1.0);
+    let mut left = Vec::new();
+    assert_eq!(g.crossings(&down, &pos, &mut left), 2);
+    g.swap_neighbours(&up, &down, &mut pos);
+    assert_eq!(g.ranks[0], [1, 0]);
+    assert_eq!(g.crossings(&down, &pos, &mut left), 0);
+}
+
+#[test]
+fn a_swap_must_reduce_crossings_above_and_below_in_total() {
+    // Keep the outer pairs in separate groups so only the middle pair can swap.
+    let mut nodes = boxes(6);
+    nodes.insert(0, container(None, 140.0, 80.0));
+    nodes[1].parent = Some(0);
+    nodes[5].parent = Some(0);
+    let edges = [line(1, 4), line(2, 3), line(3, 5), line(4, 6)];
+    let (mut g, _) = Graph::build(&nodes, &edges, Direction::TopBottom, None, None);
+    g.ranks = vec![vec![0, 1], vec![2, 3], vec![4, 5]];
+    for (i, node) in g.nodes.iter_mut().enumerate() {
+        node.rank = (i / 2) as i32;
+    }
+    let (up, down) = g.neighbours();
+    let mut pos = [0.0; 6];
+    number(&g.ranks, &mut pos);
+    g.swap_neighbours(&up, &down, &mut pos);
+    assert_eq!(g.ranks[1], [2, 3]);
+}

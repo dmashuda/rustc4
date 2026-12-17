@@ -290,6 +290,30 @@ pub(crate) fn layout_spaced(
     g.output(edges.len(), &inputs, &bands, route::Turn(direction))
 }
 
+/// Connections to one adjacent row. Anchor constraints pull on a node
+/// during a sweep, but only drawn lines count towards crossings.
+#[derive(Clone, Default)]
+struct Neighbours {
+    lines: Vec<usize>,
+    anchors: Vec<usize>,
+}
+
+impl Neighbours {
+    fn average(&self, pos: &[f64], fallback: f64) -> f64 {
+        let count = self.lines.len() + self.anchors.len();
+        if count == 0 {
+            return fallback;
+        }
+        self.lines.iter().chain(&self.anchors).map(|&n| pos[n]).sum::<f64>() / count as f64
+    }
+
+    /// With the other sources to our left, count destinations in reverse
+    /// order. Lines meeting at one destination do not cross.
+    fn crossings(&self, left: &[usize], pos: &[f64]) -> usize {
+        self.lines.iter().map(|&q| left.iter().filter(|&&p| pos[p] > pos[q]).count()).sum()
+    }
+}
+
 /// A preference for a node to line up with its neighbours. Both positioning
 /// passes use the same weighted centre, with different limits on its motion.
 struct Alignment {
@@ -756,25 +780,27 @@ impl Graph {
         }
     }
 
-    /// Puts each row in the order that crosses fewest lines.
-    fn order(&mut self) {
-        let n = self.nodes.len();
-        let mut up: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut down: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut segments: Vec<(usize, usize)> = Vec::new();
+    fn neighbours(&self) -> (Vec<Neighbours>, Vec<Neighbours>) {
+        let mut up = vec![Neighbours::default(); self.nodes.len()];
+        let mut down = vec![Neighbours::default(); self.nodes.len()];
         for edge in &self.edges {
             if edge.input.is_some() {
                 for (a, b) in edge.hops() {
-                    down[a].push(b);
-                    up[b].push(a);
-                    segments.push((a, b));
+                    down[a].lines.push(b);
+                    up[b].lines.push(a);
                 }
             } else if self.nodes[edge.to].rank - self.nodes[edge.from].rank == 1 {
-                down[edge.from].push(edge.to);
-                up[edge.to].push(edge.from);
+                down[edge.from].anchors.push(edge.to);
+                up[edge.to].anchors.push(edge.from);
             }
         }
+        (up, down)
+    }
 
+    /// Puts each row in the order that crosses fewest lines.
+    fn order(&mut self) {
+        let n = self.nodes.len();
+        let (up, down) = self.neighbours();
         // Start with groups together, in the order things were written.
         let mut pos = vec![0.0f64; n];
         number(&self.ranks, &mut pos);
@@ -782,27 +808,21 @@ impl Graph {
             self.ranks[r] = self.arrange(&self.ranks[r], &pos);
         }
         number(&self.ranks, &mut pos);
-        let mut best = (self.crossings(&segments, &pos), self.ranks.clone());
+        let mut left = Vec::new();
+        let mut value = vec![0.0; n];
+        let mut best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
 
         for sweep in 0..24 {
             if best.0 == 0 {
                 break;
             }
             let downward = sweep % 2 == 0;
-            let rows: Vec<usize> = if downward {
-                (1..self.ranks.len()).collect()
-            } else {
-                (0..self.ranks.len().saturating_sub(1)).rev().collect()
-            };
-            for r in rows {
-                // Each node goes where the nodes it connects to in the row
-                // just done are, on average; one with none stays put.
-                let mut value = pos.clone();
+            let neighbours = if downward { &up } else { &down };
+            for step in 1..self.ranks.len() {
+                let r = if downward { step } else { self.ranks.len() - 1 - step };
+                // Each node moves towards the average on the row just done.
                 for &node in &self.ranks[r] {
-                    let towards = if downward { &up[node] } else { &down[node] };
-                    if !towards.is_empty() {
-                        value[node] = towards.iter().map(|&t| pos[t]).sum::<f64>() / towards.len() as f64;
-                    }
+                    value[node] = neighbours[node].average(&pos, pos[node]);
                 }
                 self.ranks[r] = self.arrange(&self.ranks[r], &value);
                 for (i, &node) in self.ranks[r].iter().enumerate() {
@@ -810,7 +830,7 @@ impl Graph {
                 }
             }
             self.rekey(&pos);
-            let count = self.crossings(&segments, &pos);
+            let count = self.crossings(&down, &pos, &mut left);
             if count < best.0 {
                 best = (count, self.ranks.clone());
             }
@@ -825,50 +845,27 @@ impl Graph {
             self.ranks[r] = self.arrange(&self.ranks[r], &pos);
         }
         number(&self.ranks, &mut pos);
-        self.swap_neighbours(&segments, &mut pos);
+        self.swap_neighbours(&up, &down, &mut pos);
     }
 
-    /// How many times the lines between neighbouring rows cross, with the
-    /// nodes at `pos` in their rows.
-    fn crossings(&self, segments: &[(usize, usize)], pos: &[f64]) -> usize {
-        let mut per_row: Vec<Vec<(f64, f64)>> = vec![Vec::new(); self.ranks.len()];
-        for &(a, b) in segments {
-            per_row[self.nodes[a].rank as usize].push((pos[a], pos[b]));
-        }
+    /// Scan each row left to right. Add a node's lines together after
+    /// counting, so lines sharing a source never count against one another.
+    fn crossings(&self, down: &[Neighbours], pos: &[f64], left: &mut Vec<usize>) -> usize {
         let mut total = 0;
-        for row in &per_row {
-            for (i, p) in row.iter().enumerate() {
-                for q in &row[i + 1..] {
-                    if (p.0 < q.0 && p.1 > q.1) || (p.0 > q.0 && p.1 < q.1) {
-                        total += 1;
-                    }
-                }
+        for row in &self.ranks {
+            left.clear();
+            for &node in row {
+                total += down[node].crossings(left, pos);
+                left.extend_from_slice(&down[node].lines);
             }
         }
         total
     }
 
-    /// Two neighbours in a row change places wherever their lines cross
-    /// fewer times that way. Only two of one group: groups stay whole and
-    /// in their order.
-    fn swap_neighbours(&mut self, segments: &[(usize, usize)], pos: &mut [f64]) {
-        let mut ends: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
-        for &(a, b) in segments {
-            ends[a].push(b);
-            ends[b].push(a);
-        }
-        let rank_of: Vec<i32> = self.nodes.iter().map(|node| node.rank).collect();
-        // How often lines from `u` cross lines from `v`, `u` being first.
-        let crossed = |pos: &[f64], u: usize, v: usize| -> usize {
-            let mut total = 0;
-            for &p in &ends[u] {
-                for &q in &ends[v] {
-                    if rank_of[p] == rank_of[q] && pos[p] > pos[q] {
-                        total += 1;
-                    }
-                }
-            }
-            total
+    /// Swap only within a group. Compare the rows above and below separately.
+    fn swap_neighbours(&mut self, up: &[Neighbours], down: &[Neighbours], pos: &mut [f64]) {
+        let crossed = |pos: &[f64], u: usize, v: usize| {
+            up[v].crossings(&up[u].lines, pos) + down[v].crossings(&down[u].lines, pos)
         };
         for _ in 0..12 {
             let mut changed = false;
