@@ -81,6 +81,17 @@ impl Approach {
         left < u && u < right
     }
 
+    /// A better attachment must not worsen a crossing, add a parallel
+    /// run, or sweep over another line's bend. Separation also requires
+    /// the new diagonal to have no crossings at all.
+    fn gain(self, x: f64, other: &[Point], old: &path::Proximity, separating: bool) -> Option<f64> {
+        let new = path::proximity((x, self.p.1), self.b, other, true);
+        if (separating && new.crossings != 0) || other.iter().any(|&pt| self.swept(x, pt)) {
+            return None;
+        }
+        old.gain(new)
+    }
+
     fn blocked(self, x: f64, r: Bounds) -> bool {
         let Self { p, b, start, .. } = self;
         let a = (x, p.1);
@@ -462,6 +473,14 @@ impl<'a> Router<'a> {
         self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
     }
 
+    fn clear_obstacles(&self, edge: &Edge, labels: &[Bounds], blocked: impl Fn(Bounds) -> bool) -> bool {
+        // Some labels reserve only their text, others already include
+        // padding. Measure clearance from the actual text in both cases.
+        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
+        !self.obstacles(edge.from, edge.to, None).any(&blocked)
+            && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
+    }
+
     /// Keep the entire swept lane free so adjacent ports cannot trade places.
     fn clear_lane(
         &self,
@@ -471,11 +490,7 @@ impl<'a> Router<'a> {
         lane: Bounds,
         blocked: impl Fn(Bounds) -> bool,
     ) -> bool {
-        // Some labels reserve only their text, others already include
-        // padding. Measure clearance from the actual text in both cases.
-        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
-        !self.obstacles(edge.from, edge.to, None).any(&blocked)
-            && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
+        self.clear_obstacles(edge, labels, blocked)
             && !self
                 .lines
                 .iter()
@@ -496,21 +511,25 @@ impl<'a> Router<'a> {
         let approach = Approach::new(line)?;
         let dx = [shift, shift * 0.75, shift * 0.5].into_iter().find(|&dx| {
             let x = approach.start.0 + dx;
-            let a = (x, approach.p.1);
-            if self
-                .obstacles(edge.from, edge.to, None)
-                .chain(labels.iter().copied())
-                .any(|r| approach.blocked(x, r))
-            {
+            if !self.clear_obstacles(edge, labels, |r| approach.blocked(x, r)) {
                 return false;
             }
-            // The stubs can start together, so the empty lane required
-            // by slide is unavailable. Check the new segments directly.
+            // Two stubs can start together. Leave the old side open, but
+            // keep the swept strip and the space ahead of the new stub free.
+            let (start, p) = (approach.start, approach.p);
+            let limit = x + dx.signum() * CLEAR_BOX;
+            let lane = Bounds {
+                left: start.0.min(limit),
+                right: start.0.max(limit),
+                top: start.1.min(p.1),
+                bottom: start.1.max(p.1),
+            };
             self.lines.iter().enumerate().all(|(j, other)| {
                 j == at
-                    || (path::proximity(a, approach.b, other, true).crossings == 0
-                        && !other.windows(2).any(|w| path::intersect((x, approach.start.1), a, w[0], w[1]))
-                        && !other.iter().any(|&point| approach.swept(x, point)))
+                    || (!other.windows(2).any(|w| enters(w[0], w[1], lane))
+                        && approach
+                            .gain(x, other, &path::proximity(p, approach.b, other, true), true)
+                            .is_some())
             })
         })?;
         approach.move_by(line, dx);
@@ -546,7 +565,9 @@ impl<'a> Router<'a> {
                 let end = if back { line.len() - 1 } else { 0 };
                 let at = |k| line[end.abs_diff(k)];
                 let (x, y) = at(0);
-                if at(1).0 != x {
+                // Angled ends occupy space too. Approach::new decides
+                // whether the endpoint itself can move.
+                if (y - n.y).abs() < n.h / 2.0 - 0.01 {
                     continue;
                 }
                 let angle = (1..line.len()).find(|&k| at(k).0 != x).map_or(0.0, |k| {
@@ -625,12 +646,10 @@ impl<'a> Router<'a> {
                 break;
             }
             let x = p.0 + dx * step;
-            let a = (x, p.1);
             // Never trade a better crossing for crowding another line.
-            let gain = others().zip(&original).try_fold(0.0, |sum, (l, old)| {
-                let new = path::proximity(a, b, l, true);
-                old.gain(new).map(|gain| sum + gain)
-            });
+            let gain = others()
+                .zip(&original)
+                .try_fold(0.0, |sum, (l, old)| approach.gain(x, l, old, false).map(|gain| sum + gain));
             let Some(gain) = gain else { continue };
             if gain <= best {
                 continue;
@@ -643,8 +662,7 @@ impl<'a> Router<'a> {
             }
             .grown(CLEAR_BOX);
             let blocked = |r| approach.blocked(x, r);
-            let swept = |point| approach.swept(x, point);
-            if !self.clear_lane(at, edge, labels, lane, blocked) || others().flatten().copied().any(swept) {
+            if !self.clear_lane(at, edge, labels, lane, blocked) {
                 continue;
             }
             best = gain;

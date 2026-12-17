@@ -380,6 +380,30 @@ fn coincident_ports_follow_their_approaches_and_respect_a_blocked_side() {
         lines.push(line);
         routes.push(Some(Route { points, label: None }));
     }
+    // An angled arrival cannot move, but still occupies the next slot.
+    let from = g.add(Kind::Real, 0, 40.0, 40.0, 60.0);
+    g.nodes[from].x = 80.0;
+    g.edges.push(Edge {
+        from,
+        to: target,
+        input: Some(2),
+        minlen: 1,
+        weight: 1.0,
+        reversed: false,
+        chain: Chain::Between(vec![]),
+    });
+    let mut occupied = lines.clone();
+    occupied.push(vec![(80.0, 30.0), (-20.0, 170.0)]);
+    let mut blocked = Router::new(&g, vec![], occupied.clone(), vec![0.0; 4], vec![]);
+    routes.push(None);
+    blocked.distribute(&mut routes, &[]);
+    assert_eq!(blocked.lines, occupied);
+    // Six pixels of spare space allow a half step, preserving the full gap.
+    *blocked.lines[2].last_mut().unwrap() = (-14.0, 170.0);
+    blocked.distribute(&mut routes, &[]);
+    assert_eq!(blocked.lines[0].last(), Some(&(-26.0, 170.0)));
+    routes.pop();
+    g.edges.pop();
     let mut router = Router::new(&g, vec![], lines.clone(), vec![0.0; 3], vec![]);
     let words = Bounds { left: -30.0, right: -10.0, top: 150.0, bottom: 166.0 };
     router.distribute(&mut routes, &[words]);
@@ -393,4 +417,27 @@ fn coincident_ports_follow_their_approaches_and_respect_a_blocked_side() {
     let spaced = router.lines.clone();
     router.distribute(&mut routes, &[]);
     assert_eq!(router.lines, spaced);
+}
+
+#[test]
+fn separation_keeps_the_same_text_margin_as_alignment() {
+    let (g, edge, mut lines) = crossing_diagonal();
+    lines.truncate(1);
+    let mut line = lines[0].clone();
+    let router = Router::new(&g, vec![], lines, vec![], vec![]);
+    // Only the half step clears the caption, by two pixels.
+    let words = Bounds { left: 8.0, right: 30.0, top: 32.0, bottom: 39.0 };
+    assert_eq!(router.separate(0, &edge, &[words], &mut line, APART), None);
+    let clear = Bounds { left: 9.0, ..words };
+    assert_eq!(router.separate(0, &edge, &[clear], &mut line, APART), Some(6.0));
+}
+
+#[test]
+fn separation_cannot_start_a_close_parallel_run() {
+    let (g, edge, mut lines) = crossing_diagonal();
+    // All three moves bring the diagonal next to this line without crossing it.
+    lines[1] = vec![(36.0, 64.0), (106.0, 134.0)];
+    let mut line = lines[0].clone();
+    let router = Router::new(&g, vec![], lines, vec![], vec![]);
+    assert_eq!(router.separate(0, &edge, &[], &mut line, APART), None);
 }
