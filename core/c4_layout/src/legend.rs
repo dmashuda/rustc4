@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use c4_model::{ComputedView, ViewNode};
 
 use crate::diagram::{Anchor, Diagram, Edge, Label, Legend, Node, TextRole};
-use crate::draw::{end_mark, line_of, round, smooth};
+use crate::draw::{line_of, round};
+use crate::graph::stroke::finish;
 use crate::measure::GROUP_TITLE_SIZE;
 use crate::{text, theme};
 
@@ -98,19 +99,16 @@ fn sample_edge(
     colors: &BTreeMap<String, String>,
 ) -> Edge {
     let middle = top + SAMPLE_H / 2.0;
-    let mut points = vec![(left + SAMPLE_W, middle), (left, middle)];
-    let mut markers = Vec::new();
-    markers.extend(end_mark(&mut points, edge.style.tail));
-    points.reverse();
-    markers.extend(end_mark(&mut points, edge.style.head));
+    let points = vec![(left, middle), (left + SAMPLE_W, middle)];
+    let stroke = finish(points, &edge.style, std::iter::empty());
     Edge {
         id: String::new(),
         source: String::new(),
         target: String::new(),
-        path: smooth(&points),
+        path: stroke.path,
         color: theme::line(&edge.style.color, colors),
         line: line_of(edge.style.line),
-        markers,
+        markers: stroke.markers,
         labels: Vec::new(),
         title: notation.to_string(),
         navigate_to: None,

@@ -49,20 +49,13 @@ fn check_clearance(d: &Diagram) {
     let titles = d.nodes.iter().filter(|n| n.group).flat_map(|n| &n.labels);
     for label in titles.chain(d.edges.iter().flat_map(|e| &e.labels)) {
         let width = crate::text::width(&label.text, label.size, label.bold);
-        let left = match label.anchor {
-            Anchor::Start => label.x,
-            Anchor::Middle => label.x - width / 2.0,
-        };
-        regions.push((
-            label.text.as_str(),
-            [left, label.y - label.size, left + width, label.y + label.size * 0.25],
-        ));
+        regions.push((label.text.as_str(), label.ink(width)));
     }
     for e in &d.edges {
         assert!(e.path.len() >= 4, "{} lost {}", d.id, e.id);
         for &(owner, region) in &regions {
             assert!(
-                !crate::draw::path_hits(&e.path, region),
+                !crate::graph::stroke::path_hits(&e.path, region),
                 "{}: {} crosses {owner} {region:?}",
                 d.id,
                 e.id
