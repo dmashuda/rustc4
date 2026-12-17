@@ -68,6 +68,14 @@ struct Placement {
 }
 
 impl Placement {
+    /// Center the words above or below a horizontal leg.
+    fn horizontal(node: &super::Node, x: f64, y: f64, side: f64) -> Self {
+        let half = node.wr / 2.0 - LABEL_GAP;
+        let top = if side < 0.0 { y - LABEL_GAP - node.h } else { y + LABEL_GAP };
+        let text = Bounds { left: x - half, right: x + half, top, bottom: top + node.h };
+        Self { text, reserved: text }
+    }
+
     /// Leave two pixels on the side where the line runs.
     fn right(node: &super::Node, x: f64) -> Self {
         let right = x + node.wr;
@@ -198,10 +206,17 @@ impl<'a> Router<'a> {
             .sum()
     }
 
+    /// Smoothing a turn can cut inside a navigation icon even when the
+    /// straight legs just clear it. Charge a near miss like a crossing.
+    fn detour_cost(&self, at: usize, p: Point, q: Point) -> f64 {
+        let near =
+            self.groups.iter().filter_map(|g| g.navigation).any(|r| enters(p, q, r.grown(TEXT_CLEARANCE)));
+        self.penalty(at, p, q) + if near { super::RANK_SEP } else { 0.0 }
+    }
+
     /// Find a clear alternative only for obstructed spans, after the
-    /// label is fixed. Keep the ports and the original draft if there is
-    /// no safe alternative. A detour may double back, so label placement
-    /// (which expects a monotone path) must already be complete.
+    /// first label placement. Keep the ports and the original draft if
+    /// there is no safe alternative.
     fn avoid(&self, pts: &[Point], a: usize, b: usize, at: usize) -> Option<Vec<Point>> {
         let first = pts.windows(2).position(|w| self.obstacles(a, b, None).any(|r| enters(w[0], w[1], r)))?;
         let obstacles: Vec<_> = self.obstacles(a, b, None).collect();
@@ -214,7 +229,7 @@ impl<'a> Router<'a> {
                 while j + 1 < pts.len() && blocked(pts[j], pts[j]) {
                     j += 1;
                 }
-                result.extend(path::detour(pts[i], pts[j], &obstacles, |p, q| self.penalty(at, p, q))?);
+                result.extend(path::detour(pts[i], pts[j], &obstacles, |p, q| self.detour_cost(at, p, q))?);
             }
             result.push(pts[j]);
             i = j;
@@ -267,14 +282,12 @@ impl<'a> Router<'a> {
         // line can switch sides without putting text on its neighbour.
         let place = |m: usize, y: f64| {
             let node = &self.g.nodes[m];
-            let half = node.wr / 2.0 - LABEL_GAP;
             for gap in gaps.iter().take_while(|g| g.width() + 0.01 >= node.wr) {
                 let x = gap.middle();
                 for sign in [side, -side].into_iter().take(if count == 1 { 2 } else { 1 }) {
-                    let top = if sign < 0.0 { y - LABEL_GAP - node.h } else { y + LABEL_GAP };
-                    let rect = Bounds { left: x - half, right: x + half, top, bottom: top + node.h };
-                    if self.fits(at, &[m, a, b], rect) {
-                        return Some(Placement { text: rect, reserved: rect });
+                    let label = Placement::horizontal(node, x, y, sign);
+                    if self.fits(at, &[m, a, b], label.text) {
+                        return Some(label);
                     }
                 }
             }
@@ -444,22 +457,88 @@ impl<'a> Router<'a> {
         }
     }
 
-    /// Commit only the winning label before routing the next line.
+    /// A local repair can double back to the old label and run along its
+    /// edge. Try bypassing the placeholder altogether and put the words
+    /// beside a horizontal stretch of the bypass instead.
+    fn bypass(
+        &self,
+        at: usize,
+        a: usize,
+        b: usize,
+        m: usize,
+        old: &[Point],
+    ) -> Option<(Vec<Point>, Placement)> {
+        let [start, p, .., q, end] = old else { return None };
+        let obstacles: Vec<_> = self.obstacles(a, b, Some(m)).collect();
+        let via = path::detour(*p, *q, &obstacles, |p, q| self.detour_cost(at, p, q))?;
+        let mut pts = vec![*start, *p];
+        pts.extend(via);
+        pts.extend([*q, *end]);
+        // Later lines are still drafts. Don't cut across one of their
+        // bends where a segment intersection test would miss a crossing.
+        for &(x, y) in self.lines[at + 1..].iter().flatten() {
+            let turn = Bounds { left: x, right: x, top: y, bottom: y }.grown(CLEAR_BOX);
+            if pts.windows(2).any(|w| crosses(w[0], w[1], turn)) {
+                return None;
+            }
+        }
+        let cost = |line: &[Point]| {
+            line.windows(2).map(|w| path::leg(w[0], w[1]) + self.detour_cost(at, w[0], w[1])).sum::<f64>()
+        };
+        if cost(&pts) >= cost(old) {
+            return None;
+        }
+        let node = &self.g.nodes[m];
+        for w in pts.windows(2) {
+            let ((x, y), (u, v)) = (w[0], w[1]);
+            if y != v || (x - u).abs() < node.wr {
+                continue;
+            }
+            for side in [-1.0, 1.0] {
+                let label = Placement::horizontal(node, (x + u) / 2.0, y, side);
+                if self.fits(at, &[m], label.text)
+                    && pts.windows(2).all(|w| !crosses(w[0], w[1], label.text.grown(TEXT_CLEARANCE)))
+                {
+                    return Some((pts, label));
+                }
+            }
+        }
+        None
+    }
+
+    fn reserve(&mut self, m: usize, place: Placement) {
+        if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| *n == m) {
+            entry.0 = place.reserved;
+        }
+    }
+
+    /// Commit the winning label before routing the next line.
     fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
         let Draft { input, a, b, flat, reversed, .. } = draft;
         let own = draft.words.as_ref().map(|w| w.0);
-        let Candidate { mut pts, label } = self.choose(at, draft);
-        let label = label.map(|place| {
-            if let Some(entry) = self.boxes.iter_mut().find(|(_, n)| Some(*n) == own) {
-                entry.0 = place.reserved;
+        let Candidate { mut pts, mut label } = self.choose(at, draft);
+        if let (Some(m), Some(place)) = (own, label) {
+            self.reserve(m, place);
+        }
+        if let Some(mut safe) = self.avoid(&pts, a, b, at) {
+            if !flat
+                && self.g.nodes[a].kind == Kind::Real
+                && self.g.nodes[b].kind == Kind::Real
+                && let (Some(m), Some(place)) = (own, label)
+                && safe
+                    .windows(2)
+                    .any(|w| w[0].1 == w[1].1 && crosses(w[0], w[1], place.text.grown(TEXT_CLEARANCE)))
+                && let Some((shorter, new)) = self.bypass(at, a, b, m, &safe)
+            {
+                self.reserve(m, new);
+                label = Some(new);
+                safe = shorter;
             }
-            self.g.turn.rect(place.text)
-        });
-        if let Some(safe) = self.avoid(&pts, a, b, at) {
             pts = stroke::rounded(&safe, STUB / 2.0);
         } else if !flat {
             pts = stroke::rounded(&pts, CORNER);
         }
+        let label = label.map(|p| self.g.turn.rect(p.text));
         let border = |i: usize| {
             let node = &self.g.nodes[i];
             (node.kind != Kind::Real).then(|| self.g.clusters[node.cluster].bounds())
