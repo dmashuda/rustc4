@@ -910,3 +910,22 @@ fn group_loops_attach_to_the_visible_border() {
     }
     assert_eq!(out.edges[2].label.unwrap().y + 6.0, group.y + group.h * 0.75);
 }
+
+#[test]
+fn one_placeholder_can_be_below_both_ends_or_between_them() {
+    let edges = [line(0, 1), line(1, 2)];
+    let (mut g, inputs) = Graph::build(&boxes(3), &edges, Direction::TopBottom, None, None);
+    g.rank_together(&[InRank { rank: Rank::Same, nodes: vec![0, 1] }], &inputs.placed);
+    g.break_cycles();
+    g.rank();
+    g.across(&edges, false);
+    g.spans();
+    g.fill_in(&edges, false);
+
+    let along = &g.edges[0];
+    let between = &g.edges[1];
+    let &[a] = along.placeholders() else { panic!("expected one placeholder below the row") };
+    let &[b] = between.placeholders() else { panic!("expected one placeholder between rows") };
+    assert_eq!(along.hops().collect::<Vec<_>>(), [(0, a), (1, a)]);
+    assert_eq!(between.hops().collect::<Vec<_>>(), [(1, b), (b, 2)]);
+}
