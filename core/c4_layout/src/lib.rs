@@ -113,8 +113,14 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     let horizontal = sequence || view.direction.is_horizontal();
     let edges = lines
         .iter()
-        .zip(&placed.edges)
-        .map(|((edge, words), route)| draw::edge(edge, words, route, horizontal, colors))
+        .zip(placed.edges)
+        .map(|((edge, words), route)| {
+            let color = theme::line_text(&edge.style.color, colors);
+            let labels = draw::edge_labels(words, route.label, horizontal, &color);
+            let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
+            let stroke = graph::stroke::finish(route.points, &edge.style, ink);
+            draw::edge(edge, stroke, labels, colors)
+        })
         .collect();
     let mut diagram = Diagram {
         id: view.id.clone(),

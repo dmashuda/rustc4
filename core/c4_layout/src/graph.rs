@@ -27,6 +27,7 @@ mod build;
 mod geometry;
 mod path;
 mod route;
+pub(crate) mod stroke;
 
 use geometry::{Bounds, Interval, Turn};
 
@@ -89,13 +90,6 @@ pub(crate) struct Rect {
     pub y: f64,
     pub w: f64,
     pub h: f64,
-}
-
-impl Rect {
-    fn contains(&self, p: (f64, f64)) -> bool {
-        let e = 1e-6;
-        p.0 >= self.x - e && p.0 <= self.x + self.w + e && p.1 >= self.y - e && p.1 <= self.y + self.h + e
-    }
 }
 
 impl Node {
@@ -378,11 +372,6 @@ impl Graph {
 
     fn in_cluster(&self, node: usize, cluster: usize) -> bool {
         self.around(cluster, self.nodes[node].cluster)
-    }
-
-    fn cluster_rect(&self, c: usize) -> Rect {
-        let c = &self.clusters[c];
-        Rect { x: c.left, y: c.top, w: c.right - c.left, h: c.bottom - c.top }
     }
 
     /// The child of `ancestor` that `c` is, or is inside.

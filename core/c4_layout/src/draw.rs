@@ -4,11 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{Arrow, ComputedView, Line, ViewEdge, ViewNode};
+use c4_model::{ComputedView, Line, ViewEdge, ViewNode};
 
 use crate::diagram::{
-    Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Marker, Node, Outline,
-    Point, TextRole,
+    Anchor, Delta, Divider, Edge, Frame, Icon, Label, Lifeline, LineStyle, Mark, Node, Outline, Point,
+    TextRole,
 };
 use crate::measure::*;
 use crate::{graph, sequence, text, theme};
@@ -129,39 +129,36 @@ pub(crate) fn node(
     }
 }
 
-/// One line along its route, with its ends and its words.
-pub(crate) fn edge(
-    edge: &ViewEdge,
+/// Place the text before the curve is checked against its ink.
+pub(crate) fn edge_labels(
     words: &TextBlock,
-    route: &graph::Route,
+    rect: Option<graph::Rect>,
     horizontal: bool,
-    colors: &BTreeMap<String, String>,
-) -> Edge {
-    let color = theme::line(&edge.style.color, colors);
-    let mut points = route.points.clone();
-    let mut markers = Vec::new();
-    if points.len() >= 2 {
-        points.reverse();
-        markers.extend(end_mark(&mut points, edge.style.tail));
-        points.reverse();
-        markers.extend(end_mark(&mut points, edge.style.head));
-    }
-    let labels = route.label.map_or_else(Vec::new, |rect| {
+    color: &str,
+) -> Vec<Label> {
+    rect.map_or_else(Vec::new, |rect| {
         let (x, anchor) =
             if horizontal { (rect.x + rect.w / 2.0, Anchor::Middle) } else { (rect.x, Anchor::Start) };
         let top = rect.y + (rect.h - words.h) / 2.0;
-        let color = theme::line_text(&edge.style.color, colors);
         debug_assert!(words.w <= rect.w.max(rect.h) + 1.0);
-        labels(words, x, top, anchor, |_| &color)
-    });
+        labels(words, x, top, anchor, |_| color)
+    })
+}
+
+pub(crate) fn edge(
+    edge: &ViewEdge,
+    stroke: graph::stroke::Stroke,
+    labels: Vec<Label>,
+    colors: &BTreeMap<String, String>,
+) -> Edge {
     Edge {
         id: edge.id.clone(),
         source: edge.source.clone(),
         target: edge.target.clone(),
-        path: edge_path(&points, &labels, words),
-        color,
+        path: stroke.path,
+        color: theme::line(&edge.style.color, colors),
         line: line_of(edge.style.line),
-        markers,
+        markers: stroke.markers,
         labels,
         title: edge.label.clone(),
         navigate_to: edge.navigate_to.clone(),
@@ -293,156 +290,6 @@ fn baseline(top: f64, line: f64, size: f64) -> f64 {
 /// Two decimals: plenty for a pixel, and short in SVG and JSON.
 pub(crate) fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
-}
-
-/// The mark at the end of `points`, which is shortened to make room for it.
-pub(crate) fn end_mark(points: &mut [(f64, f64)], arrow: Arrow) -> Option<Marker> {
-    let n = points.len();
-    let (tip, before) = (points[n - 1], points[n - 2]);
-    let (dx, dy) = (tip.0 - before.0, tip.1 - before.1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if arrow == Arrow::None || len < 0.01 {
-        return None;
-    }
-    let (ux, uy) = (dx / len, dy / len);
-    // A point `along` back from the tip and `across` to the side.
-    let at = |along: f64, across: f64| Point {
-        x: round(tip.0 - ux * along - uy * across),
-        y: round(tip.1 - uy * along + ux * across),
-    };
-    let (marker, cut): (Marker, f64) = match arrow {
-        Arrow::None => unreachable!(),
-        Arrow::Normal | Arrow::ONormal => (
-            Marker {
-                points: vec![at(0.0, 0.0), at(10.0, 4.5), at(10.0, -4.5)],
-                radius: 0.0,
-                filled: arrow == Arrow::Normal,
-                closed: true,
-            },
-            9.0,
-        ),
-        Arrow::Open => (
-            Marker {
-                points: vec![at(9.0, 5.0), at(0.0, 0.0), at(9.0, -5.0)],
-                radius: 0.0,
-                filled: false,
-                closed: false,
-            },
-            0.5,
-        ),
-        Arrow::Diamond | Arrow::ODiamond => (
-            Marker {
-                points: vec![at(0.0, 0.0), at(6.5, 4.5), at(13.0, 0.0), at(6.5, -4.5)],
-                radius: 0.0,
-                filled: arrow == Arrow::Diamond,
-                closed: true,
-            },
-            12.5,
-        ),
-        // A filled head with a notch in its back.
-        Arrow::Vee => (
-            Marker {
-                points: vec![at(0.0, 0.0), at(11.0, 5.0), at(7.0, 0.0), at(11.0, -5.0)],
-                radius: 0.0,
-                filled: true,
-                closed: true,
-            },
-            6.5,
-        ),
-        // A crow's foot: from a point back along the line, out to either
-        // side of where it ends. The line itself is the middle toe.
-        Arrow::Crow => (
-            Marker {
-                points: vec![at(0.0, 6.0), at(11.0, 0.0), at(0.0, -6.0)],
-                radius: 0.0,
-                filled: false,
-                closed: false,
-            },
-            0.0,
-        ),
-        Arrow::Dot | Arrow::ODot => (
-            Marker { points: vec![at(4.5, 0.0)], radius: 4.5, filled: arrow == Arrow::Dot, closed: true },
-            8.5,
-        ),
-    };
-    // The line stops at the back of the mark, not at its tip.
-    let cut = cut.min(len * 0.9);
-    points[n - 1] = (tip.0 - ux * cut, tip.1 - uy * cut);
-    Some(marker)
-}
-
-/// A cubic lies in the convex hull of its controls. Discard pieces whose
-/// bounding box misses the obstacle and subdivide the rest. This catches
-/// a thin title even when the curve spans hundreds of pixels.
-fn hits([a, b, c, d]: [Point; 4], rect: [f64; 4], depth: usize) -> bool {
-    let [l, t, r, bottom] = rect;
-    let pts = [a, b, c, d];
-    if pts.iter().all(|p| p.x <= l)
-        || pts.iter().all(|p| p.x >= r)
-        || pts.iter().all(|p| p.y <= t)
-        || pts.iter().all(|p| p.y >= bottom)
-    {
-        return false;
-    }
-    if depth == 0 || (l < a.x && a.x < r && t < a.y && a.y < bottom) {
-        return true;
-    }
-    let mid = |p: Point, q: Point| Point { x: (p.x + q.x) / 2.0, y: (p.y + q.y) / 2.0 };
-    let (ab, bc, cd) = (mid(a, b), mid(b, c), mid(c, d));
-    let (abc, bcd) = (mid(ab, bc), mid(bc, cd));
-    let m = mid(abc, bcd);
-    hits([a, ab, abc, m], rect, depth - 1) || hits([m, bcd, cd, d], rect, depth - 1)
-}
-
-/// Check every cubic in the finished path. Fourteen subdivisions give
-/// subpixel accuracy even for a curve spanning several thousand pixels.
-pub(crate) fn path_hits(path: &[Point], rect: [f64; 4]) -> bool {
-    path.windows(4).step_by(3).any(|p| hits([p[0], p[1], p[2], p[3]], rect, 14))
-}
-
-/// A straight leg can clear its label while the rounded corner cuts
-/// into it. Halving the distance between controls tightens those turns
-/// without moving the ports, the label or the arrowheads.
-fn edge_path(points: &[(f64, f64)], labels: &[Label], words: &TextBlock) -> Vec<Point> {
-    let path = smooth(points);
-    let overlaps = labels.iter().zip(&words.lines).any(|(label, line)| {
-        let left = match label.anchor {
-            Anchor::Start => label.x,
-            Anchor::Middle => label.x - line.width / 2.0,
-        };
-        let rect = [left, label.y - label.size, left + line.width, label.y + label.size * 0.25];
-        path_hits(&path, rect)
-    });
-    if !overlaps {
-        return path;
-    }
-    let mut tight = Vec::with_capacity(2 * points.len());
-    for pair in points.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        tight.push(a);
-        tight.push(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0));
-    }
-    tight.extend(points.last());
-    smooth(&tight)
-}
-
-/// A smooth curve past the corners: a uniform B-spline, as cubic Béziers.
-/// It starts and ends exactly on the first and last corner, leaving and
-/// arriving along the first and last stretch.
-pub(crate) fn smooth(corners: &[(f64, f64)]) -> Vec<Point> {
-    let Some((&first, &last)) = corners.first().zip(corners.last()) else { return Vec::new() };
-    let mut p = vec![first, first];
-    p.extend_from_slice(corners);
-    p.extend([last, last]);
-    let point = |x: f64, y: f64| Point { x: round(x), y: round(y) };
-    let mut out = vec![point(first.0, first.1)];
-    for w in p.windows(4) {
-        let (a, b, c) = (w[1], w[2], w[3]);
-        out.push(point((2.0 * a.0 + b.0) / 3.0, (2.0 * a.1 + b.1) / 3.0));
-        out.push(point((a.0 + 2.0 * b.0) / 3.0, (a.1 + 2.0 * b.1) / 3.0));
-        out.push(point((a.0 + 4.0 * b.0 + c.0) / 6.0, (a.1 + 4.0 * b.1 + c.1) / 6.0));
-    }
-    out
 }
 
 #[cfg(test)]

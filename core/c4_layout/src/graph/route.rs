@@ -6,6 +6,7 @@ use std::ops::Range;
 
 use super::build::{Inputs, LoopPlan, Placed};
 use super::geometry::{Side, Turn, crosses};
+use super::stroke;
 use super::{
     APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind,
     LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
@@ -394,19 +395,15 @@ impl<'a> Router<'a> {
             self.g.turn.rect(place.text)
         });
         if let Some(safe) = self.avoid(&pts, a, b, at) {
-            pts = rounded(&safe, STUB / 2.0);
+            pts = stroke::rounded(&safe, STUB / 2.0);
         } else if !flat {
-            pts = cornered(&pts);
+            pts = stroke::rounded(&pts, CORNER);
         }
-        // A line to a group stops at the group's border.
-        if self.g.nodes[a].kind != Kind::Real {
-            clip_start(&mut pts, &self.g.cluster_rect(self.g.nodes[a].cluster));
-        }
-        if self.g.nodes[b].kind != Kind::Real {
-            pts.reverse();
-            clip_start(&mut pts, &self.g.cluster_rect(self.g.nodes[b].cluster));
-            pts.reverse();
-        }
+        let border = |i: usize| {
+            let node = &self.g.nodes[i];
+            (node.kind != Kind::Real).then(|| self.g.clusters[node.cluster].bounds())
+        };
+        stroke::clip_ends(&mut pts, border(a), border(b));
         self.lines[at] = pts.clone();
         if reversed {
             pts.reverse();
@@ -681,30 +678,6 @@ fn fit(mut out_nodes: Vec<Rect>, routes: Vec<Option<Route>>) -> Output {
     }
 }
 
-/// The same path with a corner more before and after each turn. The curve
-/// drawn through a path cuts its corners, the further the longer the
-/// straights either side: this keeps it within a third of `CORNER` of
-/// the path, which is nearer than a line is let come to a box.
-fn cornered(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    rounded(pts, CORNER)
-}
-
-fn rounded(pts: &[Point], radius: f64) -> Vec<Point> {
-    let mut out = Vec::with_capacity(pts.len() * 3);
-    for pair in pts.windows(2) {
-        let (p, q) = (pair[0], pair[1]);
-        out.push(p);
-        let length = ((q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).sqrt();
-        if length > 2.0 * radius {
-            let t = radius / length;
-            out.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
-            out.push((q.0 - (q.0 - p.0) * t, q.1 - (q.1 - p.1) * t));
-        }
-    }
-    out.extend(pts.last());
-    out
-}
-
 /// Horizontal extent of a downward path throughout the label's height,
 /// including bends between its top and bottom.
 fn extent(pts: &[Point], band: Bounds) -> Option<Interval> {
@@ -720,33 +693,6 @@ fn extent(pts: &[Point], band: Bounds) -> Option<Interval> {
         span.hi = span.hi.max(a).max(b);
     }
     Interval::new(span.lo, span.hi)
-}
-
-/// Cuts a path that starts inside `rect` back to where it last leaves it.
-fn clip_start(pts: &mut Vec<(f64, f64)>, rect: &Rect) {
-    for i in (0..pts.len().saturating_sub(1)).rev() {
-        let (p, q) = (pts[i], pts[i + 1]);
-        if rect.contains(p) && !rect.contains(q) {
-            // How far along p -> q the border is.
-            let mut t: f64 = 1.0;
-            let (dx, dy) = (q.0 - p.0, q.1 - p.1);
-            if dx > 0.0 {
-                t = t.min((rect.x + rect.w - p.0) / dx);
-            } else if dx < 0.0 {
-                t = t.min((rect.x - p.0) / dx);
-            }
-            if dy > 0.0 {
-                t = t.min((rect.y + rect.h - p.1) / dy);
-            } else if dy < 0.0 {
-                t = t.min((rect.y - p.1) / dy);
-            }
-            let t = t.clamp(0.0, 1.0);
-            let cut = (p.0 + dx * t, p.1 + dy * t);
-            pts.drain(..=i);
-            pts.insert(0, cut);
-            return;
-        }
-    }
 }
 
 #[cfg(test)]
