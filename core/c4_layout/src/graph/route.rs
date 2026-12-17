@@ -18,6 +18,8 @@ use super::{
 
 /// Keep ports away from rounded box corners.
 const PORT_INSET: f64 = 18.0;
+/// Space between a line and nearby text, whichever is placed last.
+const TEXT_CLEARANCE: f64 = 3.0;
 
 /// A line leaves the box at `point`, straight through its stub, the edge
 /// of a taller row and any intervening titles. It arrives in reverse order.
@@ -224,7 +226,7 @@ impl<'a> Router<'a> {
     /// `but`, of every group's border (or well inside it) and title, and
     /// of every line but `at`.
     fn fits(&self, at: usize, but: &[usize], place: Bounds) -> bool {
-        let pad = place.grown(3.0);
+        let pad = place.grown(TEXT_CLEARANCE);
         self.boxes.iter().all(|&(r, n)| but.contains(&n) || !place.overlaps(r))
             && self.groups.iter().all(|group| {
                 let border = group.border;
@@ -389,7 +391,7 @@ impl<'a> Router<'a> {
     /// Once every line has settled, remove shallow doglegs without moving
     /// labels or changing the choices made for later lines. Work in graph
     /// coordinates so the same test covers all four drawing directions.
-    fn align(&mut self, at: usize, edge: &Edge, route: &mut Route) {
+    fn align(&mut self, at: usize, edge: &Edge, route: &mut Route, labels: &[Bounds]) {
         if !matches!(edge.chain, Chain::Between(_))
             || self.g.nodes[edge.from].kind != Kind::Real
             || self.g.nodes[edge.to].kind != Kind::Real
@@ -422,7 +424,11 @@ impl<'a> Router<'a> {
         let (p, q) = ((x, start.1), (x, end.1));
         // Keep the whole swept strip clear so ports cannot trade places.
         let lane = Bounds { left: span.lo, right: span.hi, top: p.1, bottom: q.1 }.grown(CLEAR_BOX);
+        // Some labels reserve only their text, others already include
+        // padding. Measure clearance from the actual text in both cases.
+        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
         if self.obstacles(edge.from, edge.to, None).any(|r| enters(p, q, r))
+            || words.any(|r| enters(p, q, r.grown(TEXT_CLEARANCE)))
             || self
                 .lines
                 .iter()
@@ -508,10 +514,12 @@ impl Graph {
             let (input, route) = router.settle(at, draft);
             routes[input] = Some(route);
         }
+        let labels: Vec<_> =
+            routes.iter().flatten().filter_map(|r| r.label).map(|r| turn.unturn(r)).collect();
         let visible = self.edges.iter().filter_map(|edge| Some((edge, edge.input?)));
         for (at, (edge, input)) in visible.enumerate() {
             if let Some(route) = &mut routes[input] {
-                router.align(at, edge, route);
+                router.align(at, edge, route, &labels);
             }
         }
         fit(rects, routes)
