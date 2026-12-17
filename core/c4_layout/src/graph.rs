@@ -907,20 +907,36 @@ impl Graph {
 
     // ---------------------------------------------------------- 4. place --
 
+    /// The padded extent of direct members and nested groups. Process
+    /// children first so their borders in `x` are already up to date.
+    fn group_span(&self, c: usize, members: &[usize], x: &[f64]) -> Interval {
+        let group = &self.clusters[c];
+        let n = self.nodes.len();
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for &m in members {
+            lo = lo.min(x[m] - self.nodes[m].wl);
+            hi = hi.max(x[m] + self.nodes[m].wr);
+        }
+        for &child in &group.children {
+            lo = lo.min(x[left_border(n, child)]);
+            hi = hi.max(x[right_border(n, child)]);
+        }
+        Interval { lo: lo - group.pad[0], hi: hi + group.pad[1] }
+    }
+
     fn place_x(&mut self) {
         let n = self.nodes.len();
         let left_of = |c: usize| left_border(n, c);
         let right_of = |c: usize| right_border(n, c);
-        let vars = n + 2 * self.clusters.len();
-
         let cons = self.separations();
-        let (ins, topo) = sorted(&cons, vars);
+        let topo = cons.order();
+        let vars = topo.len();
 
         // Start packed to the left.
         let mut x = vec![0.0f64; vars];
         for &v in &topo {
-            for &c in &ins[v] {
-                x[v] = x[v].max(x[cons[c].0] + cons[c].2);
+            for &(l, gap) in &cons.left[v] {
+                x[v] = x[v].max(x[l] + gap);
             }
         }
 
@@ -935,43 +951,26 @@ impl Graph {
         let down_order: Vec<usize> = self.ranks.iter().flatten().copied().collect();
         let up_order: Vec<usize> = self.ranks.iter().rev().flatten().copied().collect();
 
-        let mut want = vec![0.0f64; vars];
-        let mut weight = vec![0.0f64; vars];
+        let mut weight = vec![0.01; vars];
+        for (v, pull) in pulls.iter().enumerate() {
+            weight[v] = if pull.weight > 0.0 { pull.weight } else { 0.05 };
+        }
         for sweep in 0..32 {
-            // Each node in turn moves to the middle of what pulls on it,
-            // the next one seeing where the last one went: one sweep
-            // carries a move the whole length of a long line.
-            let mut moved = x.clone();
-            for &v in if sweep % 2 == 0 { &down_order } else { &up_order } {
-                if let Some(target) = pulls[v].target(&moved) {
-                    moved[v] = target;
-                    weight[v] = pulls[v].weight;
-                } else {
-                    weight[v] = 0.05;
-                }
-                want[v] = moved[v];
-            }
-            // A border wants to be tight against what it holds.
+            // Borders depend on the previous solution. Compute their targets
+            // before replacing node positions with this sweep's targets.
             for &c in &by_depth {
-                let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-                for &m in &members[c] {
-                    lo = lo.min(x[m] - self.nodes[m].wl);
-                    hi = hi.max(x[m] + self.nodes[m].wr);
-                }
-                for &child in &self.clusters[c].children {
-                    lo = lo.min(want[left_of(child)]);
-                    hi = hi.max(want[right_of(child)]);
-                }
-                want[left_of(c)] = lo - self.clusters[c].pad[0];
-                want[right_of(c)] = hi + self.clusters[c].pad[1];
-                weight[left_of(c)] = 0.01;
-                weight[right_of(c)] = 0.01;
+                let span = self.group_span(c, &members[c], &x);
+                x[left_of(c)] = span.lo;
+                x[right_of(c)] = span.hi;
             }
-            want[left_of(ROOT)] = x[left_of(ROOT)];
-            want[right_of(ROOT)] = x[right_of(ROOT)];
-            weight[left_of(ROOT)] = 0.01;
-            weight[right_of(ROOT)] = 0.01;
-            x = project(&cons, &ins, &topo, &want, &weight);
+            // Each node sees the previous node's move, so one sweep can
+            // carry a move the whole length of a long line.
+            for &v in if sweep % 2 == 0 { &down_order } else { &up_order } {
+                if let Some(target) = pulls[v].target(&x) {
+                    x[v] = target;
+                }
+            }
+            project(&cons, &topo, &mut x, &weight);
         }
         self.settle_within(&cons, &pulls, &mut x);
 
@@ -981,25 +980,18 @@ impl Graph {
         // Borders: tight around what is inside, never past where the
         // solution had them (that room belongs to something else).
         for &c in &by_depth {
-            let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-            for &m in &members[c] {
-                lo = lo.min(self.nodes[m].x - self.nodes[m].wl);
-                hi = hi.max(self.nodes[m].x + self.nodes[m].wr);
-            }
-            for &child in &self.clusters[c].children {
-                lo = lo.min(self.clusters[child].left);
-                hi = hi.max(self.clusters[child].right);
-            }
+            let span = self.group_span(c, &members[c], &x);
             let cluster = &mut self.clusters[c];
             let (solved_l, solved_r) = (x[left_of(c)], x[right_of(c)]);
-            let (mut left, mut right) =
-                ((lo - cluster.pad[0]).max(solved_l), (hi + cluster.pad[1]).min(solved_r));
+            let (mut left, mut right) = (span.lo.max(solved_l), span.hi.min(solved_r));
             if right - left < cluster.min_w {
                 let middle = (left + right) / 2.0;
                 left =
                     (middle - cluster.min_w / 2.0).clamp(solved_l, (solved_r - cluster.min_w).max(solved_l));
                 right = left + cluster.min_w;
             }
+            x[left_of(c)] = left;
+            x[right_of(c)] = right;
             cluster.left = left;
             cluster.right = right;
         }
@@ -1009,28 +1001,14 @@ impl Graph {
     /// placeholder in turn to the middle of what pulls on it, as far as its
     /// neighbours in its row and its group's borders let it. What presses
     /// on a group from outside no longer pushes what is in it out of line.
-    fn settle_within(&self, cons: &[(usize, usize, f64)], pulls: &[Alignment], x: &mut [f64]) {
-        let n = self.nodes.len();
-        // For each node: what it must be right of, and left of, and by how much.
-        let mut after: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        let mut before: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        for &(l, r, gap) in cons {
-            if r < n {
-                after[r].push((l, gap));
-            }
-            if l < n {
-                before[l].push((r, gap));
-            }
-        }
+    fn settle_within(&self, cons: &Separations, pulls: &[Alignment], x: &mut [f64]) {
         // Until nothing moves, or long enough that what still does hardly
         // shows.
         for _ in 0..500 {
             let mut most = 0.0f64;
             for &v in self.ranks.iter().flatten() {
                 let Some(want) = pulls[v].target(x) else { continue };
-                let lo = after[v].iter().map(|&(l, gap)| x[l] + gap).fold(f64::MIN, f64::max);
-                let hi = before[v].iter().map(|&(r, gap)| x[r] - gap).fold(f64::MAX, f64::min);
-                if let Some(space) = Interval::new(lo, hi) {
+                if let Some(space) = cons.space(v, x) {
                     let to = want.clamp(space.lo, space.hi);
                     most = most.max((to - x[v]).abs());
                     x[v] = to;
@@ -1044,11 +1022,11 @@ impl Graph {
 
     /// What must be left of what, and by how much: `(left, right, gap)`
     /// over the nodes and then each group's two borders.
-    fn separations(&self) -> Vec<(usize, usize, f64)> {
+    fn separations(&self) -> Separations {
         let n = self.nodes.len();
         let left_of = |c: usize| left_border(n, c);
         let right_of = |c: usize| right_border(n, c);
-        let mut cons: Vec<(usize, usize, f64)> = Vec::new();
+        let mut cons = Separations::new(n + 2 * self.clusters.len());
         for c in 1..self.clusters.len() {
             let cluster = &self.clusters[c];
             cons.push((left_of(c), right_of(c), cluster.min_w));
@@ -1096,7 +1074,7 @@ impl Graph {
     /// A line with words along a row, between two boxes with no box
     /// between them: room between them for its words, so that it can go
     /// straight across with them over it.
-    fn room_for_words(&self, cons: &mut Vec<(usize, usize, f64)>) {
+    fn room_for_words(&self, cons: &mut Separations) {
         for edge in &self.edges {
             let Chain::Along(m) = edge.chain else { continue };
             let (a, b) = (edge.from, edge.to);
@@ -1244,20 +1222,14 @@ fn right_border(n: usize, c: usize) -> usize {
     n + 2 * c + 1
 }
 
-/// The positions closest to `want` (by `weight`) that satisfy every
-/// `(left, right, gap)`: right at least `gap` past left.
+/// Replace the requested positions with the closest ones by weight
+/// that keep every required gap.
 ///
 /// Variables are taken left to right. One that would sit too close to
 /// something on its left is joined to it in a block that moves as one, to
 /// the weighted mean of where its members want to be; the block may then be
 /// too close to something further left, and joins that in turn.
-fn project(
-    cons: &[(usize, usize, f64)],
-    ins: &[Vec<usize>],
-    topo: &[usize],
-    want: &[f64],
-    weight: &[f64],
-) -> Vec<f64> {
+fn project(cons: &Separations, topo: &[usize], want: &mut [f64], weight: &[f64]) {
     struct Block {
         vars: Vec<usize>,
         /// Sum of weights, and of weight * (want - offset).
@@ -1279,22 +1251,20 @@ fn project(
         loop {
             let b = block_of[v];
             // The constraint into this block that is broken the most.
-            let mut worst: Option<(f64, usize)> = None;
-            for &var in &blocks[b].vars {
-                for &c in &ins[var] {
-                    let (l, r, gap) = cons[c];
+            let mut worst = None;
+            for &r in &blocks[b].vars {
+                for &(l, gap) in &cons.left[r] {
                     let lb = block_of[l];
                     if lb == b {
                         continue;
                     }
                     let broken = blocks[lb].pos + offset[l] + gap - (blocks[b].pos + offset[r]);
                     if broken > 1e-7 && worst.is_none_or(|(most, _)| broken > most) {
-                        worst = Some((broken, c));
+                        worst = Some((broken, (l, r, gap)));
                     }
                 }
             }
-            let Some((_, c)) = worst else { break };
-            let (l, r, gap) = cons[c];
+            let Some((_, (l, r, gap))) = worst else { break };
             let lb = block_of[l];
             // Move this block's members into the left one, placed so the
             // broken constraint just holds.
@@ -1312,7 +1282,9 @@ fn project(
             left.pos = left.wd / left.w;
         }
     }
-    (0..n).map(|v| blocks[block_of[v]].pos + offset[v]).collect()
+    for v in 0..n {
+        want[v] = blocks[block_of[v]].pos + offset[v];
+    }
 }
 
 #[cfg(test)]
@@ -1328,34 +1300,47 @@ fn number(ranks: &[Vec<usize>], pos: &mut [f64]) {
     }
 }
 
-/// Which constraints end at each variable, and the variables in an order
-/// that has each after everything that must be left of it.
-fn sorted(cons: &[(usize, usize, f64)], vars: usize) -> (Vec<Vec<usize>>, Vec<usize>) {
-    let mut ins: Vec<Vec<usize>> = vec![Vec::new(); vars];
-    let mut outs: Vec<Vec<usize>> = vec![Vec::new(); vars];
-    for (i, &(l, r, _)) in cons.iter().enumerate() {
-        outs[l].push(i);
-        ins[r].push(i);
+/// Each minimum gap indexed from both ends, in insertion order.
+struct Separations {
+    left: Vec<Vec<(usize, f64)>>,
+    right: Vec<Vec<(usize, f64)>>,
+}
+
+impl Separations {
+    fn new(vars: usize) -> Self {
+        Self { left: vec![Vec::new(); vars], right: vec![Vec::new(); vars] }
     }
-    let mut waiting: Vec<usize> = ins.iter().map(|v| v.len()).collect();
-    let mut topo: Vec<usize> = (0..vars).filter(|&v| waiting[v] == 0).collect();
-    let mut at = 0;
-    while at < topo.len() {
-        let v = topo[at];
-        at += 1;
-        for &c in &outs[v] {
-            let r = cons[c].1;
-            waiting[r] -= 1;
-            if waiting[r] == 0 {
-                topo.push(r);
+
+    fn push(&mut self, (l, r, gap): (usize, usize, f64)) {
+        self.left[r].push((l, gap));
+        self.right[l].push((r, gap));
+    }
+
+    fn space(&self, v: usize, x: &[f64]) -> Option<Interval> {
+        let lo = self.left[v].iter().map(|&(l, gap)| x[l] + gap).fold(f64::MIN, f64::max);
+        let hi = self.right[v].iter().map(|&(r, gap)| x[r] - gap).fold(f64::MAX, f64::min);
+        Interval::new(lo, hi)
+    }
+
+    /// Each variable follows everything that must be to its left.
+    fn order(&self) -> Vec<usize> {
+        let mut waiting: Vec<_> = self.left.iter().map(Vec::len).collect();
+        let mut topo: Vec<_> = (0..waiting.len()).filter(|&v| waiting[v] == 0).collect();
+        let mut at = 0;
+        while at < topo.len() {
+            let v = topo[at];
+            at += 1;
+            for &(r, _) in &self.right[v] {
+                waiting[r] -= 1;
+                if waiting[r] == 0 {
+                    topo.push(r);
+                }
             }
         }
+        // If group orders ever disagree, still draw the unresolved variables.
+        if topo.len() < waiting.len() {
+            topo.extend((0..waiting.len()).filter(|&v| waiting[v] != 0));
+        }
+        topo
     }
-    // Cannot happen while rows agree on the order of groups; if it ever
-    // did, an overlap is better than no drawing.
-    if topo.len() < vars {
-        let seen: std::collections::BTreeSet<usize> = topo.iter().copied().collect();
-        topo.extend((0..vars).filter(|v| !seen.contains(v)));
-    }
-    (ins, topo)
 }

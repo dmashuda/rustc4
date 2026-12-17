@@ -972,3 +972,40 @@ fn a_swap_must_reduce_crossings_above_and_below_in_total() {
     g.swap_neighbours(&up, &down, &mut pos);
     assert_eq!(g.ranks[1], [2, 3]);
 }
+
+#[test]
+fn an_outer_group_follows_its_childs_minimum_width() {
+    let nodes = [
+        container(None, 100.0, 100.0),
+        container(Some(0), 320.0, 320.0),
+        InNode { parent: Some(1), w: 80.0, h: 60.0, header: None },
+    ];
+    let out = layout(&nodes, &[], Direction::TopBottom);
+    let (outer, inner) = (out.nodes[0], out.nodes[1]);
+    assert!((inner.w - 320.0).abs() < 0.01);
+    assert!((inner.x - outer.x - GROUP_PAD).abs() < 0.01);
+    assert!((outer.w - inner.w - 2.0 * GROUP_PAD).abs() < 0.01);
+}
+
+#[test]
+fn settling_respects_the_tightest_gap_on_each_side() {
+    let mut gaps = Separations::new(5);
+    gaps.push((0, 2, 25.0));
+    gaps.push((1, 2, 10.0));
+    gaps.push((2, 3, 15.0));
+    gaps.push((2, 4, 40.0));
+    let mut x = [0.0, 20.0, 35.0, 60.0, 80.0];
+    let space = gaps.space(2, &x).unwrap();
+    assert_eq!((space.lo, space.hi), (30.0, 40.0));
+    x[4] = 65.0;
+    assert!(gaps.space(2, &x).is_none());
+}
+
+#[test]
+fn a_cycle_keeps_every_variable_in_the_placement_order() {
+    let mut gaps = Separations::new(4);
+    gaps.push((0, 1, 10.0));
+    gaps.push((1, 0, 10.0));
+    gaps.push((1, 2, 10.0));
+    assert_eq!(gaps.order(), [3, 0, 1, 2]);
+}
