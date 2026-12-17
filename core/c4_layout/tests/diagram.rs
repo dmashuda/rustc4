@@ -193,13 +193,12 @@ fn quality(name: &str, view: &ComputedView, colors: &BTreeMap<String, String>) {
         lines.len(),
         times[2]
     );
-    // Per-view ceilings from the original examples. A reduction in one
+    // Per-view ceilings for the examples. A reduction in one
     // view must not hide a new crossing in a different one.
     let limit = match name {
-        "bigbank/apiApp" => 4,
-        "bigbank/ibsContainers" | "delivery/rows" => 2,
-        "shop/index" | "shop/production" | "bigbank/index" | "library/index" | "delivery/index"
-        | "delivery/current" => 1,
+        "bigbank/apiApp" => 3,
+        "delivery/rows" | "shop/index" | "shop/production" | "bigbank/index" | "library/index"
+        | "delivery/index" | "delivery/current" => 1,
         _ => 0,
     };
     assert!(crossings <= limit, "{name} exceeds {limit} crossing pairs: {pairs:?}");

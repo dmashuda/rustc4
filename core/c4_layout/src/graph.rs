@@ -19,7 +19,6 @@
 //!
 //! Everything is worked out as if lines ran top to bottom; other directions
 //! turn the result at the end.
-
 use crate::measure::Header;
 use c4_model::{Direction, Rank};
 
@@ -794,17 +793,36 @@ impl Graph {
         let mut value = vec![0.0; n];
         let mut best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
 
-        for sweep in 0..24 {
+        // Averages can leave a fan straddling a separate branch.
+        // Halfway through, try one down/up pass using the leftmost neighbour
+        // instead, then relax again. Only a strict improvement survives.
+        // Same-row links use temporary detours that may disappear when
+        // routed, so their crossing count is a poor guide for this pass.
+        const RESTART: usize = 12;
+        let between_rows = self.edges.iter().all(|e| !matches!(e.chain, Chain::Along(_)));
+        for sweep in 0..2 * RESTART {
             if best.0 == 0 {
                 break;
             }
+            if between_rows && sweep == RESTART {
+                // Give the incumbent the same local swaps it gets at the end.
+                self.ranks = best.1;
+                number(&self.ranks, &mut pos);
+                self.swap_neighbours(&up, &down, &mut pos);
+                best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
+            }
             let downward = sweep % 2 == 0;
+            let try_leftmost = between_rows && (RESTART..RESTART + 2).contains(&sweep);
             let neighbours = if downward { &up } else { &down };
             for step in 1..self.ranks.len() {
                 let r = if downward { step } else { self.ranks.len() - 1 - step };
-                // Each node moves towards the average on the row just done.
                 for &node in &self.ranks[r] {
-                    value[node] = neighbours[node].average(&pos, pos[node]);
+                    let adjacent = &neighbours[node];
+                    value[node] = if try_leftmost && adjacent.lines.len() > 1 && adjacent.anchors.is_empty() {
+                        adjacent.lines.iter().map(|&n| pos[n]).fold(f64::INFINITY, f64::min)
+                    } else {
+                        adjacent.average(&pos, pos[node])
+                    };
                 }
                 self.ranks[r] = self.arrange(&self.ranks[r], &value);
                 for (i, &node) in self.ranks[r].iter().enumerate() {
