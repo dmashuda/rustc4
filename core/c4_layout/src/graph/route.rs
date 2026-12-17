@@ -174,6 +174,12 @@ struct Draft {
     words: Option<(usize, Range<usize>)>,
 }
 
+impl Draft {
+    fn label_node(&self) -> Option<usize> {
+        self.words.as_ref().map(|w| w.0)
+    }
+}
+
 /// A shortcut and the label it would move. Only the winner changes
 /// the obstacles for subsequent lines.
 struct Candidate {
@@ -335,12 +341,20 @@ impl<'a> Router<'a> {
         self.penalty(at, p, q) + if near { super::RANK_SEP } else { 0.0 }
     }
 
-    /// Find a clear alternative only for obstructed spans, after the
-    /// first label placement. Keep the ports and the original draft if
-    /// there is no safe alternative.
-    fn avoid(&self, pts: &[Point], a: usize, b: usize, at: usize) -> Option<Vec<Point>> {
-        let first = pts.windows(2).position(|w| self.obstacles(a, b, None).any(|r| enters(w[0], w[1], r)))?;
-        let obstacles: Vec<_> = self.obstacles(a, b, None).collect();
+    /// Check each candidate against its own caption in place of the draft's.
+    fn obstacles_for(&self, d: &Draft, route: &Candidate) -> impl Iterator<Item = Bounds> + '_ {
+        self.obstacles(d.a, d.b, d.label_node()).chain(route.label.map(|p| p.reserved))
+    }
+
+    fn first_blocked(&self, d: &Draft, route: &Candidate) -> Option<usize> {
+        route.pts.windows(2).position(|w| self.obstacles_for(d, route).any(|r| enters(w[0], w[1], r)))
+    }
+
+    /// Repair obstructed spans without committing a provisional caption.
+    fn avoid(&self, at: usize, d: &Draft, route: &Candidate) -> Option<Vec<Point>> {
+        let pts = &route.pts;
+        let first = self.first_blocked(d, route)?;
+        let obstacles: Vec<_> = self.obstacles_for(d, route).collect();
         let blocked = |p, q| obstacles.iter().any(|&r| enters(p, q, r));
         let mut result = pts[..=first].to_vec();
         let mut i = first;
@@ -430,19 +444,88 @@ impl<'a> Router<'a> {
         self.best(at, d, offsets.filter_map(candidate))
     }
 
+    /// A label outside both ports forces a return along the row to
+    /// double back. Join the stubs instead, keeping parallel lanes intact.
+    fn return_path(&self, at: usize, d: &Draft, m: usize) -> Option<Candidate> {
+        let [start, p, .., q, end] = d.pts.as_slice() else { return None };
+        let node = &self.g.nodes[m];
+        let span = Interval { lo: start.0.min(end.0), hi: start.0.max(end.0) };
+        if self.along[d.input].1 != 1
+            || (span.lo..=span.hi).contains(&node.x)
+            || self.g.nodes[d.a].kind != Kind::Real
+            || self.g.nodes[d.b].kind != Kind::Real
+        {
+            return None;
+        }
+        let cuts = self.groups.iter().flat_map(|g| [g.border.left, g.border.right]);
+        let gaps = span.gaps(cuts);
+        let below = |y| ((start.0, y), (end.0, y));
+        // Try the stubs, one lane farther out, then the label's own row.
+        let options = [(*p, *q), below(p.1.max(q.1) + STUB), below(node.y)];
+        let routes = options.into_iter().filter_map(|(u, v)| {
+            let pts = vec![*start, u, v, *end];
+            if !self.shorter(at, &pts, &d.pts) {
+                return None;
+            }
+            let label = gaps.iter().find_map(|gap| self.beside(at, m, &pts, *gap, u.1, v.1))?;
+            Some(Candidate { pts, label: Some(label) })
+        });
+        self.best(at, d, routes).map(|mut route| {
+            route.pts = stroke::rounded(&route.pts, STUB / 2.0);
+            route
+        })
+    }
+
+    /// Keep a caption clear of the whole path, including the turns on
+    /// either side of the leg that carries it.
+    fn beside(&self, at: usize, m: usize, pts: &[Point], gap: Interval, y: f64, v: f64) -> Option<Placement> {
+        let node = &self.g.nodes[m];
+        if gap.width() < node.wr {
+            return None;
+        }
+        [(-1.0, y.min(v)), (1.0, y.max(v))].into_iter().find_map(|(side, height)| {
+            let label = Placement::horizontal(node, gap.middle(), height, side);
+            (self.fits(at, &[m], label.text)
+                && pts.windows(2).all(|w| !crosses(w[0], w[1], label.text.grown(TEXT_CLEARANCE))))
+            .then_some(label)
+        })
+    }
+
+    /// Require fewer bends and less distance, with no new line conflicts.
+    /// Check the connecting legs against later drafts' bends as well.
+    fn shorter(&self, at: usize, pts: &[Point], old: &[Point]) -> bool {
+        let length =
+            |line: &[Point]| line.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
+        pts.len() < old.len()
+            && length(pts) < length(old)
+            && pts.windows(2).all(|w| self.detour_cost(at, w[0], w[1]) == 0.0)
+            && self.clear_turns(at, pts)
+    }
+
+    fn clear_turns(&self, at: usize, pts: &[Point]) -> bool {
+        self.lines.iter().skip(at + 1).all(|line| {
+            // Two lines can share a port and its stub. All other
+            // corners count, even if a segment just touches one.
+            line.iter().enumerate().all(|(i, &(x, y))| {
+                if (i <= 1 && line.first() == pts.first())
+                    || (i + 2 >= line.len() && line.last() == pts.last())
+                {
+                    return true;
+                }
+                let turn = Bounds { left: x, right: x, top: y, bottom: y }.grown(CLEAR_BOX);
+                !pts.windows(2).any(|w| crosses(w[0], w[1], turn))
+            })
+        })
+    }
+
     /// Test each path against its proposed label in place of the placeholder.
     /// Keep the first clear route on ties. If none is clear, repair the draft
     /// along a row, or the preferred shortcut between rows.
     fn best(&self, at: usize, d: &Draft, routes: impl IntoIterator<Item = Candidate>) -> Option<Candidate> {
-        let own = d.words.as_ref().map(|w| w.0);
         let mut best = None;
         let mut cost = f64::INFINITY;
         for route in routes {
-            if route.pts.windows(2).any(|w| {
-                self.obstacles(d.a, d.b, own)
-                    .chain(route.label.iter().map(|p| p.reserved))
-                    .any(|r| enters(w[0], w[1], r))
-            }) {
+            if self.first_blocked(d, &route).is_some() {
                 if !d.flat {
                     best.get_or_insert(route);
                 }
@@ -452,8 +535,7 @@ impl<'a> Router<'a> {
             if !d.flat && cost.is_finite() && route.label.is_some_and(|p| p.text.right > self.span.hi) {
                 continue;
             }
-            let leg = |w: &[Point]| path::leg(w[0], w[1]) + self.penalty(at, w[0], w[1]);
-            let score = route.pts.windows(2).map(leg).sum::<f64>();
+            let score = path::cost(&route.pts, |p, q| self.penalty(at, p, q));
             // All lanes along a row have the same length.
             if d.flat
                 && let [a, b] = route.pts.as_slice()
@@ -503,23 +585,27 @@ impl<'a> Router<'a> {
         Some(Candidate { pts, label: Some(label) })
     }
 
-    fn choose(&self, at: usize, mut d: Draft) -> Candidate {
-        let own = d.words.as_ref().map(|w| w.0);
+    fn choose(&self, at: usize, d: &mut Draft) -> Candidate {
+        let own = d.label_node();
         let label = own.map(|m| Placement::right(&self.g.nodes[m], self.g.nodes[m].x));
         if d.flat {
-            return self.across(at, &d, own).unwrap_or(Candidate { pts: d.pts, label });
+            return self
+                .across(at, d, own)
+                .or_else(|| self.return_path(at, d, own?))
+                .unwrap_or_else(|| Candidate { pts: std::mem::take(&mut d.pts), label });
         }
-        let moving = own.and_then(|m| self.movable(at, &d, m));
+        let moving = own.and_then(|m| self.movable(at, d, m));
         if let Some((_, corners)) = &d.words {
             d.kept.extend(corners.clone());
             d.kept.sort_unstable();
         }
-        let fixed = Candidate { pts: self.straighten(&d, None), label };
+        let fixed = Candidate { pts: self.straighten(d, None), label };
         let (Some(free), Some(m), Some(original)) = (moving, own, label) else { return fixed };
         if free.pts == fixed.pts || !self.fits(at, &[m], original.reserved) {
             return free;
         }
-        self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
+        self.best(at, d, [free, fixed])
+            .unwrap_or_else(|| Candidate { pts: std::mem::take(&mut d.pts), label })
     }
 
     fn clear_obstacles(&self, edge: &Edge, labels: &[Bounds], blocked: impl Fn(Bounds) -> bool) -> bool {
@@ -754,53 +840,43 @@ impl<'a> Router<'a> {
         }
     }
 
-    /// A local repair can double back to the old label and run along its
-    /// edge. Try bypassing the placeholder altogether and put the words
-    /// beside a horizontal stretch of the bypass instead.
-    fn bypass(
-        &self,
-        at: usize,
-        a: usize,
-        b: usize,
-        m: usize,
-        old: &[Point],
-    ) -> Option<(Vec<Point>, Placement)> {
-        let [start, p, .., q, end] = old else { return None };
-        let obstacles: Vec<_> = self.obstacles(a, b, Some(m)).collect();
+    /// A repair around one obstacle can turn back on itself or hug
+    /// the original caption. Search once between the two stubs instead.
+    fn bypass(&self, at: usize, d: &Draft, old: &Candidate) -> Option<Candidate> {
+        let m = d.label_node();
+        let [start, p, .., q, end] = old.pts.as_slice() else { return None };
+        let crowded = old.label.is_some_and(|place| {
+            old.pts
+                .windows(2)
+                .any(|w| w[0].1 == w[1].1 && crosses(w[0], w[1], place.text.grown(TEXT_CLEARANCE)))
+        });
+        if !crowded && !path::doubles_back(&old.pts) {
+            return None;
+        }
+        let obstacles: Vec<_> = self.obstacles(d.a, d.b, m).collect();
         let via = path::detour(*p, *q, &obstacles, |p, q| self.detour_cost(at, p, q))?;
         let mut pts = vec![*start, *p];
         pts.extend(via);
         pts.extend([*q, *end]);
-        // Later lines are still drafts. Don't cut across one of their
-        // bends where a segment intersection test would miss a crossing.
-        for &(x, y) in self.lines[at + 1..].iter().flatten() {
-            let turn = Bounds { left: x, right: x, top: y, bottom: y }.grown(CLEAR_BOX);
-            if pts.windows(2).any(|w| crosses(w[0], w[1], turn)) {
+        if crowded {
+            let cost = |line: &[Point]| path::cost(line, |p, q| self.detour_cost(at, p, q));
+            if !self.clear_turns(at, &pts) || cost(&pts) >= cost(&old.pts) {
                 return None;
             }
-        }
-        let cost = |line: &[Point]| {
-            line.windows(2).map(|w| path::leg(w[0], w[1]) + self.detour_cost(at, w[0], w[1])).sum::<f64>()
-        };
-        if cost(&pts) >= cost(old) {
+        } else if path::doubles_back(&pts) || !self.shorter(at, &pts, &old.pts) {
             return None;
         }
-        let node = &self.g.nodes[m];
-        for w in pts.windows(2) {
-            let ((x, y), (u, v)) = (w[0], w[1]);
-            if y != v || (x - u).abs() < node.wr {
-                continue;
-            }
-            for side in [-1.0, 1.0] {
-                let label = Placement::horizontal(node, (x + u) / 2.0, y, side);
-                if self.fits(at, &[m], label.text)
-                    && pts.windows(2).all(|w| !crosses(w[0], w[1], label.text.grown(TEXT_CLEARANCE)))
-                {
-                    return Some((pts, label));
+        let label = match m {
+            None => None,
+            Some(m) => Some(pts.windows(2).find_map(|w| {
+                let ((x, y), (u, v)) = (w[0], w[1]);
+                if y != v {
+                    return None;
                 }
-            }
-        }
-        None
+                self.beside(at, m, &pts, Interval { lo: x.min(u), hi: x.max(u) }, y, v)
+            })?),
+        };
+        Some(Candidate { pts, label })
     }
 
     fn reserve(&mut self, m: usize, place: Placement) {
@@ -810,30 +886,25 @@ impl<'a> Router<'a> {
     }
 
     /// Commit the winning label before routing the next line.
-    fn settle(&mut self, at: usize, draft: Draft) -> (usize, Route) {
+    fn settle(&mut self, at: usize, mut draft: Draft) -> (usize, Route) {
         let Draft { input, a, b, flat, reversed, .. } = draft;
-        let own = draft.words.as_ref().map(|w| w.0);
-        let Candidate { mut pts, mut label } = self.choose(at, draft);
-        if let (Some(m), Some(place)) = (own, label) {
-            self.reserve(m, place);
-        }
-        if let Some(mut safe) = self.avoid(&pts, a, b, at) {
+        let mut route = self.choose(at, &mut draft);
+        if let Some(safe) = self.avoid(at, &draft, &route) {
+            route.pts = safe;
             if !flat
                 && self.g.nodes[a].kind == Kind::Real
                 && self.g.nodes[b].kind == Kind::Real
-                && let (Some(m), Some(place)) = (own, label)
-                && safe
-                    .windows(2)
-                    .any(|w| w[0].1 == w[1].1 && crosses(w[0], w[1], place.text.grown(TEXT_CLEARANCE)))
-                && let Some((shorter, new)) = self.bypass(at, a, b, m, &safe)
+                && let Some(better) = self.bypass(at, &draft, &route)
             {
-                self.reserve(m, new);
-                label = Some(new);
-                safe = shorter;
+                route = better;
             }
-            pts = stroke::rounded(&safe, STUB / 2.0);
+            route.pts = stroke::rounded(&route.pts, STUB / 2.0);
         } else if !flat {
-            pts = stroke::rounded(&pts, CORNER);
+            route.pts = stroke::rounded(&route.pts, CORNER);
+        }
+        let Candidate { mut pts, label } = route;
+        if let (Some(m), Some(place)) = (draft.label_node(), label) {
+            self.reserve(m, place);
         }
         let label = label.map(|p| self.g.turn.rect(p.text));
         let border = |i: usize| {

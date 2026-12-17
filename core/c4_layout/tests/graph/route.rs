@@ -71,7 +71,7 @@ fn between_rows(half_width: f64, other: Vec<Point>) -> Candidate {
     let m = g.add(Kind::Label, 0, LABEL_GAP, 40.0 + 2.0 * LABEL_GAP, 14.0);
     g.nodes[m].x = 35.0;
     g.nodes[m].y = 100.0;
-    let d = Draft {
+    let mut d = Draft {
         a,
         b,
         input: 0,
@@ -82,7 +82,7 @@ fn between_rows(half_width: f64, other: Vec<Point>) -> Candidate {
         words: Some((m, 2..4)),
     };
     let lines = vec![d.pts.clone(), other];
-    Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]).choose(0, d)
+    Router::new(&g, vec![], lines, vec![0.0; 3], vec![(0, 1)]).choose(0, &mut d)
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn a_blocked_middle_lane_leaves_the_first_clear_offset() {
     draft.words = None;
     let mut router = Router::new(&g, vec![], vec![], vec![0.0; 3], vec![(0, 1)]);
     router.boxes.push((Bounds { left: 90.0, right: 110.0, top: -4.0, bottom: 4.0 }, 3));
-    let route = router.choose(0, draft);
+    let route = router.choose(0, &mut draft);
     assert_eq!(route.pts, [(50.0, -APART), (150.0, -APART)]);
 }
 
@@ -461,4 +461,40 @@ fn a_cluster_uses_space_inward_from_either_corner() {
     let mut blocked = [-36.0, -36.0, -36.0].map(end);
     spread(&mut blocked, side, |_, dx| (dx.abs() <= APART).then_some(dx));
     assert_eq!(blocked.map(|e| e.x), [-36.0, -36.0, -24.0]);
+}
+
+#[test]
+fn a_return_moves_a_distant_caption_between_the_ports() {
+    let (mut g, mut d) = row();
+    let m = d.words.as_ref().unwrap().0;
+    g.nodes[m].x = -200.0;
+    d.pts = vec![(0.0, 30.0), (0.0, 44.0), (-200.0, 90.0), (200.0, 44.0), (200.0, 30.0)];
+    // Block the straight lanes between the boxes.
+    let wall = g.add(Kind::Real, 0, 20.0, 20.0, 60.0);
+    g.nodes[wall].x = 100.0;
+    let mut router = Router::new(&g, vec![], vec![d.pts.clone()], vec![0.0; 4], vec![(0, 1)]);
+    let (_, route) = router.settle(0, d);
+    assert!(route.points.iter().all(|p| (0.0..=200.0).contains(&p.0)));
+    let label = route.label.unwrap();
+    assert_eq!(label.x + label.w / 2.0, 100.0);
+    assert!(label.y >= 44.0 + TEXT_CLEARANCE);
+    assert!(router.boxes.iter().any(|(r, i)| *i == m && r.left == label.x));
+}
+
+#[test]
+fn a_repair_can_drop_a_hairpin_but_cannot_cut_across_another_line() {
+    let (mut g, mut d) = row();
+    d.words = None;
+    d.flat = false;
+    g.nodes[d.b].x = 0.0;
+    g.nodes[d.b].y = 200.0;
+    let old = Candidate {
+        pts: vec![(0.0, 30.0), (0.0, 44.0), (-140.0, 95.0), (-30.0, 105.0), (0.0, 156.0), (0.0, 170.0)],
+        label: None,
+    };
+    let mut router = Router::new(&g, vec![], vec![old.pts.clone()], vec![0.0; 3], vec![]);
+    let shorter = router.bypass(0, &d, &old).unwrap();
+    assert_eq!(shorter.pts, [(0.0, 30.0), (0.0, 44.0), (0.0, 156.0), (0.0, 170.0)]);
+    router.lines.push(vec![(-20.0, 100.0), (20.0, 100.0)]);
+    assert!(router.bypass(0, &d, &old).is_none());
 }
