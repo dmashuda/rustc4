@@ -329,6 +329,9 @@ impl Diagram {
 }
 
 impl Edge {
+    /// Stroke shared by the line and its markers.
+    pub const STROKE_WIDTH: f64 = 1.6;
+
     /// The point half way along the line, for something to be put on it.
     pub fn middle(&self) -> Point {
         let segments = self.path.len().saturating_sub(1) / 3;

@@ -19,6 +19,55 @@ use super::{
 /// Keep ports away from rounded box corners.
 const PORT_INSET: f64 = 18.0;
 
+#[derive(Clone, Copy)]
+struct End<'a> {
+    side: (usize, bool),
+    x: f64,
+    angle: f64,
+    at: usize,
+    back: bool,
+    edge: &'a Edge,
+    input: usize,
+}
+
+/// Adjacent tips closer than a stroked normal arrow form one cluster.
+/// Try to make room for the whole cluster, then just the next neighbor.
+/// Only accepted moves free space for the following ends.
+fn spread(fan: &mut [End<'_>], side: Interval, mut try_move: impl FnMut(End<'_>, f64) -> Option<f64>) {
+    let mut groups = fan.chunk_by_mut(|a, b| b.x - a.x < stroke::TIP_WIDTH).peekable();
+    let mut left = side.lo;
+    while let Some(group) = groups.next() {
+        let right = groups.peek().map_or(side.hi, |next| side.hi.min(next[0].x - APART));
+        let last = group.len() - 1;
+        // Measure from each corner in turn. The opposite end anchors
+        // the evenly spaced slots. Start outside and work inward.
+        for (sign, mut limit) in [(1.0, left), (-1.0, -right)] {
+            let anchor = sign * group[last].x;
+            for j in 0..last {
+                let end = group[j];
+                let x = sign * end.x;
+                let slot = anchor - (last - j) as f64 * APART;
+                let neighbor = sign * group[j + 1].x - APART;
+                let shift = slot.max(limit) - x;
+                let local = neighbor.max(limit) - x;
+                limit = x + APART;
+                if end.x < side.lo - 0.01 || end.x > side.hi + 0.01 || shift > -APART / 4.0 {
+                    continue;
+                }
+                let fallback = (shift < local && local < 0.0).then_some(local);
+                let dx = std::iter::once(shift)
+                    .chain(fallback)
+                    .find_map(|dx| try_move(end, sign * dx))
+                    .unwrap_or_default();
+                group[j].x += dx;
+                limit += sign * dx;
+            }
+            group.reverse();
+        }
+        left = left.max(group[last].x + APART);
+    }
+}
+
 /// A line leaves the box at `point`, straight through its stub, the edge
 /// of a taller row and any intervening titles. It arrives in reverse order.
 #[derive(Clone, Copy, Default)]
@@ -539,17 +588,6 @@ impl<'a> Router<'a> {
     /// The actual approaches can differ from the original placeholders.
     /// Keep each side in port order, breaking ties by the outgoing angle.
     fn distribute(&mut self, routes: &mut [Option<Route>], labels: &[Bounds]) {
-        #[derive(Clone, Copy)]
-        struct End<'a> {
-            side: (usize, bool),
-            x: f64,
-            angle: f64,
-            at: usize,
-            back: bool,
-            edge: &'a Edge,
-            input: usize,
-        }
-
         let mut fans = Vec::new();
         let visible = self.g.edges.iter().filter_map(|e| Some((e, e.input?)));
         for (i, (edge, input)) in visible.enumerate() {
@@ -581,37 +619,22 @@ impl<'a> Router<'a> {
         for fan in fans.chunk_by_mut(|a, b| a.side == b.side) {
             let n = &self.g.nodes[fan[0].side.0];
             let reach = (n.wl - PORT_INSET).max(0.0);
-            for j in 0..fan.len() {
-                let End { x: old, at, back, edge, input, .. } = fan[j];
-                if (old - n.x).abs() > reach + 0.01 {
-                    continue;
-                }
-                let left = if j == 0 { n.x - reach - APART } else { fan[j - 1].x };
-                let right = if j + 1 == fan.len() { n.x + reach + APART } else { fan[j + 1].x };
-                // Borrow only spare room on the uncrowded side.
-                let shift = if old - left < CLEAR_BOX && right - old > APART {
-                    (left + APART).min(right - APART) - old
-                } else if right - old < CLEAR_BOX && old - left > APART {
-                    (right - APART).max(left + APART) - old
-                } else {
-                    continue;
-                };
-                if shift.abs() < APART / 4.0 {
-                    continue;
-                }
-                let Some(route) = &mut routes[input] else { continue };
+            let side = Interval { lo: n.x - reach, hi: n.x + reach };
+            spread(fan, side, |end, shift| {
+                let End { at, back, edge, input, .. } = end;
+                let route = routes[input].as_mut()?;
                 let mut pts = self.lines[at].clone();
                 if back {
                     pts.reverse();
                 }
-                let Some(dx) = self.separate(at, edge, labels, &mut pts, shift) else { continue };
+                let dx = self.separate(at, edge, labels, &mut pts, shift)?;
                 if back {
                     pts.reverse();
                 }
                 route.points = self.drawing_points(&pts, edge.reversed);
                 self.lines[at] = pts;
-                fan[j].x += dx;
-            }
+                Some(dx)
+            });
         }
     }
 

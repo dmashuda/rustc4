@@ -433,6 +433,7 @@ fn legend(out: &mut String, legend: &Legend) {
 
 /// An edge's curve and end marks. `hit`: with something wide to point at.
 fn line(out: &mut String, edge: &Edge, hit: bool) {
+    let width = Edge::STROKE_WIDTH;
     let color = esc(&edge.color);
     if let Some(start) = edge.path.first() {
         let mut d = format!("M{} {}", n(start.x), n(start.y));
@@ -457,7 +458,7 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
         }
         let _ = write!(
             out,
-            r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.6"{}/>"#,
+            r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="{width}"{}/>"#,
             dash(edge.line)
         );
     }
@@ -466,7 +467,7 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
         if marker.radius > 0.0 {
             let _ = write!(
                 out,
-                r#"<circle cx="{}" cy="{}" r="{}" fill="{fill}" stroke="{color}" stroke-width="1.6"/>"#,
+                r#"<circle cx="{}" cy="{}" r="{}" fill="{fill}" stroke="{color}" stroke-width="{width}"/>"#,
                 n(marker.points[0].x),
                 n(marker.points[0].y),
                 n(marker.radius)
@@ -477,7 +478,7 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
             let tag = if marker.closed { "polygon" } else { "polyline" };
             let _ = write!(
                 out,
-                r#"<{tag} points="{}" fill="{fill}" stroke="{color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>"#,
+                r#"<{tag} points="{}" fill="{fill}" stroke="{color}" stroke-width="{width}" stroke-linejoin="round" stroke-linecap="round"/>"#,
                 points.join(" ")
             );
         }
