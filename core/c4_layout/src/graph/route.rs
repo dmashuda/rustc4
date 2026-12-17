@@ -346,19 +346,7 @@ impl<'a> Router<'a> {
                 _ => {}
             }
         }
-        let mut frame = Bounds {
-            left: f64::INFINITY,
-            right: f64::NEG_INFINITY,
-            top: f64::INFINITY,
-            bottom: f64::NEG_INFINITY,
-        };
-        let nodes = g.nodes.iter().filter(|n| n.kind == Kind::Real).map(|n| n.bounds());
-        for r in nodes.chain(g.clusters.iter().skip(1).map(|c| c.bounds())) {
-            frame.left = frame.left.min(r.left);
-            frame.right = frame.right.max(r.right);
-            frame.top = frame.top.min(r.top);
-            frame.bottom = frame.bottom.max(r.bottom);
-        }
+        let frame = g.frame();
         Router { g, boxes, groups, frame, lines, room, along }
     }
 

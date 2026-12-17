@@ -1,4 +1,5 @@
 use super::*;
+use crate::graph::quality::{crossing, samples, turns};
 use c4_model::{ComputedView, Direction};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -80,59 +81,6 @@ fn check_clearance(d: &Diagram) {
     }
 }
 
-/// Approximate the finished cubic strokes for comparative metrics. Clearance
-/// still uses recursive subdivision in check_clearance.
-fn samples(edge: &Edge) -> Vec<Point> {
-    let mut points = vec![edge.path[0]];
-    for p in edge.path.windows(4).step_by(3) {
-        for i in 1..=8 {
-            let t = i as f64 / 8.0;
-            let mix = |a: f64, b: f64| a + (b - a) * t;
-            let cubic = |a, b, c, d| {
-                let (ab, bc, cd) = (mix(a, b), mix(b, c), mix(c, d));
-                mix(mix(ab, bc), mix(bc, cd))
-            };
-            points.push(Point {
-                x: cubic(p[0].x, p[1].x, p[2].x, p[3].x),
-                y: cubic(p[0].y, p[1].y, p[2].y, p[3].y),
-            });
-        }
-    }
-    points.dedup();
-    points
-}
-
-fn side(a: Point, b: Point, p: Point) -> f64 {
-    (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
-}
-
-/// Opposite sides of the other segment. At a sample exactly on the
-/// segment, look past it to distinguish a crossing from a touch.
-fn straddles(path: &[Point], a: Point, b: Point) -> bool {
-    let before = side(a, b, path[0]);
-    let after = side(a, b, path[1]);
-    before * after < 0.0 || (after == 0.0 && path.len() > 2 && before * side(a, b, path[2]) < 0.0)
-}
-
-fn crossing(a: &[Point], b: &[Point]) -> bool {
-    a.windows(2).enumerate().any(|(i, p)| {
-        b.windows(2)
-            .enumerate()
-            .any(|(j, q)| straddles(&a[i..], q[0], q[1]) && straddles(&b[j..], p[0], p[1]))
-    })
-}
-
-/// Total change of heading in quarter turns, including rounded corners.
-fn turns(path: &[Point]) -> f64 {
-    path.windows(3)
-        .map(|p| {
-            let [a, b, c] = [p[0], p[1], p[2]];
-            let dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
-            side(a, b, c).abs().atan2(dot) / std::f64::consts::FRAC_PI_2
-        })
-        .sum()
-}
-
 #[test]
 fn quality_distinguishes_crossings_from_touches_and_turns_from_straights() {
     let line = samples(&edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 0.0), (8.0, 0.0)]));
@@ -197,8 +145,7 @@ fn quality(name: &str, view: &ComputedView, colors: &BTreeMap<String, String>) {
     // view must not hide a new crossing in a different one.
     let limit = match name {
         "bigbank/apiApp" => 3,
-        "delivery/rows" | "shop/index" | "shop/production" | "bigbank/index" | "library/index"
-        | "delivery/index" | "delivery/current" => 1,
+        "delivery/rows" | "shop/production" | "bigbank/index" | "delivery/index" | "delivery/current" => 1,
         _ => 0,
     };
     assert!(crossings <= limit, "{name} exceeds {limit} crossing pairs: {pairs:?}");
@@ -494,4 +441,27 @@ fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
         .collect();
     assert_eq!(row.len(), 3);
     assert!(row.iter().all(|y| *y == row[0]));
+}
+
+#[test]
+fn retry_only_for_crossings_and_keep_the_smaller_drawing() {
+    use crate::graph::quality::choose;
+    let source = include_str!("../../../examples/shop.c4");
+    let model = c4_model::load(&[c4_model::Source { name: "shop.c4".into(), text: source.into() }]).model;
+    let view = model.compute_view("index").unwrap();
+    let mut clear = crate::layout(&view, &model.colors);
+    clear.edges = vec![
+        edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 0.0), (8.0, 0.0)]),
+        edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 8.0), (8.0, 8.0)]),
+    ];
+    let lazy = std::iter::once(clear.clone()).chain(std::iter::once_with(|| panic!("unnecessary retry")));
+    assert_eq!(choose(lazy), clear);
+    let mut crossed = clear.clone();
+    crossed.edges = vec![
+        edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 8.0), (8.0, 8.0)]),
+        edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 0.0), (8.0, 0.0)]),
+    ];
+    assert_eq!(choose([crossed.clone(), clear.clone()].into_iter()), clear);
+    clear.width += 1.0;
+    assert_eq!(choose([crossed.clone(), clear].into_iter()), crossed);
 }

@@ -76,9 +76,55 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         lines.push((edge, words));
     }
 
-    // Where everything goes.
-    let (placed, lines_down, framed) = if sequence {
-        sequence::layout(&in_nodes, &in_edges, measure::frames(view))
+    let draw = |placed: graph::Output| {
+        // What is drawn there.
+        let depth_of = |mut i: usize| -> u32 {
+            let mut depth = 0;
+            while let Some(p) = in_nodes[i].parent {
+                depth += 1;
+                i = p;
+            }
+            depth
+        };
+        let nodes = view
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, node)| draw::node(node, placed.nodes[i], &sized[i], depth_of(i), colors))
+            .collect();
+        // Words go over a step's line, centered, as under a line going across.
+        let horizontal = sequence || view.direction.is_horizontal();
+        let edges = lines
+            .iter()
+            .zip(placed.edges)
+            .map(|((edge, words), route)| {
+                let color = theme::line_text(&edge.style.color, colors);
+                let labels = draw::edge_labels(words, route.label, horizontal, &color);
+                let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
+                let stroke = graph::stroke::finish(route.points, &edge.style, ink);
+                draw::edge(edge, stroke, labels, colors)
+            })
+            .collect();
+        Diagram {
+            id: view.id.clone(),
+            title: view.title.clone(),
+            description: view.description.clone(),
+            width: placed.width.ceil(),
+            height: placed.height.ceil(),
+            font_family: FONT_FAMILY.to_string(),
+            nodes,
+            edges,
+            lifelines: Vec::new(),
+            frames: Vec::new(),
+            legend: None,
+        }
+    };
+    let mut diagram = if sequence {
+        let (placed, lines_down, framed) = sequence::layout(&in_nodes, &in_edges, measure::frames(view));
+        let mut d = draw(placed);
+        d.lifelines = draw::lifelines(view, &lines_down);
+        d.frames = draw::frames(framed);
+        d
     } else {
         let ranks: Vec<graph::InRank> = view
             .ranks
@@ -88,57 +134,14 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
                 nodes: r.nodes.iter().filter_map(|id| index.get(id.as_str()).copied()).collect(),
             })
             .collect();
-        (
-            graph::layout_spaced(&in_nodes, &in_edges, view.direction, view.rank_gap, view.node_gap, &ranks),
-            Vec::new(),
-            Vec::new(),
-        )
+        let layouts =
+            graph::layouts(&in_nodes, &in_edges, view.direction, view.rank_gap, view.node_gap, &ranks);
+        graph::quality::choose(layouts.map(|placed| {
+            let mut d = draw(placed);
+            graph::labels::associate(&mut d, &in_nodes);
+            d
+        }))
     };
-
-    // What is drawn there.
-    let depth_of = |mut i: usize| -> u32 {
-        let mut depth = 0;
-        while let Some(p) = in_nodes[i].parent {
-            depth += 1;
-            i = p;
-        }
-        depth
-    };
-    let nodes = view
-        .nodes
-        .iter()
-        .enumerate()
-        .map(|(i, node)| draw::node(node, placed.nodes[i], &sized[i], depth_of(i), colors))
-        .collect();
-    // Words go over a step's line, centered, as under a line going across.
-    let horizontal = sequence || view.direction.is_horizontal();
-    let edges = lines
-        .iter()
-        .zip(placed.edges)
-        .map(|((edge, words), route)| {
-            let color = theme::line_text(&edge.style.color, colors);
-            let labels = draw::edge_labels(words, route.label, horizontal, &color);
-            let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
-            let stroke = graph::stroke::finish(route.points, &edge.style, ink);
-            draw::edge(edge, stroke, labels, colors)
-        })
-        .collect();
-    let mut diagram = Diagram {
-        id: view.id.clone(),
-        title: view.title.clone(),
-        description: view.description.clone(),
-        width: placed.width.ceil(),
-        height: placed.height.ceil(),
-        font_family: FONT_FAMILY.to_string(),
-        nodes,
-        edges,
-        lifelines: draw::lifelines(view, &lines_down),
-        frames: draw::frames(framed),
-        legend: None,
-    };
-    if !sequence {
-        graph::labels::associate(&mut diagram, &in_nodes);
-    }
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)
     {
