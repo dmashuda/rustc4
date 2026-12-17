@@ -128,6 +128,19 @@ jobs:
             bazel-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}-
             bazel-v1-
 
+      # What CI downloaded (.github/workflows/ci.yml): the toolchains and
+      # the sources they are built from, by checksum, so a release does
+      # not depend on every one of their hosts answering.
+      - name: Restore what CI downloaded
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/bazel-ci-repo
+            !~/.cache/bazel-ci-repo/contents
+          key: bazel-repo-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            bazel-repo-v1-
+
       # The image says where it came from, which is also what puts it
       # beside this repository on GitHub. `tarball` is each architecture's
       # image as `docker load` takes it, for the job that tries it.
