@@ -11,7 +11,7 @@ pub(super) fn enters(p: Point, q: Point, rect: Bounds) -> bool {
 }
 
 /// A proper intersection. Shared ports and tangencies do not count.
-fn intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
+pub(super) fn intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
     let opposite = |p: Point, q: Point, r: Point, s: Point| {
         let side = |v: Point| (q.0 - p.0) * (v.1 - p.1) - (q.1 - p.1) * (v.0 - p.0);
         side(r) * side(s) < 0.0
@@ -60,7 +60,7 @@ pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
 #[derive(Default)]
 pub(super) struct Proximity {
     parallel: f64,
-    crossings: usize,
+    pub(super) crossings: usize,
     worst: f64,
 }
 
