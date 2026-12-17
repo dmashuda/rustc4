@@ -48,15 +48,6 @@ crate.spec(
     version = "0.45",
 )
 
-# resvg draws each icon on a canvas of its own as large as the picture.
-# The patch says what it does instead; drop it when resvg does the same.
-crate.annotation(
-    crate = "resvg",
-    patch_args = ["-p1"],
-    patches = ["//bazel:resvg_image.patch"],
-    repositories = ["crates"],
-)
-
 # Writes the PNG a band of rows at a time (//cli only). resvg's own png is
 # older and can only be given the whole picture at once.
 crate.spec(

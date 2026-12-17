@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use c4_model::Source;
 use c4_review::{Change, Review};
 
+use crate::fresh::Fresh;
 use crate::site;
 
 /// The review of the model at these paths: beside the first of them.
@@ -156,39 +157,6 @@ impl Lock {
 impl Drop for Lock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
-    }
-}
-
-/// What a file is to hold next, written beside it under a name of this
-/// process's own and then put in its place: whole or not at all, so that
-/// a reader never finds half of it. One that is not put there is taken
-/// away again.
-struct Fresh {
-    written: PathBuf,
-    file: PathBuf,
-}
-
-impl Fresh {
-    fn write(file: &Path, holds: &[u8]) -> Result<Fresh, String> {
-        let written = file.with_extension(format!("json.{}.tmp", std::process::id()));
-        let fresh = Fresh { written, file: file.to_path_buf() };
-        std::fs::write(&fresh.written, holds).map_err(|e| fresh.wrong(&e))?;
-        Ok(fresh)
-    }
-
-    fn place(self) -> Result<(), String> {
-        std::fs::rename(&self.written, &self.file).map_err(|e| self.wrong(&e))
-    }
-
-    fn wrong(&self, e: &std::io::Error) -> String {
-        format!("{}: {e}", self.file.display())
-    }
-}
-
-impl Drop for Fresh {
-    fn drop(&mut self) {
-        // Not there any more if it was put in the file's place.
-        let _ = std::fs::remove_file(&self.written);
     }
 }
 

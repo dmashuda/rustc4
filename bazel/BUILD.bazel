@@ -1,9 +1,6 @@
 # Here so the //bazel:*.MODULE.bazel labels in MODULE.bazel resolve, and for
 # the platforms built for from another.
 
-# What a crate is changed by before it is built (//bazel:crates.MODULE.bazel).
-exports_files(["resvg_image.patch"])
-
 # Windows, from Linux or macOS:
 #   bazel build --platforms=//bazel:windows_x86_64 //cli
 # Rust's x86_64-pc-windows-gnullvm, linked by the LLVM toolchain

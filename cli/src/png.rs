@@ -4,6 +4,7 @@
 //! A large picture is drawn and written a band of rows at a time. A diagram
 //! of a few hundred boxes is tens of thousands of pixels each way: all of
 //! it at once is gigabytes, a band of it the same however large the diagram.
+//! Nor is the PNG held: each band goes to where it is written.
 
 use std::io::Write;
 
@@ -24,7 +25,13 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new() -> Renderer {
-        let mut options = usvg::Options::default();
+        // resvg draws a picture inside the picture, as a box's icon is, on a
+        // canvas of its own as large as the one it is given, and lays all
+        // of that over it: each icon costs what the whole diagram does.
+        // What is set apart like this is given a canvas of its own size
+        // first. Only here: the SVG that is exported says nothing of it.
+        let apart = "image { isolation: isolate; }";
+        let mut options = usvg::Options { style_sheet: Some(apart.into()), ..Default::default() };
         let fonts = options.fontdb_mut();
         fonts.load_system_fonts();
         // What "sans-serif" means if none of the named fonts is installed.
@@ -39,13 +46,20 @@ impl Renderer {
         Renderer { options }
     }
 
-    pub fn render(&self, svg: &str, scale: f32) -> Result<Vec<u8>, String> {
-        self.render_in_bands(svg, scale, BAND_BYTES)
+    /// Writes the picture as a PNG, as it is drawn.
+    pub fn render(&self, svg: &str, scale: f32, png: &mut dyn Write) -> Result<(), String> {
+        self.render_in_bands(svg, scale, BAND_BYTES, png)
     }
 
     /// The picture, never holding more of its pixels than `band_bytes`
     /// (or one row, if that is more).
-    fn render_in_bands(&self, svg: &str, scale: f32, band_bytes: usize) -> Result<Vec<u8>, String> {
+    fn render_in_bands(
+        &self,
+        svg: &str,
+        scale: f32,
+        band_bytes: usize,
+        png: &mut dyn Write,
+    ) -> Result<(), String> {
         let tree =
             usvg::Tree::from_str(svg, &self.options).map_err(|e| format!("could not read the SVG: {e}"))?;
         let size = tree.size();
@@ -58,8 +72,7 @@ impl Renderer {
         let rows = (band_bytes / (w as usize * 4)).clamp(1, h as usize) as u32;
         let mut band = tiny_skia::Pixmap::new(w, rows).ok_or_else(too_large)?;
 
-        let mut png = Vec::new();
-        let mut encoder = png::Encoder::new(&mut png, w, h);
+        let mut encoder = png::Encoder::new(png, w, h);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
@@ -76,8 +89,7 @@ impl Renderer {
             writer.write_all(pixels).map_err(|e| e.to_string())?;
         }
         writer.finish().map_err(|e| e.to_string())?;
-        file.finish().map_err(|e| e.to_string())?;
-        Ok(png)
+        file.finish().map_err(|e| e.to_string())
     }
 }
 
