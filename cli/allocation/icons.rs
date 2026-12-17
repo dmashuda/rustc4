@@ -45,14 +45,13 @@ static COUNTING: Counting = Counting;
 
 const ICONS: usize = 40;
 
-/// A model of boxes with an icon each, in a directory of its own.
+/// A model of boxes with an icon each, in a directory of its own: a new
+/// one, where Bazel gives each run of a test a place that is its alone.
+/// Nothing is cleared away to make room for it, anywhere.
 fn model() -> std::path::PathBuf {
-    let dir = std::path::PathBuf::from(
-        std::env::var("TEST_TMPDIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string()),
-    )
-    .join("icons");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let root = std::env::var_os("TEST_TMPDIR").expect("run this test through Bazel");
+    let dir = std::path::PathBuf::from(root).join("icons");
+    std::fs::create_dir(&dir).unwrap();
     let boxes: String = (0..ICONS).map(|i| format!("  b{i} = part 'Part {i}'\n")).collect();
     let source = format!(
         "specification {{ element part {{ style {{ icon ./dot.svg }} }} }}\n\
