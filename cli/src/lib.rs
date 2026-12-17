@@ -404,8 +404,8 @@ fn export_view(
 /// beside the file, which has it once all of it is there. A picture that
 /// could not be drawn leaves no half of one, and what was there before.
 fn write_png(renderer: &png::Renderer, svg: &str, scale: f32, path: &Path) -> Result<(), String> {
-    let fresh = fresh::Fresh::beside(path);
-    let mut file = std::io::BufWriter::new(fresh.create()?);
+    let (fresh, file) = fresh::Fresh::create(path)?;
+    let mut file = std::io::BufWriter::new(file);
     renderer.render(svg, scale, &mut file).map_err(|e| fresh.wrong(&e))?;
     file.flush().map_err(|e| fresh.wrong(&e))?;
     drop(file);

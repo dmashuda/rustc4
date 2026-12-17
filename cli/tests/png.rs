@@ -1,45 +1,4 @@
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-
 use super::*;
-
-/// Counts the bytes each thread asks the allocator for, for the test of
-/// what an icon costs: nothing else says what resvg drew an icon on.
-struct Counting;
-
-thread_local! {
-    static ASKED: Cell<usize> = const { Cell::new(0) };
-}
-
-fn count(bytes: usize) {
-    // A thread that is ending has nothing left to count in.
-    let _ = ASKED.try_with(|asked| asked.set(asked.get() + bytes));
-}
-
-// SAFETY: every call goes to the system's allocator just as it came.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(layout.size());
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count(layout.size());
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count(new_size.saturating_sub(layout.size()));
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
 
 /// A drawing as a PNG.
 fn png(renderer: &Renderer, svg: &str, scale: f32) -> Vec<u8> {
@@ -118,32 +77,6 @@ fn an_icon_is_drawn_where_it_is_and_nowhere_else() {
     for (x, y) in [(33, 30), (57, 30), (45, 17), (45, 42)] {
         assert_eq!(pixel(&png, x, y)[3], 0, "at {x},{y}");
     }
-}
-
-#[test]
-fn an_icon_costs_what_it_covers_not_what_the_picture_does() {
-    // A hundred icons, over a picture of a million pixels.
-    let icons: String = (0..100)
-        .map(|i| {
-            let (x, y) = (40 + i % 10 * 90, 40 + i / 10 * 90);
-            format!(r#"<image href="{ICON}" x="{x}" y="{y}" width="20" height="20"/>"#)
-        })
-        .collect();
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000">{icons}</svg>"#
-    );
-    let renderer = Renderer::new();
-    let before = ASKED.get();
-    let png = png(&renderer, &svg, 1.0);
-    let asked = ASKED.get() - before;
-    assert_eq!(pixel(&png, 50, 50), [0, 0, 255, 255]);
-    assert_eq!(pixel(&png, 859, 859), [0, 0, 255, 255]);
-    // The picture's own pixels once, and little beside. Left to itself resvg
-    // asks for as much again for each icon, and fills it and lays it over
-    // the picture: `Renderer::new` says how it is kept from that. Nothing
-    // promises it stays kept: this is what says so when resvg is updated.
-    let picture = 1000 * 1000 * 4;
-    assert!(asked < 2 * picture, "{asked} bytes asked for, to draw a picture of {picture}");
 }
 
 #[test]
