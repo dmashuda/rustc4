@@ -428,9 +428,37 @@ fn a_group_header_shares_space_between_the_icon_title_and_navigation() {
 }
 
 #[test]
+fn a_caption_follows_the_visible_line_after_clipping_at_a_group() {
+    let source = "specification { element block }
+        model {
+          a = block 'a'
+          b = block 'b'
+          g = block 'Enterprise Platform Management System' {
+            n0 = block 'n0'
+            n1 = block 'n1'
+            n2 = block 'n2'
+          }
+          a -> g 'publishes all messages'
+        }
+        views { view index { include *, g.*; rank same { a,b,g.n0 }
+            autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "clip.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let d = crate::layout(&ws.model.compute_view("index").unwrap(), &ws.model.colors);
+    check_clearance(&d);
+    let group = d.nodes.iter().find(|n| n.id == "g").unwrap();
+    let owner = &d.edges[0];
+    let label = &owner.labels[0];
+    let [l, t, r, b] = label.ink(crate::text::width(&label.text, label.size, label.bold));
+    assert!(r < group.x);
+    assert!(crate::graph::stroke::path_hits(&owner.path, [l - 11.0, t - 11.0, r + 11.0, b + 11.0]));
+}
+
+#[test]
 fn crowded_labels_read_with_their_own_arrow() {
     for (source, view, id) in [
         (include_str!("../../../examples/bigbank.c4"), "index", "customer->bigbank.supportStaff"),
+        (include_str!("../../../examples/bigbank.c4"), "support", "customer->bigbank.supportStaff"),
         (include_str!("../../../examples/shop.c4"), "checkout", "shop.api.orders->shop.db#6.1"),
     ] {
         let model =
