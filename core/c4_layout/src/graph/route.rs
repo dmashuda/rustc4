@@ -29,6 +29,80 @@ struct Port {
     through: Option<f64>,
 }
 
+/// A straight stub followed by a diagonal up to the first bend. Both
+/// stretches may contain additional controls for rounding.
+#[derive(Clone, Copy)]
+struct Approach {
+    start: Point,
+    p: Point,
+    b: Point,
+    stub: usize,
+    end: usize,
+}
+
+impl Approach {
+    fn new(line: &[Point]) -> Option<Self> {
+        let start = *line.first()?;
+        let stub = line.iter().position(|pt| pt.0 != start.0)?.checked_sub(1)?;
+        let p = line[stub];
+        let q = line[stub + 1];
+        if (p.1 - start.1) * (q.1 - p.1) <= 0.0 {
+            return None;
+        }
+        let slope = (q.0 - p.0) / (q.1 - p.1);
+        let end = stub
+            + line[stub + 1..]
+                .iter()
+                .take_while(|&&(x, y)| (p.0 + slope * (y - p.1) - x).abs() < 0.01)
+                .count();
+        let b = line[end];
+        (end < line.len() - 1 && (b.1 - p.1).abs() > STUB).then_some(Self { start, p, b, stub, end })
+    }
+
+    fn move_by(self, line: &mut [Point], shift: f64) {
+        for pt in &mut line[..=self.stub] {
+            pt.0 += shift;
+        }
+        for pt in &mut line[self.stub + 1..self.end] {
+            pt.0 += shift * (self.b.1 - pt.1) / (self.b.1 - self.p.1);
+        }
+    }
+
+    /// The old and new diagonals bound a triangle. Compare its two
+    /// sides at the point's height, including for upward routes.
+    fn swept(self, x: f64, (u, v): Point) -> bool {
+        let Self { p, b, .. } = self;
+        let t = (v - p.1) / (b.1 - p.1);
+        if !(0.0..1.0).contains(&t) {
+            return false;
+        }
+        let left = (1.0 - t) * p.0.min(x) + t * b.0;
+        let right = (1.0 - t) * p.0.max(x) + t * b.0;
+        left < u && u < right
+    }
+
+    /// A better attachment must not worsen a crossing, add a parallel
+    /// run, or sweep over another line's bend. Separation also requires
+    /// the new diagonal to have no crossings at all.
+    fn gain(self, x: f64, other: &[Point], old: &path::Proximity, separating: bool) -> Option<f64> {
+        let new = path::proximity((x, self.p.1), self.b, other, true);
+        if (separating && new.crossings != 0) || other.iter().any(|&pt| self.swept(x, pt)) {
+            return None;
+        }
+        old.gain(new)
+    }
+
+    fn blocked(self, x: f64, r: Bounds) -> bool {
+        let Self { p, b, start, .. } = self;
+        let a = (x, p.1);
+        enters((x, start.1), a, r)
+            || enters(a, b, r)
+            || enters(p, b, r)
+            || enters(p, a, r)
+            || self.swept(x, ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0))
+    }
+}
+
 struct Ports {
     /// The two ends of each graph edge.
     ends: Vec<[Port; 2]>,
@@ -399,6 +473,14 @@ impl<'a> Router<'a> {
         self.best(at, &d, [free, fixed]).unwrap_or(Candidate { pts: d.pts, label })
     }
 
+    fn clear_obstacles(&self, edge: &Edge, labels: &[Bounds], blocked: impl Fn(Bounds) -> bool) -> bool {
+        // Some labels reserve only their text, others already include
+        // padding. Measure clearance from the actual text in both cases.
+        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
+        !self.obstacles(edge.from, edge.to, None).any(&blocked)
+            && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
+    }
+
     /// Keep the entire swept lane free so adjacent ports cannot trade places.
     fn clear_lane(
         &self,
@@ -408,11 +490,7 @@ impl<'a> Router<'a> {
         lane: Bounds,
         blocked: impl Fn(Bounds) -> bool,
     ) -> bool {
-        // Some labels reserve only their text, others already include
-        // padding. Measure clearance from the actual text in both cases.
-        let mut words = labels.iter().copied().chain(self.groups.iter().map(|group| group.text));
-        !self.obstacles(edge.from, edge.to, None).any(&blocked)
-            && !words.any(|r| blocked(r.grown(TEXT_CLEARANCE)))
+        self.clear_obstacles(edge, labels, blocked)
             && !self
                 .lines
                 .iter()
@@ -420,19 +498,129 @@ impl<'a> Router<'a> {
                 .any(|(i, line)| i != at && line.windows(2).any(|w| crosses(w[0], w[1], lane)))
     }
 
+    /// Try the full spacing first. If room is tight a partial move can
+    /// still distinguish the tips. Keep the rest of the route fixed.
+    fn separate(
+        &self,
+        at: usize,
+        edge: &Edge,
+        labels: &[Bounds],
+        line: &mut [Point],
+        shift: f64,
+    ) -> Option<f64> {
+        let approach = Approach::new(line)?;
+        let dx = [shift, shift * 0.75, shift * 0.5].into_iter().find(|&dx| {
+            let x = approach.start.0 + dx;
+            if !self.clear_obstacles(edge, labels, |r| approach.blocked(x, r)) {
+                return false;
+            }
+            // Two stubs can start together. Leave the old side open, but
+            // keep the swept strip and the space ahead of the new stub free.
+            let (start, p) = (approach.start, approach.p);
+            let limit = x + dx.signum() * CLEAR_BOX;
+            let lane = Bounds {
+                left: start.0.min(limit),
+                right: start.0.max(limit),
+                top: start.1.min(p.1),
+                bottom: start.1.max(p.1),
+            };
+            self.lines.iter().enumerate().all(|(j, other)| {
+                j == at
+                    || (!other.windows(2).any(|w| enters(w[0], w[1], lane))
+                        && approach
+                            .gain(x, other, &path::proximity(p, approach.b, other, true), true)
+                            .is_some())
+            })
+        })?;
+        approach.move_by(line, dx);
+        Some(dx)
+    }
+
+    /// The actual approaches can differ from the original placeholders.
+    /// Keep each side in port order, breaking ties by the outgoing angle.
+    fn distribute(&mut self, routes: &mut [Option<Route>], labels: &[Bounds]) {
+        #[derive(Clone, Copy)]
+        struct End<'a> {
+            side: (usize, bool),
+            x: f64,
+            angle: f64,
+            at: usize,
+            back: bool,
+            edge: &'a Edge,
+            input: usize,
+        }
+
+        let mut fans = Vec::new();
+        let visible = self.g.edges.iter().filter_map(|e| Some((e, e.input?)));
+        for (i, (edge, input)) in visible.enumerate() {
+            let line = &self.lines[i];
+            if line.len() < 2 {
+                continue;
+            }
+            for (node, back) in [(edge.from, false), (edge.to, true)] {
+                let n = &self.g.nodes[node];
+                if n.kind != Kind::Real {
+                    continue;
+                }
+                let end = if back { line.len() - 1 } else { 0 };
+                let at = |k| line[end.abs_diff(k)];
+                let (x, y) = at(0);
+                // Angled ends occupy space too. Approach::new decides
+                // whether the endpoint itself can move.
+                if (y - n.y).abs() < n.h / 2.0 - 0.01 {
+                    continue;
+                }
+                let angle = (1..line.len()).find(|&k| at(k).0 != x).map_or(0.0, |k| {
+                    let q = at(k);
+                    (q.0 - x).atan2((q.1 - at(k - 1).1).abs())
+                });
+                fans.push(End { side: (node, y > n.y), x, angle, at: i, back, edge, input });
+            }
+        }
+        fans.sort_by(|a, b| a.side.cmp(&b.side).then(a.x.total_cmp(&b.x)).then(a.angle.total_cmp(&b.angle)));
+        for fan in fans.chunk_by_mut(|a, b| a.side == b.side) {
+            let n = &self.g.nodes[fan[0].side.0];
+            let reach = (n.wl - PORT_INSET).max(0.0);
+            for j in 0..fan.len() {
+                let End { x: old, at, back, edge, input, .. } = fan[j];
+                if (old - n.x).abs() > reach + 0.01 {
+                    continue;
+                }
+                let left = if j == 0 { n.x - reach - APART } else { fan[j - 1].x };
+                let right = if j + 1 == fan.len() { n.x + reach + APART } else { fan[j + 1].x };
+                // Borrow only spare room on the uncrowded side.
+                let shift = if old - left < CLEAR_BOX && right - old > APART {
+                    (left + APART).min(right - APART) - old
+                } else if right - old < CLEAR_BOX && old - left > APART {
+                    (right - APART).max(left + APART) - old
+                } else {
+                    continue;
+                };
+                if shift.abs() < APART / 4.0 {
+                    continue;
+                }
+                let Some(route) = &mut routes[input] else { continue };
+                let mut pts = self.lines[at].clone();
+                if back {
+                    pts.reverse();
+                }
+                let Some(dx) = self.separate(at, edge, labels, &mut pts, shift) else { continue };
+                if back {
+                    pts.reverse();
+                }
+                route.points = self.drawing_points(&pts, edge.reversed);
+                self.lines[at] = pts;
+                fan[j].x += dx;
+            }
+        }
+    }
+
     /// Slide a port along its box, keeping its stub and the next bend.
     /// Only the first diagonal and its collinear controls may change.
     fn slide(&self, at: usize, edge: &Edge, labels: &[Bounds], line: &mut [Point], node: usize) {
-        let [start, p, q, ..] = line else { return };
-        if start.0 != p.0 || p.0 == q.0 || (p.1 - start.1) * (q.1 - p.1) <= 0.0 {
-            return;
-        }
-        let (start, p, q) = (*start, *p, *q);
-        let slope = (q.0 - p.0) / (q.1 - p.1);
-        let end =
-            line[2..].iter().take_while(|&&(x, y)| (p.0 + slope * (y - p.1) - x).abs() < 0.01).count() + 1;
-        let b = line[end];
-        if end >= line.len() - 1 || (b.0 - p.0).abs() < STUB || (b.1 - p.1).abs() <= STUB {
+        let Some(approach) = Approach::new(line) else { return };
+        let Approach { start, p, b, stub, .. } = approach;
+        if stub != 1 || (b.0 - p.0).abs() < STUB {
             return;
         }
         let others = || self.lines.iter().enumerate().filter_map(|(i, l)| (i != at).then_some(l));
@@ -458,12 +646,10 @@ impl<'a> Router<'a> {
                 break;
             }
             let x = p.0 + dx * step;
-            let a = (x, p.1);
             // Never trade a better crossing for crowding another line.
-            let gain = others().zip(&original).try_fold(0.0, |sum, (l, old)| {
-                let new = path::proximity(a, b, l, true);
-                old.gain(new).map(|gain| sum + gain)
-            });
+            let gain = others()
+                .zip(&original)
+                .try_fold(0.0, |sum, (l, old)| approach.gain(x, l, old, false).map(|gain| sum + gain));
             let Some(gain) = gain else { continue };
             if gain <= best {
                 continue;
@@ -475,37 +661,15 @@ impl<'a> Router<'a> {
                 bottom: p.1.max(start.1),
             }
             .grown(CLEAR_BOX);
-            // The old and new diagonals bound a triangle. At each height
-            // compare the two x coordinates, including for upward routes.
-            let swept = |(u, v): Point| {
-                let t = (v - p.1) / (b.1 - p.1);
-                if !(0.0..1.0).contains(&t) {
-                    return false;
-                }
-                let left = (1.0 - t) * p.0.min(x) + t * b.0;
-                let right = (1.0 - t) * p.0.max(x) + t * b.0;
-                left < u && u < right
-            };
-            // A box can be entirely inside the triangle without touching
-            // any edge. A bend there can also change sides of the line.
-            let blocked = |r: Bounds| {
-                enters((x, start.1), a, r)
-                    || enters(a, b, r)
-                    || enters(p, b, r)
-                    || enters(p, a, r)
-                    || swept(((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0))
-            };
-            if !self.clear_lane(at, edge, labels, lane, blocked) || others().flatten().copied().any(swept) {
+            let blocked = |r| approach.blocked(x, r);
+            if !self.clear_lane(at, edge, labels, lane, blocked) {
                 continue;
             }
             best = gain;
             shift = x - p.0;
         }
         if shift != 0.0 {
-            line[0].0 += shift;
-            for pt in &mut line[1..end] {
-                pt.0 += shift * (b.1 - pt.1) / (b.1 - p.1);
-            }
+            approach.move_by(line, shift);
         }
     }
 
@@ -718,6 +882,7 @@ impl Graph {
                 router.align(at, edge, route, &labels);
             }
         }
+        router.distribute(&mut routes, &labels);
         fit(rects, routes)
     }
 

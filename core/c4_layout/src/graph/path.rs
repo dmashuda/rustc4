@@ -60,7 +60,7 @@ pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
 #[derive(Default)]
 pub(super) struct Proximity {
     parallel: f64,
-    crossings: usize,
+    pub(super) crossings: usize,
     worst: f64,
 }
 
