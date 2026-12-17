@@ -9,8 +9,8 @@ use c4_model::Direction;
 use super::build::{Inputs, Placed};
 use super::geometry::crosses;
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, FAN_GAP, GROUP_PAD_TITLE, Graph, InEdge, Kind, LABEL_GAP,
-    LOOP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, InEdge, Kind,
+    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB,
 };
 use super::{
     Interval,
@@ -57,12 +57,19 @@ enum Side {
     Bottom,
 }
 
-/// Where each line is among others it shares something with, and how
-/// many there are: worked out once, for every line.
-struct LineOrder {
-    /// For each edge, its start and its end among the lines on that side
-    /// of that box, by where each goes next.
-    ends: Vec<[(usize, usize); 2]>,
+/// A line leaves the box at `point`, straight through its stub, the edge
+/// of a taller row and any intervening titles. It arrives in reverse order.
+#[derive(Clone, Copy, Default)]
+struct Port {
+    point: Point,
+    stub: Option<f64>,
+    row: Option<f64>,
+    through: Option<f64>,
+}
+
+struct Ports {
+    /// The two ends of each graph edge.
+    ends: Vec<[Port; 2]>,
     /// For each input edge along a row, among those between the same two
     /// boxes, either way.
     along: Vec<(usize, usize)>,
@@ -489,15 +496,15 @@ impl Graph {
         }
         // First every line through its placeholders, then each in turn as
         // straight as the others leave room for.
-        let order = self.line_order(count);
+        let ports = self.ports(count, bands, turn);
         let drafts: Vec<Draft> = self
             .edges
             .iter()
-            .enumerate()
-            .filter_map(|(at, e)| Some(self.draft(at, e.input?, bands, turn, &order)))
+            .zip(ports.ends)
+            .filter_map(|(edge, ends)| Some(self.draft(edge, edge.input?, bands, ends)))
             .collect();
         let lines = drafts.iter().map(|d| d.pts.clone()).collect();
-        let mut router = Router::new(self, turn, lines, room, order.along);
+        let mut router = Router::new(self, turn, lines, room, ports.along);
         let mut routes: Vec<Option<Route>> = (0..count).map(|_| None).collect();
         for (at, draft) in drafts.into_iter().enumerate() {
             let (input, route) = router.settle(at, draft);
@@ -507,68 +514,22 @@ impl Graph {
     }
 
     /// A line through each of its placeholders.
-    fn draft(&self, at: usize, input: usize, bands: &[(f64, f64)], turn: Turn, order: &LineOrder) -> Draft {
-        let edge = &self.edges[at];
+    fn draft(&self, edge: &Edge, input: usize, bands: &[(f64, f64)], [start, end]: [Port; 2]) -> Draft {
         let chain = &edge.chain;
         let (a, b) = (chain[0], chain[chain.len() - 1]);
         // Between two boxes of one row: out of the bottom of one, round
         // under, and into the bottom of the other.
         let flat = self.set[a] == self.set[b];
-        let port =
-            |n: usize, other: usize, side: Side, (k, count): (usize, usize)| -> ((f64, f64), Option<f64>) {
-                let node = &self.nodes[n];
-                if node.kind != Kind::Real {
-                    return ((node.x, node.y), None);
-                }
-                // Leave from the side facing the other row, shifted toward
-                // where the line is going so lines from one box fan out.
-                let reach = (node.wl - 18.0).max(0.0);
-                let shift = ((self.nodes[other].x - node.x) * 0.35).clamp(-reach, reach);
-                let mut x = node.x + shift;
-                // Not through the titles just above it (or below): the lines on
-                // that side of the box spread out past the last of them, in the
-                // order of where they go, and straight on through them to the
-                // groups' edge.
-                let mut through = None;
-                if let Some((end, edge)) = self.under_titles(n, side, turn, bands) {
-                    // Only where a title reaches over where the box's lines
-                    // may be, and there is room past it for them all, apart.
-                    let (lo, hi, past) = (node.x - reach, node.x + reach, end + CLEAR_BOX);
-                    if lo < past
-                        && let Some(port) =
-                            Interval::new(past, hi).and_then(|space| space.port(k, count, FAN_GAP))
-                    {
-                        x = port;
-                        through = Some(edge);
-                    }
-                }
-                let y = match side {
-                    Side::Top => node.y - node.h / 2.0,
-                    Side::Bottom => node.y + node.h / 2.0,
-                };
-                ((x, y), through)
-            };
-        // A line along a row leaves both its boxes by their bottoms.
-        let into = if flat { Side::Bottom } else { Side::Top };
-        let (start, out_through) = port(a, chain[1], Side::Bottom, order.ends[at][0]);
-        let (end, in_through) = port(b, chain[chain.len() - 2], into, order.ends[at][1]);
-        let mut pts = vec![start];
-        // The corners a line keeps whatever else it may leave out: its
-        // ends, straight out of a box and into one, and beside its words.
+        let mut pts = vec![start.point];
         let mut kept = vec![0];
-        if self.nodes[a].kind == Kind::Real {
-            pts.push((start.0, start.1 + STUB));
-            kept.push(1);
-            // A box shorter than its row: straight on to the row's edge
-            // before turning, or the line would cut across its neighbours.
-            let bottom = bands[self.nodes[a].rank as usize].1;
-            if bottom > start.1 + STUB + 1.0 {
-                pts.push((start.0, bottom));
-            }
-            if let Some(edge) = out_through {
-                pts.push((start.0, edge));
-                kept.push(pts.len() - 1);
-            }
+        if let Some(stub) = start.stub {
+            kept.push(pts.len());
+            pts.push((start.point.0, stub));
+        }
+        pts.extend(start.row.map(|y| (start.point.0, y)));
+        if let Some(edge) = start.through {
+            kept.push(pts.len());
+            pts.push((start.point.0, edge));
         }
         // The placeholder with the line's words, and its corners.
         let mut words = None;
@@ -587,32 +548,26 @@ impl Graph {
                 words = Some((m, from..pts.len()));
             }
         }
-        if flat {
-            let bottom = bands[self.nodes[b].rank as usize].1;
-            if bottom > end.1 + STUB + 1.0 {
-                pts.push((end.0, bottom));
-            }
-            pts.push((end.0, end.1 + STUB));
-        } else if self.nodes[b].kind == Kind::Real {
-            if let Some(edge) = in_through {
-                pts.push((end.0, edge));
-                kept.push(pts.len() - 1);
-            }
-            let top = bands[self.nodes[b].rank as usize].0;
-            if top < end.1 - STUB - 1.0 {
-                pts.push((end.0, top));
-            }
-            pts.push((end.0, end.1 - STUB));
-            kept.push(pts.len() - 1);
+        if let Some(edge) = end.through {
+            kept.push(pts.len());
+            pts.push((end.point.0, edge));
         }
-        pts.push(end);
-        kept.push(pts.len() - 1);
+        pts.extend(end.row.map(|y| (end.point.0, y)));
+        if let Some(stub) = end.stub {
+            // A return along the same row can straighten through its stub.
+            if !flat {
+                kept.push(pts.len());
+            }
+            pts.push((end.point.0, stub));
+        }
+        kept.push(pts.len());
+        pts.push(end.point);
         Draft { input, a, b, flat, reversed: edge.reversed, pts, kept, words }
     }
 
-    /// Where each line is among those on the same side of the same box,
-    /// and among those along a row between the same two boxes.
-    fn line_order(&self, count: usize) -> LineOrder {
+    /// Allocate ports in destination order on each side of a box, and
+    /// lanes in input order between boxes on the same row.
+    fn ports(&self, count: usize, bands: &[(f64, f64)], turn: Turn) -> Ports {
         // (box, side, where the line goes next, edge, which end)
         let mut sides: Vec<(usize, Side, f64, usize, usize)> = Vec::new();
         // (one box, the other, input edge)
@@ -635,10 +590,46 @@ impl Graph {
         sides.sort_by(|p, q| {
             (p.0, p.1).cmp(&(q.0, q.1)).then(p.2.total_cmp(&q.2)).then((p.3, p.4).cmp(&(q.3, q.4)))
         });
-        let mut ends = vec![[(0, 1); 2]; self.edges.len()];
+        let mut ends = vec![[Port::default(); 2]; self.edges.len()];
         for same in sides.chunk_by(|p, q| (p.0, p.1) == (q.0, q.1)) {
-            for (k, &(_, _, _, edge, end)) in same.iter().enumerate() {
-                ends[edge][end] = (k, same.len());
+            let (n, side, ..) = same[0];
+            let node = &self.nodes[n];
+            let real = node.kind == Kind::Real;
+            let (top, bottom) = bands[node.rank as usize];
+            let (sign, boundary) = match side {
+                Side::Top => (-1.0, top),
+                Side::Bottom => (1.0, bottom),
+            };
+            let y = if real { node.y + sign * node.h / 2.0 } else { node.y };
+            let stub = y + sign * STUB;
+            // A short box may need to reach its row's edge before turning.
+            let row = (sign * boundary > sign * stub + 1.0).then_some(boundary);
+            let reach = (node.wl - 18.0).max(0.0);
+            // Use the gap beyond the titles only if the whole fan fits.
+            let fan = self.under_titles(n, side, turn, bands).and_then(|(end, edge)| {
+                let past = end + CLEAR_BOX;
+                if past <= node.x - reach {
+                    return None;
+                }
+                let gap = Interval::new(past, node.x + reach)?;
+                Some((gap.ports(same.len(), FAN_GAP)?, edge))
+            });
+            for (k, &(_, _, next, edge, end)) in same.iter().enumerate() {
+                let (x, through) = if !real {
+                    (node.x, None)
+                } else if let Some((port, outer)) = &fan {
+                    (port(k), Some(*outer))
+                } else {
+                    // Aim toward the next point, clear of the box's corners.
+                    (node.x + ((next - node.x) * 0.35).clamp(-reach, reach), None)
+                };
+                let returning = side == Side::Bottom && end == 1;
+                ends[edge][end] = Port {
+                    point: (x, y),
+                    stub: (real || returning).then_some(stub),
+                    row: if real || returning { row } else { None },
+                    through: if returning { None } else { through },
+                };
             }
         }
         pairs.sort_unstable();
@@ -648,7 +639,7 @@ impl Graph {
                 along[input] = (k, same.len());
             }
         }
-        LineOrder { ends, along }
+        Ports { ends, along }
     }
 
     /// The titles the side of `n` a line leaves or enters by faces with
@@ -659,6 +650,9 @@ impl Graph {
     /// title as much as the row is.
     fn under_titles(&self, n: usize, side: Side, turn: Turn, bands: &[(f64, f64)]) -> Option<(f64, f64)> {
         let node = &self.nodes[n];
+        if node.kind != Kind::Real {
+            return None;
+        }
         let top = match (turn.0, side) {
             (Direction::TopBottom, Side::Top) => true,
             (Direction::BottomTop, Side::Bottom) => false,

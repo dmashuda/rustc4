@@ -20,10 +20,10 @@ impl Interval {
         (self.hi + self.lo) / 2.0
     }
 
-    /// One of several evenly spaced ports, leaving the same gap at each end.
-    pub fn port(self, index: usize, count: usize, gap: f64) -> Option<f64> {
+    /// Space the whole set of ports evenly, leaving the same gap at each end.
+    pub fn ports(self, count: usize, gap: f64) -> Option<impl Fn(usize) -> f64> {
         let step = self.width() / (count + 1) as f64;
-        (count == 1 || step >= gap).then_some(self.lo + step * (index + 1) as f64)
+        (count == 1 || step >= gap).then_some(move |index| self.lo + step * (index + 1) as f64)
     }
 
     /// Gaps between cuts, widest first. Ties keep left-to-right order.
