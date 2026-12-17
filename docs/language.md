@@ -297,9 +297,11 @@ ends. For example, `include a -[async]-> b` leaves out synchronous calls
 and replies. Includes add to earlier selections, so this won't narrow an
 earlier `include *`. Use `exclude` to remove a relationship.
 
-A collapsed container can stand in for its children. Excluding a child
-also keeps its relationships off the container. When a more detailed
-arrow is visible, the view omits the summary arrow in the same direction.
+A collapsed container can stand in for its children. Filters such as
+`exclude * where tag is #legacy` apply to visible elements. Naming a child
+directly in `exclude` keeps its relationships off the container even when
+the child is collapsed. When a more detailed arrow is visible, the view
+omits the summary arrow in the same direction.
 
 ### where
 

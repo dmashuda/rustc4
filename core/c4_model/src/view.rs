@@ -1133,9 +1133,19 @@ impl<'a> Computing<'a> {
     fn exclude(&mut self, predicate: &Predicate) {
         match predicate {
             Predicate::Element { expr, cond, .. } => {
+                // Broad filters act on the view. Named exclusions can
+                // also block links from collapsed children.
+                let visible_only = matches!(
+                    expr,
+                    ElementExpr::Wildcard | ElementExpr::Kind { .. } | ElementExpr::Tag { .. }
+                );
                 for i in 0..self.model.elements.len() {
-                    if self.matches(expr, i) && cond.as_ref().is_none_or(|cond| self.element_holds(cond, i)) {
+                    if (!visible_only || self.visible[i])
+                        && self.matches(expr, i)
+                        && cond.as_ref().is_none_or(|cond| self.element_holds(cond, i))
+                    {
                         self.visible[i] = false;
+                        self.group_of[i] = None;
                         self.hidden[i] = true;
                     }
                 }

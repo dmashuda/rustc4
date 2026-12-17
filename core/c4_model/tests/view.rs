@@ -986,6 +986,11 @@ views {
     includeAncestors true
     include zone1.ui, backup.db
   }
+  deployment view regroup {
+    group 'Original' { include prod.eu }
+    exclude prod.eu
+    include prod.eu.*
+  }
   deployment view picked {
     include prod.** where tag is #live or kind is zone
     exclude zone1
@@ -1715,4 +1720,34 @@ fn a_parent_does_not_preselect_every_link_inside_it() {
     }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     assert_eq!(summary(&ws.model.compute_view("focus").unwrap()).1, ["g.a->g.b | "]);
+}
+
+#[test]
+fn an_implicit_deployment_parent_forgets_its_excluded_group() {
+    let view = deployed().model.compute_view("regroup").unwrap();
+    let eu = view.nodes.iter().find(|n| n.id == "prod.eu").unwrap();
+    assert_eq!(eu.parent, None);
+    assert!(view.nodes.iter().all(|n| n.title != "Original"));
+}
+
+#[test]
+fn excluding_by_tag_only_removes_children_that_were_shown() {
+    let ws = load(&[Source {
+        name: "filtered.c4".into(),
+        text: "
+        specification { element box; tag legacy }
+        model {
+            shop = box { old = box { #legacy } }
+            other = box
+            shop.old -> other 'sync'
+        }
+        views {
+            view collapsed { include *; exclude * where tag is #legacy }
+            view expanded { include *, shop.*; exclude * where tag is #legacy }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(summary(&ws.model.compute_view("collapsed").unwrap()).1, ["shop->other | sync"]);
+    assert!(ws.model.compute_view("expanded").unwrap().edges.is_empty());
 }
