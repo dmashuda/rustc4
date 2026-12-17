@@ -3,7 +3,7 @@
 //! The model is a tree of elements with relationships between any two. A
 //! view shows some of the elements; an element drawn with some of its
 //! descendants also showing becomes a group around them. A relationship is
-//! drawn between the nearest showing ancestors of its two ends, so
+//! selected by the view is drawn between its nearest visible endpoints, so
 //! `customer -> cloud.ui` appears in a landscape view as `customer -> cloud`.
 
 use std::collections::BTreeMap;
@@ -298,6 +298,13 @@ enum RelFilter {
     Direct(Vec<usize>, Vec<usize>),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Selection {
+    None,
+    Implicit,
+    Explicit,
+}
+
 struct Computing<'a> {
     /// The whole model, and the view of it being computed.
     whole: &'a Model,
@@ -314,8 +321,11 @@ struct Computing<'a> {
     /// group it was included in.
     groups: Vec<Frame<'a>>,
     group_of: Vec<Option<usize>>,
-    /// What the last `include` showed, whether or not it was showing.
-    touched: Vec<usize>,
+    /// A relationship predicate selects individual declarations, even when
+    /// several of them will share a single arrow.
+    selected: Vec<Selection>,
+    /// An excluded endpoint must not reappear as an arrow on its parent.
+    hidden: Vec<bool>,
     /// What each `include x with { }` said of an element, in the order
     /// written.
     overrides: BTreeMap<usize, Vec<&'a ElementWith>>,
@@ -395,27 +405,11 @@ impl Model {
         match rule {
             Rule::Include(predicates) => {
                 for predicate in predicates {
-                    let before = c.visible.clone();
-                    c.touched.clear();
-                    c.include(predicate);
-                    let Some(group) = group else { continue };
-                    // What it brings into the view is in this group; what
-                    // was showing already stays where it was.
-                    for &i in &c.touched {
-                        if !before[i] {
-                            c.group_of[i] = Some(group);
-                        }
-                    }
+                    c.include(predicate, group);
                 }
             }
             Rule::Exclude(predicates) => {
                 predicates.iter().for_each(|p| c.exclude(p));
-                // Included again, it is in the group that does so.
-                for i in 0..c.visible.len() {
-                    if !c.visible[i] {
-                        c.group_of[i] = None;
-                    }
-                }
             }
             Rule::Group { title, style, rules } => {
                 let index = c.groups.len();
@@ -615,7 +609,8 @@ impl<'a> Computing<'a> {
             implicit: vec![false; tree.elements.len()],
             groups: Vec::new(),
             group_of: vec![None; tree.elements.len()],
-            touched: Vec::new(),
+            selected: vec![Selection::None; tree.relations.len()],
+            hidden: vec![false; tree.elements.len()],
             overrides: BTreeMap::new(),
             excluded: Vec::new(),
             restyled: Vec::new(),
@@ -625,6 +620,14 @@ impl<'a> Computing<'a> {
     /// The nearest thing showing that `i` is or is in.
     fn nearest_shown(&self, i: usize) -> Option<usize> {
         std::iter::once(i).chain(self.model.ancestors(i)).find(|&at| self.visible[at])
+    }
+
+    /// Unlike a box looking for its frame, an arrow cannot cross an exclusion.
+    fn endpoint(&self, i: usize) -> Option<usize> {
+        std::iter::once(i)
+            .chain(self.model.ancestors(i))
+            .take_while(|&x| !self.hidden[x])
+            .find(|&x| self.visible[x])
     }
 
     /// Whether a line can go to a view: one there is, other than this one.
@@ -719,16 +722,30 @@ impl<'a> Computing<'a> {
         edges
     }
 
-    /// A line for each two things showing with a relationship between
-    /// them, or between what is inside them: each relationship is lifted
-    /// to what is showing.
+    /// Project selected relationships onto visible endpoints before merging
+    /// labels, styles and links. Stop at an explicitly excluded boundary.
     fn lifted(&self) -> Vec<ViewEdge> {
         let tree = self.model;
-        let mut edges: Vec<ViewEdge> = Vec::new();
-        let mut by_ends: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut by_ends: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        // A collapsed box represents its descendants. Once expanded, it
+        // represents itself. An explicit relationship can still name the box.
+        let mut expanded = vec![false; self.visible.len()];
+        if !self.deployment {
+            for (i, &shown) in self.visible.iter().enumerate() {
+                if shown && let Some(p) = tree.ancestors(i).find(|&p| self.visible[p]) {
+                    expanded[p] = true;
+                }
+            }
+        }
+        let endpoint = |i, selection| {
+            self.endpoint(i).filter(|&x| x == i || !expanded[x] || selection == Selection::Explicit)
+        };
         for (r, rel) in tree.relations.iter().enumerate() {
+            if self.selected[r] == Selection::None {
+                continue;
+            }
             let (Some(source), Some(target)) =
-                (self.nearest_shown(rel.source), self.nearest_shown(rel.target))
+                (endpoint(rel.source, self.selected[r]), endpoint(rel.target, self.selected[r]))
             else {
                 continue;
             };
@@ -738,22 +755,41 @@ impl<'a> Computing<'a> {
             if self.excluded.iter().any(|(f, cond)| self.filter_takes(f, cond.as_ref(), rel)) {
                 continue;
             }
-            let index = *by_ends.entry((source, target)).or_insert_with(|| {
-                let (s, t) = (&tree.elements[source].fqn, &tree.elements[target].fqn);
-                edges.push(ViewEdge {
-                    id: format!("{s}->{t}"),
-                    source: s.clone(),
-                    target: t.clone(),
+            by_ends.entry((source, target)).or_default().push(r);
+        }
+        // A more specific connection replaces its summaries, in the same
+        // direction only. Work from the links left after all exclusions.
+        if !self.deployment {
+            let lineage = |i| std::iter::once(i).chain(tree.ancestors(i));
+            for (a, b) in by_ends.keys().copied().collect::<Vec<_>>() {
+                for s in lineage(a) {
+                    for t in lineage(b) {
+                        if (s, t) != (a, b) {
+                            by_ends.remove(&(s, t));
+                        }
+                    }
+                }
+            }
+        }
+        // Keep the order of the first declaration behind each arrow.
+        let mut links: Vec<_> = by_ends.into_iter().collect();
+        links.sort_unstable_by_key(|(_, rels)| rels[0]);
+        links
+            .into_iter()
+            .map(|((a, b), relations)| {
+                let source = tree.elements[a].fqn.clone();
+                let target = tree.elements[b].fqn.clone();
+                let mut edge = ViewEdge {
+                    id: format!("{source}->{target}"),
+                    source,
+                    target,
+                    relations,
                     ..ViewEdge::default()
-                });
-                edges.len() - 1
-            });
-            edges[index].relations.push(r);
-        }
-        for edge in &mut edges {
-            self.draw(edge);
-        }
-        edges
+                };
+                self.draw(&mut edge);
+                edge
+            })
+            .collect()
     }
 
     /// What a line says and how it looks, from the relationships it draws
@@ -869,7 +905,11 @@ impl<'a> Computing<'a> {
                 Some(scope) => {
                     let mut out = vec![scope];
                     out.extend(&model.elements[scope].children);
-                    out.extend(self.neighbours(scope, true, true, None));
+                    for (r, other) in self.neighbours(scope, true, true, None) {
+                        if self.in_scope(scope, &model.relations[r]) && !out.contains(&other) {
+                            out.push(other);
+                        }
+                    }
                     out
                 }
                 // Of a deployment: each node at the top, and what is in it,
@@ -923,16 +963,26 @@ impl<'a> Computing<'a> {
         }
     }
 
-    /// What `x` has relationships with, outside itself: for each, the
-    /// outermost element around the other end that does not also contain
-    /// `x`. So the neighbours of `cloud.api` are `cloud.ui` and `customer`,
-    /// not `cloud` and not something deep inside another system. Where part
-    /// of that other system is already showing, nothing is added: the
-    /// relationship will be drawn to that.
-    fn neighbours(&self, x: usize, incoming: bool, outgoing: bool, cond: Option<&Condition>) -> Vec<usize> {
+    /// A scoped wildcard follows the children when the scope is expanded.
+    /// External neighbours need not be connected to each other.
+    fn in_scope(&self, scope: usize, rel: &Relation) -> bool {
+        let inside = |i| {
+            self.model.is_ancestor(scope, i) || (i == scope && self.model.elements[scope].children.is_empty())
+        };
+        inside(rel.source) || inside(rel.target)
+    }
+
+    /// Return each matching relationship with the box at its other end.
+    fn neighbours(
+        &self,
+        x: usize,
+        incoming: bool,
+        outgoing: bool,
+        cond: Option<&Condition>,
+    ) -> Vec<(usize, usize)> {
         let model = self.model;
         let mut out = Vec::new();
-        for rel in &model.relations {
+        for (r, rel) in model.relations.iter().enumerate() {
             if cond.is_some_and(|cond| !self.relation_holds(cond, rel)) {
                 continue;
             }
@@ -950,14 +1000,8 @@ impl<'a> Computing<'a> {
             // The outermost thing around it that is not around `x` too.
             let top =
                 model.ancestors(other).take_while(|&p| !model.is_ancestor(p, x)).last().unwrap_or(other);
-            let already = (0..model.elements.len()).any(|i| {
-                self.visible[i]
-                    && (model.is_ancestor_or_self(top, i) || model.is_ancestor(i, top))
-                    && model.is_ancestor_or_self(i, other)
-            });
-            if !already && !out.contains(&top) {
-                out.push(top);
-            }
+            let shown = self.nearest_shown(other).filter(|&i| model.is_ancestor_or_self(top, i));
+            out.push((r, shown.unwrap_or(top)));
         }
         out
     }
@@ -985,9 +1029,10 @@ impl<'a> Computing<'a> {
         })
     }
 
-    fn include(&mut self, predicate: &'a Predicate) {
+    fn include(&mut self, predicate: &'a Predicate, group: Option<usize>) {
         match predicate {
             Predicate::Element { expr, cond, with } => {
+                let mut added = vec![false; self.visible.len()];
                 for i in self.elements(expr) {
                     if cond.as_ref().is_some_and(|cond| !self.element_holds(cond, i)) {
                         continue;
@@ -1000,10 +1045,15 @@ impl<'a> Computing<'a> {
                     {
                         self.implicit[named] = true;
                     }
-                    self.mark(i);
+                    self.mark(i, group);
+                    added[i] = true;
                     if let Some(with) = with {
                         self.overrides.entry(i).or_default().push(with);
                     }
+                }
+                if !self.view.kind.is_dynamic() {
+                    let scope = self.scope.filter(|_| matches!(expr, ElementExpr::Wildcard));
+                    self.connect(&added, scope);
                 }
             }
             Predicate::Relation { rel, cond, with } => {
@@ -1017,52 +1067,90 @@ impl<'a> Computing<'a> {
                     RelExpr::Outgoing(e) => (e, false, true),
                     RelExpr::InOut(e) => (e, true, true),
                     RelExpr::Direct(a, b) => {
-                        // Both ends, where anything goes from one to the other.
                         let (from, to) = (self.elements(a), self.elements(b));
-                        for &s in &from {
-                            for &t in &to {
-                                let model = self.model;
-                                let related = model.relations.iter().any(|r| {
-                                    (model.joins(r, s, t) || (r.both && model.joins(r, t, s)))
-                                        && cond.is_none_or(|cond| self.relation_holds(cond, r))
-                                });
-                                if related && s != t {
-                                    self.mark(s);
-                                    self.mark(t);
-                                }
-                            }
-                        }
+                        self.direct(&from, &to, cond, group);
                         return;
                     }
                 };
                 for x in self.elements(expr) {
-                    let others = self.neighbours(x, incoming, outgoing, cond);
-                    if !others.is_empty() {
-                        self.mark(x);
-                    }
-                    for other in others {
-                        self.mark(other);
+                    for (r, other) in self.neighbours(x, incoming, outgoing, cond) {
+                        self.selected[r] = Selection::Explicit;
+                        self.mark(x, group);
+                        self.mark(other, group);
                     }
                 }
             }
         }
     }
 
-    /// Shows an element, noting that this `include` did.
-    fn mark(&mut self, i: usize) {
-        self.visible[i] = true;
-        self.touched.push(i);
+    /// Each element expression connects its selection with the elements
+    /// already present. A relationship expression adds just its own links.
+    fn connect(&mut self, added: &[bool], scope: Option<usize>) {
+        for (r, rel) in self.model.relations.iter().enumerate() {
+            if self.selected[r] != Selection::None || scope.is_some_and(|x| !self.in_scope(x, rel)) {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (self.endpoint(rel.source), self.endpoint(rel.target))
+                && (added[a] || added[b])
+                && !self.model.is_ancestor_or_self(a, b)
+                && !self.model.is_ancestor(b, a)
+            {
+                self.selected[r] = Selection::Implicit;
+            }
+        }
+    }
+
+    fn direct(&mut self, from: &[usize], to: &[usize], cond: Option<&Condition>, group: Option<usize>) {
+        let model = self.model;
+        for (r, link) in model.relations.iter().enumerate() {
+            if cond.is_some_and(|c| !self.relation_holds(c, link)) {
+                continue;
+            }
+            let mut select = |a, b| {
+                for &s in from.iter().filter(|&&s| model.is_ancestor_or_self(s, a)) {
+                    for &t in to.iter().filter(|&&t| t != s && model.is_ancestor_or_self(t, b)) {
+                        self.selected[r] = Selection::Explicit;
+                        self.mark(s, group);
+                        self.mark(t, group);
+                    }
+                }
+            };
+            select(link.source, link.target);
+            if link.both {
+                select(link.target, link.source);
+            }
+        }
+    }
+
+    fn mark(&mut self, i: usize, group: Option<usize>) {
+        if !self.visible[i] {
+            self.group_of[i] = group;
+            self.visible[i] = true;
+            self.hidden[i] = false;
+        }
     }
 
     fn exclude(&mut self, predicate: &Predicate) {
         match predicate {
             Predicate::Element { expr, cond, .. } => {
+                // Only a wildcard filters the visible set. Other selectors
+                // can also block links from collapsed children.
+                let visible_only = matches!(expr, ElementExpr::Wildcard);
                 for i in 0..self.model.elements.len() {
-                    if self.visible[i]
+                    if (!visible_only || self.visible[i])
                         && self.matches(expr, i)
                         && cond.as_ref().is_none_or(|cond| self.element_holds(cond, i))
                     {
                         self.visible[i] = false;
+                        self.group_of[i] = None;
+                        self.hidden[i] = true;
+                    }
+                }
+                // A later filtered include can bring a box back without
+                // restoring every relationship it used to have.
+                for (r, rel) in self.model.relations.iter().enumerate() {
+                    if self.endpoint(rel.source).is_none() || self.endpoint(rel.target).is_none() {
+                        self.selected[r] = Selection::None;
                     }
                 }
             }

@@ -90,7 +90,9 @@ fn lines_have_curves_marks_and_labels() {
     assert!(tip.x > api.x && tip.x < api.x + api.width);
     assert_eq!(calls.path.last().unwrap().y, api.y - 9.0);
 
-    let buys = d.edges.iter().find(|e| e.id == "customer->shop").unwrap();
+    // The summary arrow is visible on the landscape, before the shop expands.
+    let landscape = diagram("index");
+    let buys = landscape.edges.iter().find(|e| e.id == "customer->shop").unwrap();
     assert_eq!(buys.color, "#ac4d39");
     assert_eq!(buys.markers.len(), 2);
     assert!(buys.markers[0].radius > 0.0 && !buys.markers[0].filled, "the tail: an open dot");

@@ -288,6 +288,24 @@ Each takes one or more expressions separated by commas.
 | `a -> b` | `a` and `b`, if there is a relationship from one to the other |
 | `a -[async]-> b` | The same, for relationships of one kind |
 
+Including elements also draws their relationships to the other elements
+in the view. In a view `of` a container, `include *` follows its children's
+relationships. It leaves out links between external neighbours.
+
+A relationship expression adds only the matching relationships and their
+ends. For example, `include a -[async]-> b` leaves out synchronous calls
+and replies. Includes add to earlier selections, so this won't narrow an
+earlier `include *`. Use `exclude` to remove a relationship.
+
+A collapsed container can stand in for its children. A wildcard exclusion
+like `exclude * where tag is #legacy` filters visible elements. Excluding
+by name, tag (`exclude element.tag = #legacy`) or kind
+(`exclude element.kind = component`) also removes relationships from
+matching children inside collapsed containers.
+
+When a more detailed arrow is visible, the view omits the summary arrow
+in the same direction.
+
 ### where
 
 `where` filters whatever the expression before it selects.
