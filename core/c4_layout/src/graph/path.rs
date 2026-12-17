@@ -60,25 +60,21 @@ pub(super) fn penalty(a: Point, b: Point, line: &[Point]) -> f64 {
 #[derive(Default)]
 pub(super) struct Proximity {
     parallel: f64,
-    /// None is clear. Some(0) is a well-separated crossing, so it still
-    /// compares greater than None when checking a proposed move.
-    crossing: Option<f64>,
+    crossings: usize,
+    worst: f64,
 }
 
 impl Proximity {
     pub fn crowded(&self) -> bool {
-        self.parallel > 0.0 || self.crossing.unwrap_or_default() > 0.0
+        self.parallel > 0.0 || self.worst > 0.0
     }
 
     /// A shorter parallel run must never buy a new crossing, or vice versa.
     pub fn gain(&self, new: Self) -> Option<f64> {
-        if new.crossing > self.crossing || new.parallel > self.parallel {
+        if new.crossings > self.crossings || new.worst > self.worst || new.parallel > self.parallel {
             return None;
         }
-        Some(
-            (self.parallel - new.parallel)
-                + (self.crossing.unwrap_or_default() - new.crossing.unwrap_or_default()),
-        )
+        Some((self.parallel - new.parallel) + (self.worst - new.worst))
     }
 }
 
@@ -98,7 +94,8 @@ pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Pr
     };
     let gap = super::CLEAR_BOX;
     let strip = Bounds { left: 0.0, right: length, top: -gap, bottom: gap };
-    let mut crossing: Option<f64> = None;
+    let mut result = Proximity::default();
+    let mut counted_end = false;
     let mut run = 0.0;
     for pair in line.windows(2) {
         let (p, q) = (project(pair[0]), project(pair[1]));
@@ -106,6 +103,8 @@ pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Pr
         // Include contacts at controls so a crossing cannot disappear
         // from the score just by sliding onto a vertex.
         let across = (q.1 - p.1).abs();
+        let counted_start = counted_end;
+        counted_end = false;
         if settled && across > 0.0 && p.1 * q.1 <= 0.0 {
             let x = p.0 - p.1 * (q.0 - p.0) / (q.1 - p.1);
             if (0.0..=length).contains(&x) {
@@ -113,7 +112,12 @@ pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Pr
                 let near_turn = (super::CORNER - x.min(length - x)).max(0.0);
                 // No reward for making an already distinct crossing steeper.
                 let cost = near_turn + super::STUB * (0.8 - sine).max(0.0);
-                crossing = Some(crossing.unwrap_or_default().max(cost));
+                result.worst = result.worst.max(cost);
+                // Adjacent segments can both report the same vertex.
+                if !counted_start {
+                    result.crossings += 1;
+                }
+                counted_end = q.1 == 0.0;
             }
         }
         // Ignore lines diverging by more than one pixel in four.
@@ -123,7 +127,8 @@ pub(super) fn proximity(a: Point, b: Point, line: &[Point], settled: bool) -> Pr
             run += part.width() * along;
         }
     }
-    Proximity { crossing, parallel: (run - super::STUB).max(0.0) }
+    result.parallel = (run - super::STUB).max(0.0);
+    result
 }
 
 /// Dijkstra over a small set of visible corners. Ties keep the first

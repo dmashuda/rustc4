@@ -46,3 +46,13 @@ fn prefer_a_clear_crossing_away_from_turns_and_parallel_runs() {
     assert!(close.gain(clear()).is_none());
     assert!(clear().gain(close).is_none());
 }
+
+#[test]
+fn a_slide_cannot_add_another_crossing_of_the_same_line() {
+    let cost = |line: &[Point]| proximity((0.0, 0.0), (100.0, 0.0), line, true);
+    let once = cost(&[(35.0, -30.0), (35.0, 30.0)]);
+    let twice = cost(&[(35.0, -30.0), (35.0, 30.0), (65.0, 30.0), (65.0, -30.0)]);
+    assert!(once.gain(twice).is_none());
+    let split = cost(&[(35.0, -30.0), (35.0, 0.0), (35.0, 30.0)]);
+    assert_eq!(once.gain(split), Some(0.0));
+}

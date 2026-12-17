@@ -475,7 +475,27 @@ impl<'a> Router<'a> {
                 bottom: p.1.max(start.1),
             }
             .grown(CLEAR_BOX);
-            if !self.clear_lane(at, edge, labels, lane, |r| enters((x, start.1), a, r) || enters(a, b, r)) {
+            // The old and new diagonals bound a triangle. At each height
+            // compare the two x coordinates, including for upward routes.
+            let swept = |(u, v): Point| {
+                let t = (v - p.1) / (b.1 - p.1);
+                if !(0.0..1.0).contains(&t) {
+                    return false;
+                }
+                let left = (1.0 - t) * p.0.min(x) + t * b.0;
+                let right = (1.0 - t) * p.0.max(x) + t * b.0;
+                left < u && u < right
+            };
+            // A box can be entirely inside the triangle without touching
+            // any edge. A bend there can also change sides of the line.
+            let blocked = |r: Bounds| {
+                enters((x, start.1), a, r)
+                    || enters(a, b, r)
+                    || enters(p, b, r)
+                    || enters(p, a, r)
+                    || swept(((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0))
+            };
+            if !self.clear_lane(at, edge, labels, lane, blocked) || others().flatten().copied().any(swept) {
                 continue;
             }
             best = gain;
@@ -509,10 +529,7 @@ impl<'a> Router<'a> {
             self.slide(at, edge, labels, &mut pts, edge.to);
             pts.reverse();
             if pts != *line {
-                route.points = pts.iter().map(|&(x, y)| self.g.turn.point(x, y)).collect();
-                if edge.reversed {
-                    route.points.reverse();
-                }
+                route.points = self.drawing_points(&pts, edge.reversed);
                 self.lines[at] = pts;
             }
             return;
@@ -637,13 +654,20 @@ impl<'a> Router<'a> {
             (node.kind != Kind::Real).then(|| self.g.clusters[node.cluster].bounds())
         };
         stroke::clip_ends(&mut pts, border(a), border(b));
-        self.lines[at] = pts.clone();
+        let points = self.drawing_points(&pts, reversed);
+        self.lines[at] = pts;
+        (input, Route { points, label })
+    }
+
+    /// Marker direction needs two distinct points at each end, including
+    /// when an adjusted route is rebuilt from the stored controls.
+    fn drawing_points(&self, line: &[Point], reversed: bool) -> Vec<Point> {
+        let mut points: Vec<_> = line.iter().map(|&(x, y)| self.g.turn.point(x, y)).collect();
         if reversed {
-            pts.reverse();
+            points.reverse();
         }
-        pts.dedup_by(|p, q| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
-        let turn = self.g.turn;
-        (input, Route { points: pts.into_iter().map(|(x, y)| turn.point(x, y)).collect(), label })
+        points.dedup_by(|p, q| (p.0 - q.0).abs() < 0.01 && (p.1 - q.1).abs() < 0.01);
+        points
     }
 }
 

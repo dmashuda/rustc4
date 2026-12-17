@@ -303,3 +303,53 @@ fn a_crowded_diagonal_can_slide_but_cannot_pass_another_port() {
     assert_eq!(line.len(), before.len());
     assert_eq!(line[4..], before[4..]);
 }
+
+fn crossing_diagonal() -> (Graph, Edge, Vec<Vec<Point>>) {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    let a = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    let b = g.add(Kind::Real, 0, 50.0, 50.0, 60.0);
+    g.nodes[b].y = 228.0;
+    g.nodes[b].x = 140.0;
+    let edge = Edge {
+        from: a,
+        to: b,
+        input: Some(0),
+        minlen: 1,
+        weight: 1.0,
+        reversed: false,
+        chain: Chain::Between(vec![]),
+    };
+    let line = vec![(0.0, 30.0), (0.0, 44.0), (140.0, 184.0), (140.0, 198.0)];
+    let lines = vec![line, vec![(0.0, 110.0), (140.0, 110.0)]];
+    (g, edge, lines)
+}
+
+#[test]
+fn a_slide_preserves_markers_even_with_duplicate_endpoints() {
+    use c4_model::{Arrow, RelationStyle};
+    let (g, mut edge, mut lines) = crossing_diagonal();
+    edge.reversed = true;
+    lines[0].push((140.0, 198.0));
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
+    let mut route = Route { points: vec![], label: None };
+    router.align(0, &edge, &mut route, &[]);
+    assert!(route.points.last().unwrap().0 > 0.0);
+    let style = RelationStyle { head: Arrow::Normal, tail: Arrow::Normal, ..Default::default() };
+    assert_eq!(stroke::finish(route.points, &style, std::iter::empty()).markers.len(), 2);
+}
+
+#[test]
+fn a_slide_cannot_sweep_over_a_label_or_a_bend() {
+    let (g, edge, lines) = crossing_diagonal();
+    let mut router = Router::new(&g, vec![], lines, vec![0.0; 2], vec![]);
+    let slide = |router: &Router, labels: &[Bounds]| {
+        let mut pts = router.lines[0].clone();
+        router.slide(0, &edge, labels, &mut pts, edge.from);
+        pts[0].0
+    };
+    assert_eq!(slide(&router, &[]), 28.0);
+    let label = Bounds { left: 35.0, right: 38.0, top: 64.0, bottom: 74.0 };
+    assert!(slide(&router, &[label]) < 28.0);
+    router.lines.push(vec![(36.0, 68.0), (38.0, 70.0), (36.0, 72.0)]);
+    assert!(slide(&router, &[]) < 28.0);
+}
