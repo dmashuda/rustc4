@@ -10,7 +10,7 @@ fn layout_spaced(
     node_gap: Option<f64>,
     ranks: &[InRank],
 ) -> Output {
-    layouts(nodes, edges, direction, rank_gap, node_gap, ranks).next().unwrap()
+    layouts(nodes, edges, direction, rank_gap, node_gap, ranks).0
 }
 
 fn layout(nodes: &[InNode], edges: &[InEdge], direction: Direction) -> Output {
@@ -1055,8 +1055,35 @@ fn sibling_groups_follow_their_external_neighbours_in_every_row() {
 
 #[test]
 fn empty_layout_has_only_the_margins_and_no_retry() {
-    let mut choices = layouts(&[], &[], Direction::TopBottom, None, None, &[]);
-    let first = choices.next().unwrap();
+    let (first, mut retry) = layouts(&[], &[], Direction::TopBottom, None, None, &[]);
     assert_eq!((first.width, first.height), (2.0 * MARGIN, 2.0 * MARGIN));
-    assert!(choices.next().is_none());
+    assert!(retry(Retry::Align, f64::INFINITY).is_none());
+    assert!(retry(Retry::Compact, f64::INFINITY).is_none());
+}
+
+#[test]
+fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
+    let mut nodes =
+        vec![container(None, 120.0, 90.0), container(None, 120.0, 90.0), container(Some(1), 120.0, 90.0)];
+    nodes.extend(boxes(4));
+    for (i, n) in nodes[3..].iter_mut().enumerate() {
+        n.parent = Some(if i < 2 { 0 } else { 2 });
+    }
+    let mut edges = vec![line(3, 4), line(5, 6), line(3, 2), line(4, 6)];
+    edges[2].label_w = 50.0;
+    edges[2].label_h = 14.0;
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[]);
+    let packed = retry(Retry::Compact, f64::INFINITY).unwrap();
+    assert!(inside(&packed.nodes[2], &packed.nodes[1]));
+    assert!(inside(&packed.nodes[5], &packed.nodes[2]));
+    let arrow = &packed.edges[2];
+    assert!(arrow.label.is_some());
+    let target = packed.nodes[2];
+    let &(x, y) = arrow.points.last().unwrap();
+    assert!(x >= target.x - 0.01 && x <= target.x + target.w + 0.01);
+    assert!((y - target.y).abs() < 0.01 || (y - target.y - target.h).abs() < 0.01);
+    let rules = [InRank { rank: Rank::Same, nodes: vec![4, 6] }];
+    let (fixed, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &rules);
+    assert_eq!(fixed.nodes[4].x, fixed.nodes[6].x);
+    assert!(retry(Retry::Compact, f64::INFINITY).is_none());
 }
