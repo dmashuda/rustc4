@@ -2,7 +2,7 @@
 //! down from each, and the steps one under another in the order they
 //! happen.
 
-use crate::graph::{InEdge, InNode, Output, Rect, Route};
+use crate::graph::{GROUP_PAD_TITLE, InEdge, InNode, Output, Rect, Route};
 
 const MARGIN: f64 = 24.0;
 /// Between two neighbours' boxes, at least.
@@ -67,17 +67,52 @@ fn looped(e: &InEdge) -> f64 {
     LOOP_W + LABEL_GAP + e.label_w + LABEL_PAD
 }
 
-/// Where each participant's line down is, across.
-fn middles(nodes: &[InNode], edges: &[InEdge]) -> Vec<f64> {
-    // Each one's middle: far enough from its neighbour for both boxes...
-    let mut middle: Vec<f64> = Vec::with_capacity(nodes.len());
-    for (i, node) in nodes.iter().enumerate() {
-        middle.push(match i {
-            0 => MARGIN + node.w / 2.0,
-            _ => middle[i - 1] + (nodes[i - 1].w + node.w) / 2.0 + GAP,
-        });
+/// The inclusive range of participants covered by a container header.
+struct Span {
+    first: usize,
+    last: usize,
+    depth: usize,
+}
+
+fn spans(groups: &[InNode], actors: &[InNode]) -> Vec<Span> {
+    let mut spans = Vec::<Span>::new();
+    for group in groups {
+        let depth = group.parent.map_or(0, |p| spans[p].depth + 1);
+        spans.push(Span { first: actors.len(), last: 0, depth });
     }
-    // ...and for the words of every step between the two, nearest first.
+    for (i, actor) in actors.iter().enumerate() {
+        let mut parent = actor.parent;
+        while let Some(p) = parent {
+            spans[p].first = spans[p].first.min(i);
+            spans[p].last = i;
+            parent = groups[p].parent;
+        }
+    }
+    spans
+}
+
+const INSET: f64 = 14.0;
+
+/// Leave room for each border where a group begins and ends. A long
+/// title can widen the last column without shifting its lifeline.
+fn middles(nodes: &[InNode], edges: &[InEdge], groups: &[InNode], spans: &[Span]) -> Vec<f64> {
+    let mut margins = vec![(0., 0.); nodes.len()];
+    for (g, span) in groups.iter().zip(spans).rev() {
+        let mut width = 0.;
+        for i in span.first..=span.last {
+            width += nodes[i].w + margins[i].0 + margins[i].1;
+        }
+        width += GAP * (span.last - span.first) as f64;
+        margins[span.first].0 += INSET;
+        margins[span.last].1 += INSET + (g.w - width - 2. * INSET).max(0.);
+    }
+    let mut cursor = MARGIN;
+    let mut middle = Vec::with_capacity(nodes.len());
+    for (node, (left, right)) in nodes.iter().zip(margins) {
+        middle.push(cursor + left + node.w / 2.);
+        cursor += left + node.w + right + GAP;
+    }
+    // Leave room for the words of every step between the two, nearest first.
     // A loop's words are beside it, before the next one's line down (or
     // the edge of the drawing, after the last).
     let mut by_span: Vec<(usize, usize, f64)> = edges
@@ -132,30 +167,55 @@ fn sides(frames: &[InFrame], edges: &[InEdge], middle: &[f64]) -> Vec<(f64, f64)
     sides
 }
 
-/// `nodes` are the participants, left to right; `edges` the steps, in order.
+/// Wrap just the participant boxes. Message frames start below the headers.
+fn headers(groups: &[InNode], actors: &[InNode], middle: &[f64], spans: &[Span]) -> (Vec<Rect>, f64, f64) {
+    let levels = spans.iter().map(|s| s.depth + 1).max().unwrap_or(0);
+    let floor = MARGIN + levels as f64 * GROUP_PAD_TITLE + actors.iter().map(|n| n.h).fold(0., f64::max);
+    let mut rects = vec![Rect { x: 0., y: 0., w: 0., h: 0. }; groups.len()];
+    rects.extend(actors.iter().zip(middle).map(|(n, &x)| Rect {
+        x: x - n.w / 2.,
+        y: floor - n.h,
+        w: n.w,
+        h: n.h,
+    }));
+    for (i, span) in spans.iter().enumerate().rev() {
+        let mut x = f64::MAX;
+        let mut right = 0.0_f64;
+        for (child, r) in groups.iter().chain(actors).zip(&rects) {
+            if child.parent == Some(i) {
+                x = x.min(r.x - INSET);
+                right = right.max(r.x + r.w + INSET);
+            }
+        }
+        let y = MARGIN + span.depth as f64 * GROUP_PAD_TITLE;
+        rects[i] =
+            Rect { x, y, w: groups[i].w.max(right - x), h: floor - y + (levels - span.depth) as f64 * INSET };
+    }
+    (rects, floor, floor + levels as f64 * INSET)
+}
+
+/// Groups precede the contiguous participant columns.
 /// `frames` are the blocks the steps are in, each before those inside it.
 pub(crate) fn layout(
     nodes: &[InNode],
-    edges: &[InEdge],
+    mut edges: Vec<InEdge>,
     frames: Vec<InFrame>,
 ) -> (Output, Vec<Lifeline>, Vec<Frame>) {
-    let middle = middles(nodes, edges);
+    let (groups, nodes) = nodes.split_at(nodes.partition_point(|n| n.header.is_some()));
+    for e in edges.iter_mut() {
+        e.source -= groups.len();
+        e.target -= groups.len();
+    }
+    let spans = spans(groups, nodes);
+    let middle = middles(nodes, &edges, groups, &spans);
     let beyond = edges
         .iter()
         .filter(|e| e.source == e.target && e.source + 1 == nodes.len())
         .map(|e| middle[e.source] + looped(e) - LABEL_PAD)
         .fold(0.0, f64::max);
 
-    // Boxes stand on one line, so every line down starts level.
-    let tallest = nodes.iter().map(|n| n.h).fold(0.0, f64::max);
-    let floor = MARGIN + tallest;
-    let rects: Vec<Rect> = nodes
-        .iter()
-        .zip(&middle)
-        .map(|(n, &x)| Rect { x: x - n.w / 2.0, y: floor - n.h, w: n.w, h: n.h })
-        .collect();
-
-    let mut y = floor + LEAD - STEP_GAP;
+    let (rects, floor, bottom_of_headers) = headers(groups, nodes, &middle, &spans);
+    let mut y = bottom_of_headers + LEAD - STEP_GAP;
     let mut routes = Vec::with_capacity(edges.len());
     let mut tops = vec![0.0; frames.len()];
     let mut bottoms = vec![0.0; frames.len()];
@@ -213,7 +273,7 @@ pub(crate) fn layout(
     }
     let bottom = y + LEAD;
 
-    let sides = sides(&frames, edges, &middle);
+    let sides = sides(&frames, &edges, &middle);
     let mut placed: Vec<Frame> = Vec::with_capacity(frames.len());
     for (f, (text, parts)) in frames.into_iter().zip(parts).enumerate() {
         let (left, right) = sides[f];
@@ -226,6 +286,6 @@ pub(crate) fn layout(
     let beyond = sides.iter().map(|s| s.1).fold(beyond, f64::max);
 
     let lifelines = middle.iter().map(|&x| Lifeline { x, top: floor, bottom }).collect();
-    let width = rects.last().map_or(0.0, |r| r.x + r.w).max(beyond) + MARGIN;
+    let width = rects.iter().map(|r| r.x + r.w).fold(beyond, f64::max) + MARGIN;
     (Output { nodes: rects, edges: routes, width, height: bottom + MARGIN }, lifelines, placed)
 }

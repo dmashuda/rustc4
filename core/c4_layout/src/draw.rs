@@ -276,6 +276,7 @@ pub(crate) fn frames(framed: Vec<sequence::Frame>) -> Vec<Frame> {
 pub(crate) fn lifelines(view: &ComputedView, lines_down: &[sequence::Lifeline]) -> Vec<Lifeline> {
     view.nodes
         .iter()
+        .filter(|n| !n.group)
         .zip(lines_down)
         .map(|(node, line)| Lifeline {
             node: node.id.clone(),

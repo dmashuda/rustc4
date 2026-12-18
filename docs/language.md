@@ -279,7 +279,7 @@ Each takes one or more expressions separated by commas.
 | `a.b` | One element |
 | `a.*` | The children of `a` |
 | `a.**` | Everything inside `a`, at any depth |
-| `a._` | `a` and its children |
+| `a._` | In an element view, include `a` and children connected to the previous selection |
 | `element.kind = service`, `element.kind != service` | Every element of a kind, or not of it |
 | `element.tag = #legacy`, `element.tag != #legacy` | Every element with a tag, or without it |
 | `-> a` | `a` and whatever has a relationship to it |
@@ -290,7 +290,13 @@ Each takes one or more expressions separated by commas.
 
 Including elements also draws their relationships to the other elements
 in the view. In a view `of` a container, `include *` follows its children's
-relationships. It leaves out links between external neighbours.
+relationships. It leaves out links between external neighbours. A leaf without
+links to siblings keeps its parent for context. A neighbour brought in only
+by the wildcard drops out when its last relationship is excluded.
+
+A relationship added between collapsed boxes does not automatically move
+to a newly visible child. Include the child or its relationship to select
+that detail. Use `a.*` for all children, including disconnected ones.
 
 In an empty element view, `include -> desk`, `include desk ->` and
 `include -> desk ->` discover neighbours. Once the view contains elements,
@@ -414,7 +420,9 @@ views {
 ```
 
 By default the steps are drawn as numbered lines on a diagram. Add
-`variant sequence` to draw a sequence diagram instead.
+`variant sequence` to draw a sequence diagram instead. Explicitly included
+containers group their participants across the top. Only elements that
+take part in steps get lifelines.
 
 A step can have `notes`, `metadata` (shown in the viewer's panel when the
 step is selected) and its own `navigateTo`. A step of a kind is

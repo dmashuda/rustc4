@@ -153,7 +153,7 @@ fn extending_excluding_and_styling() {
 
     let view = ws.model.compute_view("picked").unwrap();
     let (nodes, edges) = summary(&view);
-    assert_eq!(nodes, ["customer", "shop.ui", "shop.api", "shop.db", "mail"]);
+    assert_eq!(nodes, ["customer", "shop", "shop.ui", "shop.api", "shop.db", "mail"]);
     assert!(!edges.iter().any(|e| e.contains("->mail")), "{edges:?}");
 }
 
@@ -196,10 +196,11 @@ fn a_dynamic_view_shows_its_steps_in_order() {
     // The ends of every step, and the group that was asked for; not
     // everything the model has between them.
     assert_eq!(nodes, ["customer", "shop", "shop.ui", "shop.api", "shop.db", "mail.smtp"]);
-    // A sequence of it has only who takes part, and no group round them.
+    // Keep the requested group around the participants.
     let sequence = view.taking_part();
-    assert_eq!(summary(&sequence).0, ["customer", "shop.ui", "shop.api", "shop.db", "mail.smtp"]);
-    assert!(sequence.nodes.iter().all(|n| n.parent.is_none() && !n.group));
+    assert_eq!(summary(&sequence).0, ["shop", "customer", "shop.ui", "shop.api", "shop.db", "mail.smtp"]);
+    assert!(sequence.nodes[0].group);
+    assert_eq!(sequence.nodes[2].parent.as_deref(), Some("shop"));
     assert_eq!(sequence.edges.len(), view.edges.len());
     assert_eq!(
         edges,
@@ -1911,4 +1912,186 @@ fn explicit_disconnected_host_keeps_its_sibling_zone_in_either_order() {
         );
         assert_eq!(view.nodes.last().unwrap().parent.as_deref(), Some("prod.obs"));
     }
+}
+
+#[test]
+fn expanding_a_target_does_not_move_unrelated_summary_links_to_its_children() {
+    let ws = load(&[Source {
+        name: "databases.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        app = box { a = box; b = box }
+        store = box { db = box }
+        app.a -> store.db 'write'
+        app.b -> store.db 'read'
+    }
+    views {
+        view detail { include app.*, store; include app.a -> store.* }
+        view all extends detail { include store.* }
+        view collapsed { include app.a, app -> store }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let edges = |id| summary(&ws.model.compute_view(id).unwrap()).1;
+    assert_eq!(edges("detail"), ["app.a->store.db | write"]);
+    assert_eq!(edges("all"), ["app.a->store.db | write", "app.b->store.db | read"]);
+    assert!(edges("collapsed").iter().any(|s| s.contains("write")));
+}
+
+#[test]
+fn expanded_children_only_follow_links_to_the_previous_selection() {
+    let ws = load(&[Source {
+        name: "catalogue.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        shop = box { web = box; cart = box; email = box; web -> cart; cart -> email }
+    }
+    views {
+        view empty { include shop._ }
+        view catalogue { include shop.web, shop._ }
+        view explicit { include shop.email, shop.web, shop._ }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let ids = |id| ws.model.compute_view(id).unwrap().nodes.into_iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids("empty"), ["shop"]);
+    assert_eq!(ids("catalogue"), ["shop", "shop.web", "shop.cart"]);
+    assert_eq!(ids("explicit"), ["shop", "shop.web", "shop.cart", "shop.email"]);
+}
+
+#[test]
+fn a_scoped_leaf_keeps_its_parent_but_only_connected_or_explicit_neighbours() {
+    let ws = load(&[Source {
+        name: "mobile.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        user = box
+        cloud = box { ui = box { mobile = box } }
+        user -> cloud
+        user -> cloud.ui.mobile
+    }
+    views {
+        view mobile of cloud.ui.mobile { include *, cloud }
+        view hidden of cloud.ui.mobile { include *; exclude * -> cloud.ui.mobile; include cloud }
+        view explicit of cloud.ui.mobile { include user, *; exclude * -> cloud.ui.mobile; include cloud }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let hidden = ws.model.compute_view("hidden").unwrap();
+    assert_eq!(summary(&hidden).0, ["cloud", "cloud.ui", "cloud.ui.mobile"]);
+    assert_eq!(hidden.nodes[2].parent.as_deref(), Some("cloud.ui"));
+    assert!(hidden.edges.is_empty());
+    for id in ["mobile", "explicit"] {
+        assert_eq!(
+            summary(&ws.model.compute_view(id).unwrap()).0,
+            ["user", "cloud", "cloud.ui", "cloud.ui.mobile"]
+        );
+    }
+}
+
+#[test]
+fn a_cross_branch_link_boxes_visible_services_without_requiring_a_named_root() {
+    let ws = load(&[Source {
+        name: "platform.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        user = box
+        platform = box { edge = box; orders = box; edge -> orders }
+        user -> platform.edge
+    }
+    views {
+        view named { include user, platform.orders, platform.edge }
+        view recursive { include platform.**, user }
+        view alone { include platform.** }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    for id in ["named", "recursive"] {
+        let v = ws.model.compute_view(id).unwrap();
+        assert_eq!(summary(&v).0, ["user", "platform", "platform.edge", "platform.orders"]);
+        assert!(v.nodes[2..].iter().all(|n| n.parent.as_deref() == Some("platform")));
+    }
+    assert_eq!(summary(&ws.model.compute_view("alone").unwrap()).0, ["platform.edge", "platform.orders"]);
+}
+
+#[test]
+fn explicit_links_survive_expansion_at_either_end() {
+    let ws = load(&[Source {
+        name: "explicit.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        customer = box
+        shop = box { ui = box; api = box }
+        store = box { db = box }
+        customer -> shop.ui 'browses'
+        shop.ui -> store.db 'writes'
+    }
+    views {
+        view direct { include shop -> store; include shop.api, store.db }
+        view incoming { include customer, shop.api; include -> shop }
+        view outgoing { include store, shop.api; include shop -> }
+        view both { include customer, store, shop.api; include -> shop -> }
+        view refreshed { include store; include shop ->; include shop.api, store.db }
+        view inferred { include shop.api, shop, customer; include customer -> }
+        view repeated extends incoming { include customer -> }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let edges = |id| summary(&ws.model.compute_view(id).unwrap()).1;
+    assert_eq!(edges("direct"), ["shop->store.db | writes"]);
+    assert_eq!(edges("incoming"), ["customer->shop | browses"]);
+    assert_eq!(edges("outgoing"), ["shop->store | writes"]);
+    assert_eq!(edges("both"), ["customer->shop | browses", "shop->store | writes"]);
+    assert_eq!(edges("refreshed"), ["shop->store.db | writes"]);
+    assert_eq!(edges("inferred"), edges("incoming"));
+    assert_eq!(edges("repeated"), edges("incoming"));
+}
+
+#[test]
+fn shorthand_keeps_a_container_until_a_child_connects_outside_it() {
+    let ws = load(&[Source {
+        name: "boundary.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        app = box { web = box; api = box { read = box; write = box } }
+        store = box
+        user = box
+        log = box
+        app.web -> store
+        app.api.write -> store
+        user -> app.api.write
+        app.api.read -> app.web
+        app.api.read -> log
+    }
+    views {
+        view incoming { include -> store; include app.api.read }
+        view outgoing { include user ->; include app.web }
+        view both { include -> store ->; include app.api.read }
+        view internal extends outgoing { include app.api.read }
+        view external extends incoming { include log }
+        view excluded extends external { exclude app.api.read -> log }
+        view detail { include -> store; include app.web }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let links = |id| ws.model.compute_view(id).unwrap().edges.into_iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(links("incoming"), ["app->store"]);
+    assert_eq!(links("outgoing"), ["user->app"]);
+    assert_eq!(links("both"), ["app->store"]);
+    assert_eq!(links("internal"), ["user->app", "app.api.read->app.web"]);
+    assert_eq!(links("external"), ["app.api.read->log"]);
+    assert_eq!(links("excluded"), ["app->store"]);
+    assert_eq!(links("detail"), ["app.web->store"]);
 }
