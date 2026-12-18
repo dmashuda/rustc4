@@ -2021,3 +2021,39 @@ fn a_cross_branch_link_boxes_visible_services_without_requiring_a_named_root() {
     }
     assert_eq!(summary(&ws.model.compute_view("alone").unwrap()).0, ["platform.edge", "platform.orders"]);
 }
+
+#[test]
+fn explicit_links_survive_expansion_at_either_end() {
+    let ws = load(&[Source {
+        name: "explicit.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        customer = box
+        shop = box { ui = box; api = box }
+        store = box { db = box }
+        customer -> shop.ui 'browses'
+        shop.ui -> store.db 'writes'
+    }
+    views {
+        view direct { include shop -> store; include shop.api, store.db }
+        view incoming { include customer, shop.api; include -> shop }
+        view outgoing { include store, shop.api; include shop -> }
+        view both { include customer, store, shop.api; include -> shop -> }
+        view refreshed { include store; include shop ->; include shop.api, store.db }
+        view inferred { include shop.api, shop, customer; include customer -> }
+        view repeated extends incoming { include customer -> }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let edges = |id| summary(&ws.model.compute_view(id).unwrap()).1;
+    assert_eq!(edges("direct"), ["shop->store.db | writes"]);
+    assert_eq!(edges("incoming"), ["customer->shop | browses"]);
+    assert_eq!(edges("outgoing"), ["shop->store | writes"]);
+    assert_eq!(edges("both"), ["customer->shop | browses", "shop->store | writes"]);
+    assert_eq!(edges("refreshed"), ["shop->store.db | writes"]);
+    // Naming the customer alone must not revive a hidden link at the shop.
+    assert!(edges("inferred").is_empty());
+    assert_eq!(edges("repeated"), edges("incoming"));
+}

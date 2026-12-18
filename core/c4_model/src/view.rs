@@ -341,7 +341,10 @@ enum RelFilter {
 struct Connection {
     source: usize,
     target: usize,
-    direct: bool,
+    // A relationship rule can name both ends or just one. Only the named
+    // ends may represent hidden children when their boxes expand.
+    named_source: bool,
+    named_target: bool,
 }
 
 struct Computing<'a> {
@@ -782,12 +785,12 @@ impl<'a> Computing<'a> {
         }
 
         for (r, rel) in tree.relations.iter().enumerate() {
-            let Some(Connection { source, target, direct }) = self.selected[r] else { continue };
+            let Some(link) = self.selected[r] else { continue };
+            let (source, target) = (link.source, link.target);
             if !self.visible[source]
                 || !self.visible[target]
-                || !direct
-                    && ((expanded[source] && source != rel.source)
-                        || (expanded[target] && target != rel.target))
+                || (!link.named_source && expanded[source] && source != rel.source)
+                || (!link.named_target && expanded[target] && target != rel.target)
             {
                 continue;
             }
@@ -949,7 +952,7 @@ impl<'a> Computing<'a> {
         if self.deployment {
             for r in 0..self.selected.len() {
                 if self.selected[r].is_some() {
-                    self.select(r, false);
+                    self.select(r);
                 }
             }
         }
@@ -1246,18 +1249,37 @@ impl<'a> Computing<'a> {
                 for (r, x, other) in links {
                     self.mark(x, group);
                     self.mark(other, group);
-                    self.select(r, false);
+                    // Use the declaration's direction even for a two-way link.
+                    let source = self.model.is_ancestor_or_self(x, self.model.relations[r].source);
+                    if let Some(link) = self.select(r) {
+                        link.named_source |= source;
+                        link.named_target |= !source;
+                    }
                 }
             }
         }
     }
 
-    fn select(&mut self, r: usize, direct: bool) {
+    fn select(&mut self, r: usize) -> Option<&mut Connection> {
         let rel = &self.model.relations[r];
-        self.selected[r] = self
-            .endpoint(rel.source)
-            .zip(self.endpoint(rel.target))
-            .map(|(source, target)| Connection { source, target, direct });
+        let Some((source, target)) = self.endpoint(rel.source).zip(self.endpoint(rel.target)) else {
+            self.selected[r] = None;
+            return None;
+        };
+        Some(self.record(r, source, target))
+    }
+
+    /// Refresh the visible pair without losing earlier explicit selections.
+    fn record(&mut self, r: usize, source: usize, target: usize) -> &mut Connection {
+        let link = self.selected[r].get_or_insert(Connection {
+            source,
+            target,
+            named_source: false,
+            named_target: false,
+        });
+        link.source = source;
+        link.target = target;
+        link
     }
 
     /// Each element expression connects its selection with the elements
@@ -1272,9 +1294,7 @@ impl<'a> Computing<'a> {
                 && !self.model.is_ancestor_or_self(a, b)
                 && !self.model.is_ancestor(b, a)
             {
-                if !self.selected[r].is_some_and(|c| c.direct && (c.source, c.target) == (a, b)) {
-                    self.selected[r] = Some(Connection { source: a, target: b, direct: false });
-                }
+                self.record(r, a, b);
                 if !self.deployment && self.scope.is_none() && !self.excluded[r] {
                     for (end, other) in [(a, b), (b, a)] {
                         let p = self.branch(end, other);
@@ -1298,7 +1318,10 @@ impl<'a> Computing<'a> {
                     for &t in to.iter().filter(|&&t| t != s && model.is_ancestor_or_self(t, b)) {
                         self.mark(s, group);
                         self.mark(t, group);
-                        self.select(r, true);
+                        if let Some(link) = self.select(r) {
+                            link.named_source = true;
+                            link.named_target = true;
+                        }
                     }
                 }
             };
