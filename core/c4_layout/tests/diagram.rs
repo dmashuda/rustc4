@@ -797,21 +797,38 @@ fn playground_production_keeps_replicas_together_inside_the_cluster() {
       primary -> orderDb; replica -> orderDb; basket -> redis
       pay -> payDb; inventory -> stockDb
       gateway -> basket; gateway -> primary; gateway -> replica; gateway -> pay
-      primary -> inventory; replica -> inventory; primary -> pay; replica -> pay
+      primary -> inventory; replica -> inventory; primary -> pay 'authorise payment'; replica -> pay
       primary -> broker 'publish'; replica -> broker 'publish'
       pay -> broker; inventory -> broker; broker -> shipping; broker -> alerts
       broker -> primary 'consume'; broker -> replica 'consume'
     }
-    views { deployment view production { include *, eks.**, rds.*, cache.*, queue.* } }";
+    views {
+        deployment view production { include *, eks.**, rds.*, cache.*, queue.* }
+        deployment view vertical { include *, eks.**, rds.*, cache.*, queue.*; autoLayout TopBottom }
+        deployment view ranked { include *, eks.**, rds.*, cache.*, queue.*; rank same { primary, replica } }
+    }";
     let ws = c4_model::load(&[c4_model::Source { name: "production.c4".into(), text: text.into() }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
-    let d = crate::layout(&ws.model.compute_view("production").unwrap(), &ws.model.colors);
-    assert_eq!((d.nodes.len(), d.edges.len()), (23, 22));
-    check_clearance(&d);
-    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
-    let primary = node("eks.ordering.primary");
-    let replica = node("eks.ordering.replica");
-    assert_eq!(primary.y, replica.y);
-    assert!(node("eks.edge.gateway").y < primary.y);
-    assert!(node("eks").y + node("eks").height <= node("rds").y);
+    for id in ["production", "vertical", "ranked"] {
+        let d = crate::layout(&ws.model.compute_view(id).unwrap(), &ws.model.colors);
+        assert_eq!((d.nodes.len(), d.edges.len()), (23, 22));
+        check_clearance(&d);
+        let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+        let primary = node("eks.ordering.primary");
+        let replica = node("eks.ordering.replica");
+        let gateway = node("eks.edge.gateway");
+        let cluster = node("eks");
+        if id == "production" {
+            assert!(d.width > d.height);
+            assert_eq!(primary.x, replica.x);
+            assert!(gateway.x < primary.x);
+            assert!(cluster.x + cluster.width <= node("rds").x);
+            assert!(cluster.x + cluster.width <= node("queue").x);
+            assert!(d.edges.iter().any(|e| e.source == "queue.broker" && e.target == primary.id));
+        } else {
+            assert_eq!(primary.y, replica.y);
+            assert!(gateway.y < primary.y);
+            assert!(cluster.y + cluster.height <= node("rds").y);
+        }
+    }
 }

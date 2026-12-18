@@ -76,6 +76,21 @@ impl Cluster {
 }
 
 impl Graph {
+    pub(super) fn ranked(
+        nodes: &[InNode],
+        edges: &[InEdge],
+        direction: Direction,
+        rank_gap: Option<f64>,
+        node_gap: Option<f64>,
+        ranks: &[InRank],
+    ) -> (Graph, Inputs) {
+        let (mut g, inputs) = Self::build(nodes, edges, direction, rank_gap, node_gap);
+        g.rank_together(ranks, &inputs.placed);
+        g.break_cycles();
+        g.rank();
+        (g, inputs)
+    }
+
     pub(super) fn build(
         nodes: &[InNode],
         edges: &[InEdge],
