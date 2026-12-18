@@ -16,11 +16,11 @@ fn named_custom_and_unknown() {
 }
 
 #[test]
-fn the_words_beside_a_gray_line_are_darker_than_it() {
+fn neutral_captions_are_darker_than_their_lines() {
     let none = BTreeMap::new();
     for gray in ["gray", "muted", "slate"] {
         assert_eq!(line(gray, &none), LINE_GRAY);
-        assert_eq!(line_text(gray, &none), LABEL_GRAY);
+        assert_eq!(caption_fill(gray, &none), LABEL_GRAY);
     }
-    assert_eq!(line_text("red", &none), line("red", &none));
+    assert_eq!(caption_fill("red", &none), line("red", &none));
 }

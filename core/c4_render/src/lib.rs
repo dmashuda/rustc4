@@ -580,13 +580,10 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
         outline(&mut out, item);
     }
     for item in &diagram.edges {
-        if let Some([left, top, right, bottom]) = item.label_bounds() {
+        if let (Some(fill), Some([left, top, right, bottom])) = (&item.caption_fill, item.label_bounds()) {
             let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
             marked(&mut out, item.mark.as_ref());
             out.push('>');
-            // Use the relationship colour even on transparent exports.
-            let fill = &item.labels[0].color;
-            let ink = c4_layout::theme::caption_ink(fill);
             let _ = write!(
                 out,
                 r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="3" fill="{}"/>"#,
@@ -597,7 +594,7 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
                 esc(fill)
             );
             for label in &item.labels {
-                write_text(&mut out, label, ink, "");
+                write_text(&mut out, label, &label.color, "");
             }
             out.push_str("</g>");
         }

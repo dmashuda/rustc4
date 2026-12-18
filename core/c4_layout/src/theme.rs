@@ -68,9 +68,8 @@ pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
     }
 }
 
-/// The color of the words beside a line: the line's, but for a gray line,
-/// whose words are a little darker than it to be read.
-pub fn line_text(name: &str, custom: &BTreeMap<String, String>) -> String {
+/// Neutral captions are a little darker than the stroke.
+pub fn caption_fill(name: &str, custom: &BTreeMap<String, String>) -> String {
     match name {
         "gray" | "muted" | "slate" => LABEL_GRAY.to_string(),
         other => element(other, custom).fill,

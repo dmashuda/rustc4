@@ -196,6 +196,9 @@ pub struct Edge {
     pub color: String,
     pub line: LineStyle,
     pub markers: Vec<Marker>,
+    /// Solid background behind the relationship text, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption_fill: Option<String>,
     pub labels: Vec<Label>,
     /// The whole label, for accessibility.
     pub title: String,

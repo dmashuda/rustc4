@@ -109,6 +109,7 @@ fn sample_edge(
         color: theme::line(&edge.style.color, colors),
         line: line_of(edge.style.line),
         markers: stroke.markers,
+        caption_fill: None,
         labels: Vec::new(),
         title: notation.to_string(),
         navigate_to: None,

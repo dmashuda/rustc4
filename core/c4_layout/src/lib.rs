@@ -98,11 +98,11 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
             .iter()
             .zip(placed.edges)
             .map(|((edge, words), route)| {
-                let color = theme::line_text(&edge.style.color, colors);
-                let labels = draw::edge_labels(words, route.label, horizontal, &color);
+                let fill = theme::caption_fill(&edge.style.color, colors);
+                let labels = draw::edge_labels(words, route.label, horizontal, &fill);
                 let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
                 let stroke = graph::stroke::finish(route.points, &edge.style, ink);
-                draw::edge(edge, stroke, labels, colors)
+                draw::edge(edge, stroke, labels, fill, colors)
             })
             .collect();
         Diagram {

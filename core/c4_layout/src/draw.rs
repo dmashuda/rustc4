@@ -134,14 +134,15 @@ pub(crate) fn edge_labels(
     words: &TextBlock,
     rect: Option<graph::Rect>,
     horizontal: bool,
-    color: &str,
+    fill: &str,
 ) -> Vec<Label> {
     rect.map_or_else(Vec::new, |rect| {
         let (x, anchor) =
             if horizontal { (rect.x + rect.w / 2.0, Anchor::Middle) } else { (rect.x, Anchor::Start) };
         let top = rect.y + (rect.h - words.h) / 2.0;
         debug_assert!(words.w <= rect.w.max(rect.h) + 1.0);
-        labels(words, x, top, anchor, |_| color).collect()
+        let ink = theme::caption_ink(fill);
+        labels(words, x, top, anchor, |_| ink).collect()
     })
 }
 
@@ -149,6 +150,7 @@ pub(crate) fn edge(
     edge: &ViewEdge,
     stroke: graph::stroke::Stroke,
     labels: Vec<Label>,
+    fill: String,
     colors: &BTreeMap<String, String>,
 ) -> Edge {
     Edge {
@@ -159,6 +161,7 @@ pub(crate) fn edge(
         color: theme::line(&edge.style.color, colors),
         line: line_of(edge.style.line),
         markers: stroke.markers,
+        caption_fill: (!labels.is_empty()).then_some(fill),
         labels,
         title: edge.label.clone(),
         navigate_to: edge.navigate_to.clone(),
@@ -202,8 +205,12 @@ pub(crate) fn mark_node(node: &mut Node, delta: Delta) {
 pub(crate) fn mark_edge(edge: &mut Edge, delta: Delta) {
     let mark = mark(delta);
     edge.color = mark.color.clone();
-    for label in &mut edge.labels {
-        label.color = mark.color.clone();
+    if let Some(fill) = &mut edge.caption_fill {
+        fill.clone_from(&mark.color);
+        let ink = theme::caption_ink(fill);
+        for label in &mut edge.labels {
+            ink.clone_into(&mut label.color);
+        }
     }
     if delta == Delta::Removed {
         edge.line = LineStyle::Dashed;

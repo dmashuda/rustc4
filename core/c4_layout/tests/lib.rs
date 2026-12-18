@@ -392,7 +392,7 @@ fn size_padding_and_text_size_change_the_box() {
     assert_eq!(roomy.labels.len(), plain.labels.len());
     assert!(roomy.width > plain.width && roomy.height > plain.height);
     assert!(plain.labels[0].size > TITLE_SIZE);
-    assert_eq!(roomy.labels[0].size, TITLE_SIZE);
+    assert_eq!(roomy.labels[0].size, plain.labels[0].size);
     assert_eq!(loud.labels[0].size, 21.75);
     assert!(loud.height > plain.height);
     // Text stays inside its box, whatever its size.
@@ -403,6 +403,24 @@ fn size_padding_and_text_size_change_the_box() {
             assert!(label.y > n.y && label.y < n.y + n.height);
         }
     }
+}
+
+#[test]
+fn padding_changes_the_insets_without_resizing_the_words() {
+    let d = drawn(
+        "specification { element box }
+        model {
+            a = box 'Orders' 'Takes the order'
+            b = box 'Orders' 'Takes the order' { style { padding large } }
+            c = box 'Orders' 'Takes the order' { style { padding small } }
+        }
+        views { view index { include * } }",
+    );
+    let sizes = |node: &Node| node.labels.iter().map(|l| l.size).collect::<Vec<_>>();
+    let plain = &d.nodes[0];
+    assert_eq!(sizes(plain), [16.8, 14.0]);
+    assert!(d.nodes.iter().all(|n| sizes(n) == sizes(plain)));
+    assert!(d.nodes[1].height > plain.height);
 }
 
 #[test]
@@ -807,12 +825,13 @@ fn a_view_beside_what_it_was_marks_what_differs() {
             assert!(apart, "{} is on {}", a.id, b.id);
         }
     }
-    // A line is drawn in the color for how it differs, its words too,
+    // A line is drawn in the color for how it differs, its caption background too,
     // whatever color it was; one that is gone dashed.
     let line = |id: &str| diagram.edges.iter().find(|e| e.id == id).unwrap();
     let (added, gone) = (line("a->new"), line("a->old"));
     assert_eq!(added.color, theme::delta(Delta::Added));
-    assert!(added.labels.iter().all(|l| l.color == theme::delta(Delta::Added)));
+    assert_eq!(added.caption_fill.as_deref(), Some(theme::delta(Delta::Added)));
+    assert!(added.labels.iter().all(|l| l.color == theme::caption_ink(&added.color)));
     assert_eq!((gone.color.as_str(), gone.line), (theme::delta(Delta::Removed), LineStyle::Dashed));
     assert_eq!(gone.mark.as_ref().unwrap().delta, Delta::Removed);
 

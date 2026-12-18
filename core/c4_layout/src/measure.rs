@@ -177,11 +177,11 @@ fn size(node: &ViewNode) -> Sized {
         Some(side) if direction == 0.0 => text.max(side),
         Some(side) => text + (side + ICON_GAP),
     };
-    let cw = (extent(words.w, dx) + 2.0 * PAD_X * pad).max(MIN_W * big);
-    let ch = (extent(words.h, dy) + 2.0 * PAD_Y * pad).max(MIN_H * big);
-    // Spend at most half of the default inset on larger type. Keep the
-    // line breaks, icon gap and outer footprint used for routing.
-    if look.text_size == Size::Medium && look.padding == Size::Medium && words.w > 0.0 {
+    // Fit type against the default footprint so changing padding never
+    // changes the font. Spend at most half of each inset on the words.
+    let default_w = extent(words.w, dx) + 2.0 * PAD_X;
+    let default_h = extent(words.h, dy) + 2.0 * PAD_Y;
+    if look.text_size == Size::Medium && words.w > 0.0 {
         let scale = 1.12_f64.min(1.0 + PAD_X / words.w).min(1.0 + PAD_Y / words.h);
         words.w *= scale;
         words.h *= scale;
@@ -191,6 +191,10 @@ fn size(node: &ViewNode) -> Sized {
             line.baseline *= scale;
         }
     }
+    // Scale the space left around the enlarged text and icon together.
+    let padded = |content: f64, default: f64| content + (default - content) * pad;
+    let cw = padded(extent(words.w, dx), default_w).max(MIN_W * big);
+    let ch = padded(extent(words.h, dy), default_h).max(MIN_H * big);
     let w = (cw + left + right).ceil();
     let h = (ch + above + below).ceil();
     // Centre within the usable area after rounding the front outline.
