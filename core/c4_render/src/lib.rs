@@ -345,7 +345,7 @@ fn node(out: &mut String, node: &Node, gray: &str) {
     if node.group {
         let _ = write!(
             out,
-            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="{}" fill-opacity="{}" stroke="{}" stroke-opacity="0.55" stroke-width="1.25"{}/>"#,
+            r#"<rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="{}" fill-opacity="{}" stroke="{}" stroke-opacity="0.42" stroke-width="1.5"{}/>"#,
             n(node.x),
             n(node.y),
             n(node.width),
@@ -586,11 +586,11 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             out.push('>');
             let _ = write!(
                 out,
-                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="3" fill="{}"/>"#,
+                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="4" fill="{}"/>"#,
                 n(left - 3.0),
-                n(top - 1.0),
+                n(top - 1.5),
                 n(right - left + 6.0),
-                n(bottom - top + 2.0),
+                n(bottom - top + 3.0),
                 esc(fill)
             );
             for label in &item.labels {

@@ -189,6 +189,12 @@ URL. Its description can come from a `.md` or `.txt` file through
 `descriptionFile`. Paths are written relative to the source file that
 contains them.
 
+A named icon such as `tech:rust` looks for `./icons/tech/rust.svg` beside
+the file that declares it. Both parts accept ASCII letters, digits, hyphens
+and underscores. Supply SVGs you have permission to use and redistribute.
+RustC4 ships no icon packs and never downloads named icons. A missing named
+icon gives a warning. Use an explicit path to require the file.
+
 Files are read along with the sources that refer to them, and `bundle` and
 `build` include them. An icon from a URL is fetched by the browser when the
 diagram is displayed. `export png` does not fetch anything, so it draws

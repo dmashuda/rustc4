@@ -40,7 +40,7 @@ fn boxes_fit_their_text() {
     assert_eq!(d.nodes.len(), 2);
     let customer = &d.nodes[0];
     assert_eq!(customer.shape, Shape::Person);
-    assert_eq!(customer.fill, "#428a4f");
+    assert_eq!(customer.fill, "#286c42");
     let texts: Vec<_> = customer.labels.iter().map(|l| l.text.as_str()).collect();
     assert_eq!(texts, ["Customer", "Someone who buys things from the", "shop, now and then"]);
     for label in &customer.labels {
@@ -88,7 +88,7 @@ fn lines_have_curves_marks_and_labels() {
     let tip = calls.markers[0].points[0];
     assert_eq!(tip.y, api.y);
     assert!(tip.x > api.x && tip.x < api.x + api.width);
-    assert_eq!(calls.path.last().unwrap().y, api.y - 9.0);
+    assert_eq!(calls.path.last().unwrap().y, api.y - 8.5);
 
     // The summary arrow is visible on the landscape, before the shop expands.
     let landscape = diagram("index");
@@ -492,8 +492,8 @@ fn an_icon_has_its_place_beside_the_words() {
     assert!(icon("top").y < words("top").y && icon("bottom").y > words("bottom").y);
     // A group's is before its title.
     let (outer, mark) = (node("outer"), icon("outer"));
-    assert_eq!((mark.x, mark.width), (outer.x + 16.0, 16.0));
-    assert_eq!(outer.labels[0].x, mark.x + 22.0);
+    assert_eq!((mark.x, mark.width), (outer.x + 18.0, 16.0));
+    assert_eq!(outer.labels[0].x, mark.x + 24.0);
 }
 
 #[test]
@@ -663,7 +663,7 @@ fn a_legend_follows_what_the_view_shows() {
     let looks: Vec<(&str, &str)> = legend.nodes.iter().map(|n| (n.title.as_str(), n.fill.as_str())).collect();
     assert_eq!(
         looks,
-        [("A service we run, day and night, whatever happens", "#3b82f6"), ("Marked", "#ac4d39")]
+        [("A service we run, day and night, whatever happens", "#245db5"), ("Marked", "#ac4d39")]
     );
     // Narrow drawing, so one under the other; and the drawing is made
     // wide enough for the legend.

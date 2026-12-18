@@ -208,9 +208,9 @@ views {
     assert_eq!(
         messages,
         [
-            "1:Bundled icons ('tech:rust') are not supported yet; use a URL, or the path of an image file like './rust.svg'.",
+            "1:No local SVG for 'tech:rust'. Supply './icons/tech/rust.svg' beside this source.",
             "2:'likec4lib' blocks are not supported yet; this one is ignored.",
-            "4:Bundled icons ('aws:lambda') are not supported yet; use a URL, or the path of an image file like './lambda.svg'.",
+            "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
             "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
             "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
             "5:Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.",
@@ -1017,4 +1017,41 @@ views 'Elsewhere' {
             ("foldered", "Elsewhere / foldered"),
         ]
     );
+}
+
+#[test]
+fn named_icons_request_only_local_assets_and_reuse_the_svg_loader() {
+    let model = Source {
+        name: "shop/m.c4".into(),
+        text: "specification { element box }
+model {
+    a = box { icon bootstrap:db-2 }
+    b = box { icon bootstrap:db-2 }
+    c = box { icon ./icons/bootstrap/db-2.svg }
+}"
+        .into(),
+    };
+    let ws = load(std::slice::from_ref(&model));
+    assert_eq!(ws.wanted, ["shop/icons/bootstrap/db-2.svg"]);
+    assert_eq!(ws.errors().count(), 1); // Only the explicit path is required.
+    let image = Source::from_bytes(&ws.wanted[0], b"<svg/>").unwrap();
+    let ws = load(&[model, image]);
+    assert!(ws.wanted.is_empty() && ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    for name in ["a", "b", "c"] {
+        assert_eq!(
+            ws.model.element(name).unwrap().style.icon.as_deref(),
+            Some("data:image/svg+xml;base64,PHN2Zy8+")
+        );
+    }
+}
+
+#[test]
+fn malformed_icon_names_never_request_files() {
+    for value in ["tech:../db", "..:db", "a:b:c", ":db", "a:", "a:b/c", r"a:b\\c"] {
+        let ws = load(&[Source {
+            name: "m.c4".into(),
+            text: format!("specification {{ element box }} model {{ a = box {{ icon '{value}' }} }}"),
+        }]);
+        assert!(ws.wanted.is_empty() && !ws.diagnostics.is_empty(), "{value}");
+    }
 }

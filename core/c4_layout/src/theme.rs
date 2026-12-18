@@ -13,13 +13,9 @@ pub struct Swatch {
     pub text_soft: String,
 }
 
-fn swatch(fill: &str, stroke: &str, text: &str, text_soft: &str) -> Swatch {
-    Swatch { fill: fill.into(), stroke: stroke.into(), text: text.into(), text_soft: text_soft.into() }
-}
-
 /// Default lines and labels on a light page.
-pub const LINE_GRAY: &str = "#626f83";
-pub const LABEL_GRAY: &str = "#414e63";
+pub const LINE_GRAY: &str = "#586b83";
+pub const LABEL_GRAY: &str = "#29384f";
 
 /// Pick the neutral ink for a known page background. Keep the model's
 /// own colours independent of the page.
@@ -35,45 +31,53 @@ pub fn label_gray(background: Option<&str>) -> &'static str {
     }
 }
 
+/// Black and white have equal contrast at sqrt(1.05 * 0.05) - 0.05.
+const INK_THRESHOLD: f64 = 0.179;
+
 /// Use the higher-contrast of black and white on a solid caption.
-/// Their WCAG contrast ratios are equal at sqrt(1.05 * 0.05) - 0.05.
 pub fn caption_ink(fill: &str) -> &'static str {
-    if c4_model::parse_hex(fill).is_some_and(|rgb| luminance(rgb) > 0.179) { "#000" } else { "#fff" }
+    if c4_model::parse_hex(fill).is_some_and(|rgb| luminance(rgb) > INK_THRESHOLD) { "#000" } else { "#fff" }
+}
+
+/// A header sits on a pale tint. Very light borders need darker type.
+pub(crate) fn heading(stroke: &str) -> &str {
+    if c4_model::parse_hex(stroke).is_some_and(|rgb| luminance(rgb) > 0.14) { LABEL_GRAY } else { stroke }
+}
+
+fn rgb(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8) {
+    const PRIMARY: (u8, u8, u8) = (0x24, 0x5d, 0xb5);
+    match name {
+        "secondary" | "sky" => (0x03, 0x65, 0x96),
+        "muted" | "slate" => (0x50, 0x62, 0x7a),
+        "indigo" => (0x51, 0x47, 0xb5),
+        "red" => (0xac, 0x4d, 0x39),
+        "green" => (0x28, 0x6c, 0x42),
+        "amber" => (0x93, 0x49, 0x1e),
+        "gray" => (0x60, 0x62, 0x66),
+        "primary" | "blue" => PRIMARY,
+        other => c4_model::parse_hex(custom.get(other).map_or(other, String::as_str)).unwrap_or(PRIMARY),
+    }
 }
 
 pub fn element(name: &str, custom: &BTreeMap<String, String>) -> Swatch {
+    from_rgb(rgb(name, custom))
+}
+
+/// Neutral captions are darker than their strokes. Colored relationships
+/// use the same solid color for both.
+fn relationship(name: &str, custom: &BTreeMap<String, String>, neutral: &str) -> String {
     match name {
-        "primary" | "blue" => swatch("#3b82f6", "#2563eb", "#eff6ff", "#bfdbfe"),
-        "secondary" | "sky" => swatch("#0284c7", "#0369a1", "#f0f9ff", "#b6ecf7"),
-        "muted" | "slate" => swatch("#64748b", "#475569", "#f8fafc", "#cbd5e1"),
-        "indigo" => swatch("#6366f1", "#4f46e5", "#eef2ff", "#c7d2fe"),
-        "red" => swatch("#ac4d39", "#853a2d", "#fbd3cb", "#f5b2a3"),
-        "green" => swatch("#428a4f", "#2d5d39", "#f8fafc", "#c2f0c2"),
-        "amber" => swatch("#a35829", "#7e451d", "#ffe0c2", "#f9b27c"),
-        "gray" => swatch("#737373", "#525252", "#fafafa", "#d4d4d4"),
-        // One of the model's, or one written out (`#rrggbb`).
-        other => match c4_model::parse_hex(custom.get(other).map_or(other, String::as_str)) {
-            Some(rgb) => from_rgb(rgb),
-            None => element("primary", custom),
-        },
+        "gray" | "muted" | "slate" => neutral.to_owned(),
+        _ => hex(rgb(name, custom)),
     }
 }
 
-/// The color of a line. Gray is the page-neutral one; any other is the
-/// element color of that name.
 pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
-    match name {
-        "gray" | "muted" | "slate" => LINE_GRAY.to_string(),
-        other => element(other, custom).fill,
-    }
+    relationship(name, custom, LINE_GRAY)
 }
 
-/// Neutral captions are a little darker than the stroke.
 pub fn caption_fill(name: &str, custom: &BTreeMap<String, String>) -> String {
-    match name {
-        "gray" | "muted" | "slate" => LABEL_GRAY.to_string(),
-        other => element(other, custom).fill,
-    }
+    relationship(name, custom, LABEL_GRAY)
 }
 
 /// The color that says how something differs from what it was. Each reads
@@ -106,13 +110,18 @@ fn luminance(rgb: (u8, u8, u8)) -> f64 {
 /// A swatch around a color someone picked: a darker border, and text in
 /// whichever of light and dark stands out against it.
 fn from_rgb(rgb: (u8, u8, u8)) -> Swatch {
-    let (black, white) = ((0, 0, 0), (255, 255, 255));
-    let (text, text_soft) = if luminance(rgb) > 0.4 {
-        (mix(rgb, black, 0.85), mix(rgb, black, 0.6))
-    } else {
-        (mix(rgb, white, 0.92), mix(rgb, white, 0.7))
-    };
-    Swatch { fill: hex(rgb), stroke: hex(mix(rgb, black, 0.25)), text: hex(text), text_soft: hex(text_soft) }
+    let background = luminance(rgb);
+    let ink = if background > INK_THRESHOLD { (0, 0, 0) } else { (255, 255, 255) };
+    // Subdue metadata only when small print still has 4.5:1 contrast.
+    let soft = mix(rgb, ink, 0.85);
+    let foreground = luminance(soft);
+    let contrast = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
+    Swatch {
+        fill: hex(rgb),
+        stroke: hex(mix(rgb, (0, 0, 0), 0.25)),
+        text: hex(ink),
+        text_soft: hex(if contrast >= 4.5 { soft } else { ink }),
+    }
 }
 
 #[cfg(test)]

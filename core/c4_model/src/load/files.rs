@@ -85,7 +85,22 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// A collection is just a directory beside the declaring source. Neither
+/// component of a symbolic name can introduce path separators or traversal.
+fn named_icon(value: &str) -> Option<String> {
+    let (collection, name) = value.split_once(':')?;
+    let valid =
+        |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'));
+    (valid(collection) && valid(name)).then(|| format!("icons/{collection}/{name}.svg"))
+}
+
 impl Builder<'_> {
+    fn request(&mut self, name: &str) {
+        if !self.wanted.iter().any(|path| path == name) {
+            self.wanted.push(name.to_owned());
+        }
+    }
+
     /// The text of a `descriptionFile`: a text file among the sources,
     /// named from the file that asks for it.
     pub(super) fn description_file(&mut self, path: &str, span: Span) -> Option<Text> {
@@ -105,9 +120,7 @@ impl Builder<'_> {
             Some(file) if name.to_ascii_lowercase().ends_with(".txt") => Some(Text::plain(&file.text)),
             Some(file) => Some(Text::markdown(&file.text)),
             None => {
-                if !self.wanted.contains(&name) {
-                    self.wanted.push(name.clone());
-                }
+                self.request(&name);
                 self.error(
                     span,
                     format!("There is no file '{name}' for this description: check the path, or write the text as its description."),
@@ -131,42 +144,49 @@ impl Builder<'_> {
             self.warn(span, "Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.".into(),
             );
             return None;
-        } else if value.starts_with("./") || value.starts_with("../") {
-            let kind = raster(value);
-            if kind.is_none() && !lower.ends_with(".svg") {
-                self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL."),
+        } else {
+            let named = named_icon(value);
+            let path = named.as_deref().unwrap_or(value);
+            let kind = raster(path);
+            if named.is_none() && !value.starts_with("./") && !value.starts_with("../") {
+                self.warn(
+                    span,
+                    format!("Invalid icon '{value}'. Use collection:name, a relative image path or a URL."),
                 );
                 return None;
             }
-            let name = beside(source, value);
-            match (self.sources.iter().find(|s| s.name == name), kind) {
-                (Some(image), None) => data_url(&image.text),
-                // Whoever read the file gave its bytes in base64.
-                (Some(image), Some(kind)) => {
-                    if image.text.len() > LARGE_IMAGE {
-                        self.warn(span, format!(
-                                "The image '{name}' is large ({} KB) and every box with this icon carries it: use a smaller one, or an SVG.",
-                                image.text.len() / 4 * 3 / 1024
-                            ),
-                        );
-                    }
-                    format!("data:{kind};base64,{}", image.text)
-                }
-                (None, _) => {
-                    if !self.wanted.contains(&name) {
-                        self.wanted.push(name.clone());
-                    }
+            if kind.is_none() && !path.to_ascii_lowercase().ends_with(".svg") {
+                self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL."));
+                return None;
+            }
+            let name = beside(source, path);
+            let Some(image) = self.sources.iter().find(|s| s.name == name) else {
+                self.request(&name);
+                if named.is_some() {
+                    self.warn(
+                        span,
+                        format!("No local SVG for '{value}'. Supply './{path}' beside this source."),
+                    );
+                } else {
                     self.error(
                         span,
                         format!("There is no file '{name}' for this icon: check the path, or use a URL."),
                     );
-                    return None;
                 }
+                return None;
+            };
+            if let Some(kind) = kind {
+                // Whoever read the file gave its bytes in base64.
+                if image.text.len() > LARGE_IMAGE {
+                    self.warn(span, format!(
+                        "The image '{name}' is large ({} KB) and every box with this icon carries it: use a smaller one, or an SVG.",
+                        image.text.len() / 4 * 3 / 1024
+                    ));
+                }
+                format!("data:{kind};base64,{}", image.text)
+            } else {
+                data_url(&image.text)
             }
-        } else {
-            self.warn(span, format!("Bundled icons ('{value}') are not supported yet; use a URL, or the path of an image file like './{}.svg'.", value.rsplit(':').next().unwrap_or(value)),
-            );
-            return None;
         };
         Some(Some(href))
     }
