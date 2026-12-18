@@ -341,10 +341,6 @@ enum RelFilter {
 struct Connection {
     source: usize,
     target: usize,
-    // A relationship rule can name both ends or just one. Only the named
-    // ends may represent hidden children when their boxes expand.
-    named_source: bool,
-    named_target: bool,
 }
 
 struct Computing<'a> {
@@ -773,38 +769,38 @@ impl<'a> Computing<'a> {
     fn lifted(&self) -> Vec<ViewEdge> {
         let tree = self.model;
         let mut by_ends: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-        // A collapsed box represents its descendants. Once expanded, it
-        // represents itself. An explicit relationship can still name the box.
-        let mut expanded = vec![false; self.visible.len()];
-        if !self.deployment {
-            for (i, &shown) in self.visible.iter().enumerate() {
-                if shown && let Some(p) = tree.ancestors(i).find(|&p| self.visible[p]) {
-                    expanded[p] = true;
-                }
-            }
-        }
-
-        for (r, rel) in tree.relations.iter().enumerate() {
-            let Some(link) = self.selected[r] else { continue };
-            let (source, target) = (link.source, link.target);
-            if !self.visible[source]
+        for (r, selection) in self.selected.iter().enumerate() {
+            let Some(Connection { source, target }) = *selection else { continue };
+            if self.excluded[r]
+                || !self.visible[source]
                 || !self.visible[target]
-                || (!link.named_source && expanded[source] && source != rel.source)
-                || (!link.named_target && expanded[target] && target != rel.target)
+                || tree.is_ancestor_or_self(source, target)
+                || tree.is_ancestor(target, source)
             {
-                continue;
-            }
-            if tree.is_ancestor_or_self(source, target) || tree.is_ancestor(target, source) {
-                continue;
-            }
-            if self.excluded[r] {
                 continue;
             }
             by_ends.entry((source, target)).or_default().push(r);
         }
-        // A more specific connection replaces its summaries, in the same
-        // direction only. Work from the links left after all exclusions.
         if !self.deployment {
+            // An isolated child or a link between siblings does not replace
+            // the container's external links. Only a line across its border
+            // exposes detail, and declarations on the container itself stay.
+            let mut expanded = vec![false; self.visible.len()];
+            for &(a, b) in by_ends.keys() {
+                for (end, other) in [(a, b), (b, a)] {
+                    for p in self.boundaries(end, other) {
+                        expanded[p] = true;
+                    }
+                }
+            }
+            by_ends.retain(|&(a, b), relations| {
+                relations.retain(|&r| {
+                    let rel = &tree.relations[r];
+                    (!expanded[a] || a == rel.source) && (!expanded[b] || b == rel.target)
+                });
+                !relations.is_empty()
+            });
+            // A more specific connection replaces summaries in the same direction.
             let lineage = |i| std::iter::once(i).chain(tree.ancestors(i));
             for (a, b) in by_ends.keys().copied().collect::<Vec<_>>() {
                 for s in lineage(a) {
@@ -1074,9 +1070,14 @@ impl<'a> Computing<'a> {
         inside(rel.source) || inside(rel.target)
     }
 
+    /// Containers enclosing one endpoint but not the other, innermost first.
+    fn boundaries(&self, end: usize, other: usize) -> impl Iterator<Item = usize> + '_ {
+        self.model.ancestors(end).take_while(move |&p| !self.model.is_ancestor_or_self(p, other))
+    }
+
     /// The outermost branch containing one endpoint but not the other.
     fn branch(&self, end: usize, other: usize) -> usize {
-        self.model.ancestors(end).take_while(|&p| !self.model.is_ancestor(p, other)).last().unwrap_or(end)
+        self.boundaries(end, other).last().unwrap_or(end)
     }
 
     /// Return each matching relationship with the box at its other end.
@@ -1249,37 +1250,18 @@ impl<'a> Computing<'a> {
                 for (r, x, other) in links {
                     self.mark(x, group);
                     self.mark(other, group);
-                    // Use the declaration's direction even for a two-way link.
-                    let source = self.model.is_ancestor_or_self(x, self.model.relations[r].source);
-                    if let Some(link) = self.select(r) {
-                        link.named_source |= source;
-                        link.named_target |= !source;
-                    }
+                    self.select(r);
                 }
             }
         }
     }
 
-    fn select(&mut self, r: usize) -> Option<&mut Connection> {
+    fn select(&mut self, r: usize) {
         let rel = &self.model.relations[r];
-        let Some((source, target)) = self.endpoint(rel.source).zip(self.endpoint(rel.target)) else {
-            self.selected[r] = None;
-            return None;
-        };
-        Some(self.record(r, source, target))
-    }
-
-    /// Refresh the visible pair without losing earlier explicit selections.
-    fn record(&mut self, r: usize, source: usize, target: usize) -> &mut Connection {
-        let link = self.selected[r].get_or_insert(Connection {
-            source,
-            target,
-            named_source: false,
-            named_target: false,
-        });
-        link.source = source;
-        link.target = target;
-        link
+        self.selected[r] = self
+            .endpoint(rel.source)
+            .zip(self.endpoint(rel.target))
+            .map(|(source, target)| Connection { source, target });
     }
 
     /// Each element expression connects its selection with the elements
@@ -1294,7 +1276,7 @@ impl<'a> Computing<'a> {
                 && !self.model.is_ancestor_or_self(a, b)
                 && !self.model.is_ancestor(b, a)
             {
-                self.record(r, a, b);
+                self.selected[r] = Some(Connection { source: a, target: b });
                 if !self.deployment && self.scope.is_none() && !self.excluded[r] {
                     for (end, other) in [(a, b), (b, a)] {
                         let p = self.branch(end, other);
@@ -1318,10 +1300,7 @@ impl<'a> Computing<'a> {
                     for &t in to.iter().filter(|&&t| t != s && model.is_ancestor_or_self(t, b)) {
                         self.mark(s, group);
                         self.mark(t, group);
-                        if let Some(link) = self.select(r) {
-                            link.named_source = true;
-                            link.named_target = true;
-                        }
+                        self.select(r);
                     }
                 }
             };

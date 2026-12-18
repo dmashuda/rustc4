@@ -2053,7 +2053,45 @@ fn explicit_links_survive_expansion_at_either_end() {
     assert_eq!(edges("outgoing"), ["shop->store | writes"]);
     assert_eq!(edges("both"), ["customer->shop | browses", "shop->store | writes"]);
     assert_eq!(edges("refreshed"), ["shop->store.db | writes"]);
-    // Naming the customer alone must not revive a hidden link at the shop.
-    assert!(edges("inferred").is_empty());
+    assert_eq!(edges("inferred"), edges("incoming"));
     assert_eq!(edges("repeated"), edges("incoming"));
+}
+
+#[test]
+fn shorthand_keeps_a_container_until_a_child_connects_outside_it() {
+    let ws = load(&[Source {
+        name: "boundary.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        app = box { web = box; api = box { read = box; write = box } }
+        store = box
+        user = box
+        log = box
+        app.web -> store
+        app.api.write -> store
+        user -> app.api.write
+        app.api.read -> app.web
+        app.api.read -> log
+    }
+    views {
+        view incoming { include -> store; include app.api.read }
+        view outgoing { include user ->; include app.web }
+        view both { include -> store ->; include app.api.read }
+        view internal extends outgoing { include app.api.read }
+        view external extends incoming { include log }
+        view excluded extends external { exclude app.api.read -> log }
+        view detail { include -> store; include app.web }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let links = |id| ws.model.compute_view(id).unwrap().edges.into_iter().map(|e| e.id).collect::<Vec<_>>();
+    assert_eq!(links("incoming"), ["app->store"]);
+    assert_eq!(links("outgoing"), ["user->app"]);
+    assert_eq!(links("both"), ["app->store"]);
+    assert_eq!(links("internal"), ["user->app", "app.api.read->app.web"]);
+    assert_eq!(links("external"), ["app.api.read->log"]);
+    assert_eq!(links("excluded"), ["app->store"]);
+    assert_eq!(links("detail"), ["app.web->store"]);
 }
