@@ -57,10 +57,10 @@ impl Server {
     /// left out until the next time.
     fn read_disk(&mut self) {
         let mut files = Vec::new();
-        for root in &self.roots {
+        for root in self.roots.iter().filter(|p| crate::inputs::local(p)) {
             // Absolute, as the editor names files.
             let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
-            let _ = crate::collect(&root, &mut files);
+            let _ = crate::inputs::collect(&root, &mut files);
         }
         files.sort();
         files.dedup();
@@ -95,8 +95,9 @@ impl Server {
         // again with them.
         let unread: Vec<String> =
             workspace.wanted.iter().filter(|w| !self.assets.contains_key(*w)).cloned().collect();
+        let assets = crate::inputs::Assets::new(&self.roots);
         for name in unread {
-            let found = std::fs::read(&name).ok().and_then(|bytes| Source::from_bytes(name.clone(), &bytes));
+            let found = assets.read(&name);
             self.assets.insert(name, found);
         }
         let given: Vec<Source> =

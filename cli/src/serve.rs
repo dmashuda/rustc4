@@ -24,7 +24,7 @@ use c4_model::{Source, Workspace};
 use c4_review::{Author, Change, Review};
 
 use crate::review::Failed;
-use crate::{collect, read_sources, report, review, site};
+use crate::{inputs, report, review, site};
 
 /// How often the files are looked at.
 const POLL: Duration = Duration::from_millis(250);
@@ -91,23 +91,24 @@ type Stamp = Vec<(PathBuf, Option<(Option<SystemTime>, u64)>)>;
 fn stamp(paths: &[PathBuf], named: &[String]) -> Stamp {
     let mut files = Vec::new();
     for path in paths {
-        if collect(path, &mut files).is_err() {
+        if inputs::collect(path, &mut files).is_err() {
             files.push(path.clone());
         }
     }
-    files.extend(named.iter().map(PathBuf::from));
+    let assets = inputs::Assets::new(paths);
+    files.extend(named.iter().filter_map(|name| assets.file(name)));
     files
         .into_iter()
         .map(|file| {
-            let seen = seen(&file);
+            let seen = stamp_of(file.metadata());
             (file, seen)
         })
         .collect()
 }
 
 /// When a file was written and how long it is; `None` if it is not there.
-fn seen(file: &Path) -> Option<(Option<SystemTime>, u64)> {
-    std::fs::metadata(file).ok().map(|m| (m.modified().ok(), m.len()))
+fn stamp_of(meta: std::io::Result<std::fs::Metadata>) -> Seen {
+    meta.ok().map(|m| (m.modified().ok(), m.len()))
 }
 
 /// A file as last looked at: when it was written and how long it is.
@@ -125,7 +126,7 @@ struct Followed {
 
 impl Followed {
     fn of(file: &Path) -> Followed {
-        Followed { read: seen(file), unread: None }
+        Followed { read: stamp_of(file.symlink_metadata()), unread: None }
     }
 
     /// Has `read` read the file if it is not as it was when last read.
@@ -133,7 +134,7 @@ impl Followed {
     /// again the next time, as it may be readable then with nothing more
     /// written to it.
     fn follow(&mut self, file: &Path, err: &mut dyn Write, read: impl FnOnce() -> Result<(), String>) {
-        let now = seen(file);
+        let now = stamp_of(file.symlink_metadata());
         if now == self.read {
             return;
         }
@@ -175,18 +176,13 @@ fn follow_review(shared: &Shared, before: &mut (Followed, Followed), err: &mut d
     });
 }
 
-/// Every file a change to which changes the model, besides those under the
-/// paths: the ones the sources name, read or still wanted.
-fn named(sources: &[Source], ws: &Workspace) -> Vec<String> {
-    sources.iter().map(|s| s.name.clone()).chain(ws.wanted.iter().cloned()).collect()
-}
-
 fn counts(ws: &Workspace) -> String {
     ws.model.counts().join(", ")
 }
 
 pub struct Server {
     listener: TcpListener,
+    watched: Vec<String>,
     paths: Vec<PathBuf>,
     shared: Arc<Shared>,
 }
@@ -203,7 +199,7 @@ impl Server {
         legend: bool,
         review: Option<PathBuf>,
     ) -> Result<Server, String> {
-        let sources = read_sources(&paths)?;
+        let inputs::Inputs { sources, watched } = inputs::read(&paths)?;
         let (mut said, mut baseline) = (String::new(), Vec::new());
         if let Some(file) = &review {
             // One that is not a review is not written over: say so now.
@@ -228,7 +224,7 @@ impl Server {
             let mut live = lock(&shared.live);
             live.bundle = shared.bundle(&live.sources, &live.baseline)?;
         }
-        Ok(Server { listener, paths, shared: Arc::new(shared) })
+        Ok(Server { listener, paths, shared: Arc::new(shared), watched })
     }
 
     pub fn addr(&self) -> Result<SocketAddr, String> {
@@ -239,14 +235,13 @@ impl Server {
     /// the process is stopped.
     pub fn run(self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
         let addr = self.addr()?;
-        let Server { listener, paths, shared } = self;
-        let mut watched = {
+        let Server { listener, paths, shared, mut watched } = self;
+        {
             let live = lock(&shared.live);
             let ws = c4_model::load(&live.sources);
             report(&ws, err);
             let _ = writeln!(out, "http://{addr}: {}; following the files (ctrl-c stops)", counts(&ws));
-            named(&live.sources, &ws)
-        };
+        }
         if let Some(file) = &shared.review {
             let _ = writeln!(out, "reviewing: what is said is kept in {}", file.display());
             let accepted = review::baseline_for(file);
@@ -274,16 +269,17 @@ impl Server {
                 continue;
             }
             let mut live = lock(&shared.live);
-            let read = read_sources(&paths)
-                .and_then(|sources| Ok((shared.bundle(&sources, &live.baseline)?, sources)));
+            let read = inputs::read(&paths)
+                .and_then(|input| Ok((shared.bundle(&input.sources, &live.baseline)?, input)));
             match read {
                 // Written again with the same in it.
                 Ok((same, _)) if same == live.bundle => {}
-                Ok((new, sources)) => {
+                Ok((new, input)) => {
+                    let sources = input.sources;
                     let ws = c4_model::load(&sources);
                     report(&ws, err);
                     let _ = writeln!(out, "changed: {}", counts(&ws));
-                    watched = named(&sources, &ws);
+                    watched = input.watched;
                     live.version += 1;
                     live.sources = sources;
                     live.bundle = new;

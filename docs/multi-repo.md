@@ -14,6 +14,10 @@ rustc4 bundle repos/*/architecture -o org.json  # gather it into one file
 rustc4 build  org.json -o site                  # build one site for all of it
 ```
 
+If a source refers to an icon or description in a shared directory,
+include that directory too, for example `rustc4 check app/architecture shared`.
+Only pass roots whose contents you trust the combined model to read.
+
 A bundle holds all the sources, with their icons and description files, in
 a single JSON file. Every command accepts a bundle wherever it accepts a
 directory. A typical setup has a scheduled job that checks out each

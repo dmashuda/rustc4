@@ -103,11 +103,11 @@ fn a_stack_is_its_shape_twice() {
 fn an_icon_is_an_image_under_the_words() {
     let out = render(
         "specification { element box }
-            model { one = box 'One' { icon https://example.com/a.svg?x=1&y=2 } }
+            model { one = box 'One' { icon 'data:image/svg+xml;base64,PHN2Zy8+' } }
             views { view index { include * } }",
         &SvgOptions::default(),
     );
-    let image = r#"<image href="https://example.com/a.svg?x=1&amp;y=2" x="57.54" y="44" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>"#;
+    let image = r#"<image href="data:image/svg+xml;base64,PHN2Zy8+" x="57.54" y="44" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>"#;
     let (shape, at, words) = (out.find("<rect").unwrap(), out.find(image), out.find("<text").unwrap());
     assert!(at.is_some_and(|at| shape < at && at < words), "{out}");
 }

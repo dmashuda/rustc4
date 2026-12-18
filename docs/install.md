@@ -55,17 +55,19 @@ drawing PNGs. It has no shell and no base distribution.
 your model there and pass the command as usual:
 
 ```bash
-docker run --rm -v "$PWD:/work" ghcr.io/dmashuda/rustc4 check .
-docker run --rm -v "$PWD:/work" --user "$(id -u):$(id -g)" ghcr.io/dmashuda/rustc4 export png . -o out
-docker run --rm -v "$PWD:/work" -p 8080:8080 ghcr.io/dmashuda/rustc4 serve .
-docker run --rm -i -v "$PWD:/work" ghcr.io/dmashuda/rustc4 mcp .
+docker run --rm --network none -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4 check .
+docker run --rm --network none -v "$PWD:/work" --user "$(id -u):$(id -g)" ghcr.io/dmashuda/rustc4 export png . -o out
+docker run --rm -v "$PWD:/work:ro" -p 127.0.0.1:8080:8080 ghcr.io/dmashuda/rustc4 serve .
+docker run --rm -i --network none -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4 mcp .
 ```
 
 Pass `--user` when a command writes files. Without it they are owned by
 root.
 
 Inside the image `serve` listens on every interface (the image sets
-`RUSTC4_HOST=0.0.0.0`), which is what lets `-p 8080:8080` reach it.
+`RUSTC4_HOST=0.0.0.0`), so publish the port on host loopback only
+with `-p 127.0.0.1:8080:8080`. Anyone who can reach the server can read
+the model without authentication.
 
 Stable releases also update `latest`. For reproducible deployments, pin the
 verified image by digest (`ghcr.io/dmashuda/rustc4@sha256:…`). GitHub release

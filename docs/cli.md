@@ -185,7 +185,7 @@ includes the legend only when it is showing.
 ## Icons and description files
 
 An element's `icon` can be an image file (SVG, PNG, JPEG, GIF or WebP) or a
-URL. Its description can come from a `.md` or `.txt` file through
+quoted `data:image/…` URL. Its description can come from a `.md` or `.txt` file through
 `descriptionFile`. Paths are written relative to the source file that
 contains them.
 
@@ -195,7 +195,18 @@ and underscores. Supply SVGs you have permission to use and redistribute.
 RustC4 ships no icon packs and never downloads named icons. A missing named
 icon gives a warning. Use an explicit path to require the file.
 
-Files are read along with the sources that refer to them, and `bundle` and
-`build` include them. An icon from a URL is fetched by the browser when the
-diagram is displayed. `export png` does not fetch anything, so it draws
-those boxes without their icons and prints a warning.
+Supply a directory to allow icons and descriptions under it. A single
+model file allows its parent directory. A reference may cross between
+explicitly supplied roots. Directory scans and asset lookups skip symlinks
+beneath those roots. Use trusted input paths on a local filesystem and
+avoid changing links while rendering. Bundles use their embedded files
+and cannot request more from disk.
+
+HTTP and HTTPS icons produce a warning and are omitted from diagrams.
+For example, save the image as `./icons/db.svg` and use
+`icon ./icons/db.svg`. The viewer loads its scripts, WebAssembly and model
+from the same origin. External links still work when clicked.
+
+Both `bundle` and `build` include source text (including any URLs you
+wrote), icons and description files. Review these before sharing a site
+or bundle.

@@ -37,9 +37,18 @@ pub(crate) fn baseline_for(file: &Path) -> PathBuf {
     file.with_file_name(format!("{stem}baseline.json"))
 }
 
+/// Review files are implicitly selected beside the model.
+fn check_file(path: &Path) -> Result<(), String> {
+    if path.symlink_metadata().is_ok_and(|m| crate::inputs::linked(&m) || !m.is_file()) {
+        return Err(format!("{}: expected a regular file", path.display()));
+    }
+    Ok(())
+}
+
 /// The design last accepted, if one has been: as a bundle has it.
 pub(crate) fn accepted(file: &Path) -> Result<Option<Vec<Source>>, String> {
     let kept = baseline_for(file);
+    check_file(&kept)?;
     match std::fs::read(&kept) {
         Ok(bytes) => site::unbundle(&bytes).map(Some).map_err(|e| format!("{}: {e}", kept.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -85,6 +94,7 @@ pub(crate) fn change_accepting(
 
 /// The file's text; none if there is no file yet.
 pub(crate) fn text(file: &Path) -> Result<String, String> {
+    check_file(file)?;
     match std::fs::read_to_string(file) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),

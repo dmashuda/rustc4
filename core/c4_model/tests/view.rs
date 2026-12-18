@@ -360,14 +360,14 @@ fn an_icon_is_a_url_or_an_svg_among_the_sources() {
 }
 model {
   a = box
-  b = box { icon https://example.com/b.png; style { iconSize xl; iconPosition right } }
+  b = box { icon 'data:image/png;base64,iVBORw=='; style { iconSize xl; iconPosition right } }
   c = box { icon none }
   d = box { icon ../shared.svg }
   e = box { style { size lg } }
 }
 views {
   view v { include *, e with { icon ../shared.svg }
-    style c { icon https://example.com/c.svg; iconPosition bottom } }
+    style c { icon 'data:image/svg+xml;base64,PHN2Zy8+'; iconPosition bottom } }
 }"
         .into(),
     };
@@ -379,9 +379,9 @@ views {
     assert_eq!(
         messages,
         [
-            "2:There is no file 'shop/arch/icons/box.svg' for this icon: check the path, or use a URL.",
-            "8:There is no file 'shop/shared.svg' for this icon: check the path, or use a URL.",
-            "12:There is no file 'shop/shared.svg' for this icon: check the path, or use a URL.",
+            "2:There is no file 'shop/arch/icons/box.svg' for this icon: check the path and the model roots.",
+            "8:There is no file 'shop/shared.svg' for this icon: check the path and the model roots.",
+            "12:There is no file 'shop/shared.svg' for this icon: check the path and the model roots.",
         ]
     );
     // With them, they are just more sources, and not read as a model.
@@ -400,9 +400,9 @@ views {
         icons,
         [
             (boxed, Size::Medium, IconPosition::Top),
-            ("https://example.com/b.png", Size::XLarge, IconPosition::Right),
+            ("data:image/png;base64,iVBORw==", Size::XLarge, IconPosition::Right),
             // None of its own, then one from the view's style.
-            ("https://example.com/c.svg", Size::Medium, IconPosition::Bottom),
+            ("data:image/svg+xml;base64,PHN2Zy8+", Size::Medium, IconPosition::Bottom),
             (shared, Size::Medium, IconPosition::Top),
             // As big as its box, unless it says.
             (shared, Size::Large, IconPosition::Top),

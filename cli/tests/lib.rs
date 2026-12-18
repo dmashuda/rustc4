@@ -263,3 +263,18 @@ fn builds_a_site_that_shows_what_changed_since_it_was_accepted() {
     assert!(text(&built()["baseline"]).contains("'After'"));
     assert_eq!(rustc4(&["query", file, "--", "changes"]).1, "No view differs from what it was.\n");
 }
+
+#[test]
+fn remote_icons_are_omitted_from_diagrams() {
+    let dir = scratch("offline");
+    let file = dir.join("m.c4");
+    std::fs::write(&file, "specification { element box }
+        model { a = box { icon https://icons.invalid/a.svg }; b = box { icon 'HTTP://icons.invalid/b.svg' } }").unwrap();
+    for format in ["svg", "json"] {
+        let (code, _, err) = rustc4(&["export", format, file.to_str().unwrap(), "-o", dir.to_str().unwrap()]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(err.matches("Remote icons are disabled").count(), 2);
+        let output = std::fs::read_to_string(dir.join(format!("index.{format}"))).unwrap();
+        assert!(!output.contains("icons.invalid"));
+    }
+}

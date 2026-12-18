@@ -32,6 +32,9 @@ impl Renderer {
         // first. Only here: the SVG that is exported says nothing of it.
         let apart = "image { isolation: isolate; }";
         let mut options = usvg::Options { style_sheet: Some(apart.into()), ..Default::default() };
+        // Icons have already been embedded by the input loader. Never let
+        // the SVG parser resolve another path from the working directory.
+        options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         let fonts = options.fontdb_mut();
         fonts.load_system_fonts();
         // What "sans-serif" means if none of the named fonts is installed.
