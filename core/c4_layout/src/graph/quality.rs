@@ -101,25 +101,12 @@ pub(crate) fn choose(
     if !(2..=MAX_EDGES).contains(&best.edges.len()) {
         return best;
     }
-    let paths = |d: &Diagram| d.edges.iter().map(compact).collect::<Vec<_>>();
-    let pairs = |lines: &[Vec<Point>]| {
-        lines
-            .iter()
-            .enumerate()
-            .map(|(i, a)| lines[..i].iter().filter(|b| crossing(a, b)).count())
-            .sum::<usize>()
-    };
-    let bends = |lines: &[Vec<Point>]| lines.iter().map(|p| turns(p)).sum::<f64>();
-    let length = |lines: &[Vec<Point>]| {
-        lines.iter().flat_map(|p| p.windows(2)).map(|p| (p[0].x - p[1].x).hypot(p[0].y - p[1].y)).sum::<f64>()
-    };
-    let mut current = paths(&best);
-    let mut count = pairs(&current);
-    // Reordering must remove crossings. Packing must save area and can
-    // also improve a crossing-free view. Both keep the other safeguards.
+    let mut current = Routes::measure(&best);
+    // Both packing attempts share a single crossing allowance.
+    let limit_crossings = current.crossings + 1;
     for kind in [Retry::Align, Retry::Compact, Retry::Local] {
         let packing = !matches!(kind, Retry::Align);
-        if !packing && count == 0 {
+        if !packing && current.crossings == 0 {
             continue;
         }
         let area = best.width * best.height;
@@ -131,17 +118,49 @@ pub(crate) fn choose(
         if new_area > limit {
             continue;
         }
-        let candidate = paths(&next);
-        let crossings = pairs(&candidate);
-        if (crossings < count || (packing && crossings == count))
-            && bends(&candidate) <= bends(&current)
-            && length(&candidate) <= length(&current)
+        let candidate = Routes::measure(&next);
+        if candidate.crossings <= limit_crossings
+            && (packing || candidate.crossings < current.crossings)
+            && candidate.improves(&current)
             && super::labels::crowding(&next) <= super::labels::crowding(&best)
         {
             best = next;
             current = candidate;
-            count = crossings;
         }
     }
     best
+}
+
+#[derive(Default)]
+struct Routes {
+    crossings: usize,
+    cost: f64,
+    detour: f64,
+}
+
+impl Routes {
+    fn measure(d: &Diagram) -> Self {
+        let lines: Vec<_> = d.edges.iter().map(compact).collect();
+        let distance = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
+        let mut result = Self::default();
+        for (i, line) in lines.iter().enumerate() {
+            let [start, .., end] = line.as_slice() else { continue };
+            let length = line.windows(2).map(|p| distance(p[0], p[1])).sum::<f64>();
+            result.crossings += lines[..i].iter().filter(|b| crossing(line, b)).count();
+            result.cost += length + super::CORNER * turns(line);
+            result.detour = result.detour.max(length - distance(*start, *end));
+        }
+        result
+    }
+
+    /// Allow one extra crossing only when both overall travel and the
+    /// worst detour drop by at least two rank gaps.
+    fn improves(&self, old: &Self) -> bool {
+        let saving = 2.0 * super::RANK_SEP;
+        match self.crossings.saturating_sub(old.crossings) {
+            0 => self.cost <= old.cost,
+            1 => self.cost + saving <= old.cost && self.detour + saving <= old.detour,
+            _ => false,
+        }
+    }
 }

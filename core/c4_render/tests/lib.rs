@@ -269,3 +269,16 @@ fn what_differs_from_what_it_was_is_marked() {
 fn render_model(model: &c4_model::Model) -> String {
     svg(&c4_layout::layout(&model.compute_view("index").unwrap(), &model.colors), &SvgOptions::default())
 }
+
+#[test]
+fn neutral_relationships_contrast_with_the_page_and_preserve_custom_colours() {
+    let source = "specification { element box; color brand #414e63 }
+        model { a = box; b = box; a -> b 'neutral'; b -> a 'custom' { color brand } }
+        views { view index { include * } }";
+    for (background, ink) in [("#fff", "#414e63"), ("#14171c", "#d1d9e6"), ("black", "#d1d9e6")] {
+        let svg = render(source, &SvgOptions { background: Some(background.into()) });
+        assert!(svg.contains(&format!(r#"fill="{ink}" data-neutral="true">neutral</text>"#)), "{svg}");
+        assert!(svg.contains(r##"fill="#414e63">custom</text>"##));
+        assert!(svg.contains(r##"stroke="#626f83" stroke-width="2""##));
+    }
+}
