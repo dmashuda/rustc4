@@ -1,7 +1,107 @@
 //! Alternative rankings for parallel containers, before adding placeholders.
-use super::{Chain, Graph, Kind, ROOT};
+use super::{
+    Chain, Direction, Graph, InEdge, InNode, InRank, Interval, Kind, MARGIN, NODE_SEP, Output, ROOT, quality,
+};
+
+/// Try a horizontal arrangement only for branching groups. Reject it
+/// before routing when even the boxes alone would not fit better.
+pub(crate) fn wide(nodes: &[InNode], edges: &[InEdge], limit: f64) -> Option<Output> {
+    nodes.iter().filter(|n| n.header.is_some()).nth(1)?;
+    let mut degrees = vec![(0, 0); nodes.len()];
+    for edge in edges {
+        degrees[edge.source].0 += 1;
+        degrees[edge.target].1 += 1;
+    }
+    if degrees.iter().all(|&(outgoing, incoming)| outgoing <= 1 && incoming <= 1) {
+        return None;
+    }
+    let (mut g, inputs) = Graph::ranked(nodes, edges, Direction::LeftRight, None, None, &[]);
+    g.spread = false;
+    if let Some(columns) = g.columns() {
+        g = columns;
+    }
+    if let Some(aligned) = g.align_external_links() {
+        g = aligned;
+    }
+    let bands = g.prepare(edges, None, &[], false);
+    let frame = g.frame();
+    let width = frame.bottom - frame.top + 2.0 * MARGIN;
+    let height = frame.right - frame.left + 2.0 * MARGIN;
+    (quality::fit(width, height) < limit).then(|| g.output(edges.len(), &inputs, &bands))
+}
 
 impl Graph {
+    pub(super) fn position(&mut self) -> Vec<Interval> {
+        self.place_x();
+        self.place_y(None)
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        edges: &[InEdge],
+        rank_gap: Option<f64>,
+        ranks: &[InRank],
+        balance: bool,
+    ) -> Vec<Interval> {
+        if self.nodes.is_empty() {
+            return Vec::new();
+        }
+        self.across(edges);
+        self.spans();
+        self.fill_in(edges);
+        // A single file of boxes and labels needs no room for branching.
+        if rank_gap.is_none() && self.ranks.iter().all(|row| row.len() <= 1) {
+            self.rank_sep = NODE_SEP;
+        }
+        self.order(ranks.is_empty());
+        if balance {
+            self.order_pairs();
+        }
+        self.position()
+    }
+
+    /// When services send to and receive from a common external box,
+    /// put that box beside the services instead of splitting their rows.
+    /// Reversing a ranking constraint preserves the arrow on the drawing.
+    fn align_external_links(&self) -> Option<Self> {
+        let outer = self.outer_groups();
+        let group = |i: usize| outer[self.nodes[i].cluster];
+        let mut turns = Vec::new();
+        for (i, e) in self.edges.iter().enumerate() {
+            let target = group(e.to);
+            if target != ROOT
+                && target != group(e.from)
+                && self.nodes[e.from].kind == Kind::Real
+                && self.nodes[e.to].kind == Kind::Real
+                && self.edges.iter().any(|p| p.to == e.from && group(p.from) == target && p.input.is_some())
+            {
+                turns.push(i);
+            }
+        }
+        if turns.is_empty() {
+            return None;
+        }
+        let mut g = self.clone();
+        for i in turns {
+            g.turn(i);
+        }
+        self.rerank(g)
+    }
+
+    /// A new ranking may reverse links between groups to break a cycle.
+    /// Keep the original order of each group's internal pipeline.
+    fn rerank(&self, mut g: Self) -> Option<Self> {
+        g.break_cycles();
+        if self.edges.iter().zip(&g.edges).any(|(before, after)| {
+            before.reversed != after.reversed
+                && self.nodes[before.from].cluster == self.nodes[before.to].cluster
+        }) {
+            return None;
+        }
+        g.rank();
+        Some(g)
+    }
+
     /// A link between two containers can push an entire pipeline past the
     /// other one. Try sliding the later container back until its first box
     /// lines up with the earliest box feeding it. Keep internal ranks intact.
@@ -67,18 +167,14 @@ impl Graph {
 
     /// A service connected to a distant neighbour can stretch an otherwise
     /// independent group across many rows. Try ranking its members together.
-    /// Keep pipelines intact and leave nested borders and anchors alone.
+    /// Only join real boxes in leaf groups. Invisible links holding a
+    /// container boundary in place are not a pipeline through its members.
     pub(super) fn columns(&self) -> Option<Self> {
-        if self.clusters.len() != self.clusters[ROOT].children.len() + 1
-            || self.nodes.iter().any(|n| n.kind != Kind::Real)
-        {
-            return None;
-        }
-        let mut independent = vec![true; self.clusters.len()];
+        let mut independent: Vec<_> = self.clusters.iter().map(|c| c.children.is_empty()).collect();
         independent[ROOT] = false;
         for edge in &self.edges {
             let c = self.nodes[edge.from].cluster;
-            if c == self.nodes[edge.to].cluster {
+            if edge.input.is_some() && c == self.nodes[edge.to].cluster {
                 independent[c] = false;
             }
         }
@@ -86,7 +182,7 @@ impl Graph {
         let mut set = self.set.clone();
         let mut changed = false;
         for (i, n) in self.nodes.iter().enumerate() {
-            if independent[n.cluster] {
+            if n.kind == Kind::Real && independent[n.cluster] {
                 set[i] = *first[n.cluster].get_or_insert(i);
                 changed |= self.nodes[set[i]].rank != n.rank;
             }
@@ -96,16 +192,7 @@ impl Graph {
         }
         let mut g = self.clone();
         g.set = set;
-        // Joining rows can close a loop through a pipeline. Allow links
-        // between groups to turn, but preserve the original internal order.
-        g.break_cycles();
-        if self.edges.iter().zip(&g.edges).any(|(before, after)| {
-            before.reversed != after.reversed
-                && self.nodes[before.from].cluster == self.nodes[before.to].cluster
-        }) {
-            return None;
-        }
-        g.rank();
+        let mut g = self.rerank(g)?;
         // Start each group beside its earliest upstream neighbour.
         for e in &g.edges {
             let target = &mut g.clusters[g.nodes[e.to].cluster];

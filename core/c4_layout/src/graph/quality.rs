@@ -104,18 +104,57 @@ pub(super) const MAX_EDGES: usize = 64;
 
 /// Port order follows intermediate lanes, but obstacle avoidance can
 /// change the order of the finished curves. Only retry a crossed drawing.
-pub(crate) fn route(mut layout: impl FnMut(bool) -> (Diagram, Routes)) -> Diagram {
+pub(crate) fn route(mut layout: impl FnMut(bool) -> (Diagram, Routes)) -> (Diagram, Routes) {
     let (spread, score) = layout(true);
     if score.crossings == 0 {
-        return spread;
+        return (spread, score);
     }
     let (direct, other) = layout(false);
     // For equal totals, prefer paths that do not cross their own fan.
     if (other.crossings, other.shared) < (score.crossings, score.shared) && !super::labels::obscured(&direct)
     {
-        direct
+        (direct, other)
     } else {
-        spread
+        (spread, score)
+    }
+}
+
+/// Height needed to display the diagram in a 16:9 viewport.
+pub(super) fn fit(width: f64, height: f64) -> f64 {
+    height.max(width * 9.0 / 16.0)
+}
+
+fn viewport(d: &Diagram) -> f64 {
+    fit(d.width, d.height)
+}
+
+pub(crate) fn widescreen(
+    (best, score): (Diagram, Routes),
+    trial: impl FnOnce(f64) -> Option<Diagram>,
+) -> Diagram {
+    // Leave a clean landscape layout alone. A small scale change is
+    // rarely worth disturbing aligned labels or parallel branches.
+    if (best.width >= best.height && score.crossings == 0)
+        || viewport(&best) > best.height
+        || !(2..=MAX_EDGES).contains(&best.edges.len())
+    {
+        return best;
+    }
+    // Require at least 10% more readable scale to change direction.
+    let limit = viewport(&best) / 1.1;
+    let Some(next) = trial(limit) else { return best };
+    let candidate = Routes::measure(&next);
+    if viewport(&next) < limit
+        && candidate.crossings <= score.crossings
+        // A longer route must earn at least the same proportional gain in scale.
+        && candidate.cost * viewport(&next) <= score.cost * viewport(&best)
+        && candidate.shared <= score.shared
+        && !super::labels::obscured(&next)
+        && super::labels::crowding(&next) <= super::labels::crowding(&best)
+    {
+        next
+    } else {
+        best
     }
 }
 
@@ -139,7 +178,7 @@ pub(crate) fn choose(
         let diagonal = |d: &Diagram| d.width * d.width + d.height * d.height;
         let limit = match kind {
             Retry::Align => area,
-            Retry::Columns if current.crossings > 0 => diagonal(&best) / 2.0,
+            Retry::Columns => diagonal(&best) / 2.0,
             _ => area - 1.0,
         };
         let Some(next) = retry(kind, limit) else { continue };
@@ -147,9 +186,9 @@ pub(crate) fn choose(
         if new_area > limit || (new_area > area && diagonal(&next) >= diagonal(&best)) {
             continue;
         }
-        // Height needed to display the whole diagram on a 16:9 canvas.
-        let fit = |d: &Diagram| d.height.max(d.width * 9.0 / 16.0);
-        if matches!(kind, Retry::Balance) && fit(&next) >= fit(&best) {
+        let packing = matches!(kind, Retry::Columns | Retry::Balance);
+        let fits_better = viewport(&next) < viewport(&best);
+        if matches!(kind, Retry::Balance) && !fits_better {
             continue;
         }
         let candidate = Routes::measure(&next);
@@ -157,13 +196,13 @@ pub(crate) fn choose(
             Retry::Align => candidate.crossings < current.crossings,
             Retry::Columns | Retry::Balance => {
                 candidate.crossings < current.crossings
-                    || (new_area < area && candidate.crossings == current.crossings)
+                    || (fits_better && candidate.crossings == current.crossings)
             }
             _ => candidate.crossings <= limit_crossings,
         };
         if crossings_ok
             && candidate.improves(&current)
-            && (!matches!(kind, Retry::Columns | Retry::Balance) || !super::labels::obscured(&next))
+            && (!packing || !super::labels::obscured(&next))
             && super::labels::crowding(&next) <= super::labels::crowding(&best)
         {
             best = next;

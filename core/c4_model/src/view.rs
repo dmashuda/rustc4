@@ -175,6 +175,8 @@ pub struct ComputedView {
     pub folder: Vec<String>,
     pub description: String,
     pub direction: Direction,
+    /// A direction chosen by an autoLayout rule, including inherited rules.
+    pub explicit_direction: bool,
     /// How far apart rows are, and the boxes in a row, if the view says:
     /// `autoLayout TopBottom 120 110`.
     pub rank_gap: Option<f64>,
@@ -590,6 +592,7 @@ impl Model {
             folder: view.folder.clone(),
             description: self.words(&view.description),
             direction,
+            explicit_direction: rules.iter().any(|r| matches!(r, Rule::AutoLayout { .. })),
             rank_gap,
             node_gap,
             ranks: c.ranks(&rules),

@@ -76,7 +76,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         lines.push((edge, words));
     }
 
-    let draw = |placed: graph::Output| {
+    let draw = |placed: graph::Output, horizontal| {
         // What is drawn there.
         let depth_of = |mut i: usize| -> u32 {
             let mut depth = 0;
@@ -93,7 +93,6 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
             .map(|(i, node)| draw::node(node, placed.nodes[i], &sized[i], depth_of(i), colors))
             .collect();
         // Words go over a step's line, centered, as under a line going across.
-        let horizontal = sequence || view.direction.is_horizontal();
         let edges = lines
             .iter()
             .zip(placed.edges)
@@ -121,29 +120,13 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     };
     let mut diagram = if sequence {
         let (placed, lines_down, framed) = sequence::layout(&in_nodes, &in_edges, measure::frames(view));
-        let mut d = draw(placed);
+        let mut d = draw(placed, true);
         d.lifelines = draw::lifelines(view, &lines_down);
         d.frames = draw::frames(framed);
         d
     } else {
         let ranks = measure::ranks(view, &index);
-        let render = |placed| {
-            let mut d = draw(placed);
-            graph::labels::associate(&mut d, &in_nodes);
-            d
-        };
-        graph::quality::route(|spread| {
-            let (first, mut retry) = graph::layouts(
-                &in_nodes,
-                &in_edges,
-                view.direction,
-                view.rank_gap,
-                view.node_gap,
-                &ranks,
-                spread,
-            );
-            graph::quality::choose(render(first), |kind, limit| retry(kind, limit).map(render))
-        })
+        arrange(view, &in_nodes, &in_edges, &ranks, draw)
     };
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)
@@ -151,6 +134,37 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         legend::put_over(&mut diagram, legend);
     }
     diagram
+}
+
+fn arrange(
+    view: &ComputedView,
+    nodes: &[graph::InNode],
+    edges: &[graph::InEdge],
+    ranks: &[graph::InRank],
+    draw: impl Fn(graph::Output, bool) -> Diagram,
+) -> Diagram {
+    let render = |placed, horizontal| {
+        let mut d = draw(placed, horizontal);
+        graph::labels::associate(&mut d, nodes);
+        d
+    };
+    let best = graph::quality::route(|spread| {
+        let render = |placed| render(placed, view.direction.is_horizontal());
+        let (first, mut retry) =
+            graph::layouts(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks, spread);
+        graph::quality::choose(render(first), |kind, limit| retry(kind, limit).map(render))
+    });
+    if view.explicit_direction
+        || view.direction != c4_model::Direction::TopBottom
+        || !ranks.is_empty()
+        || view.kind.is_dynamic()
+    {
+        best.0
+    } else {
+        graph::quality::widescreen(best, |limit| {
+            graph::wide(nodes, edges, limit).map(|placed| render(placed, true))
+        })
+    }
 }
 
 /// Lays out a view beside what it was: every box and line of either, and

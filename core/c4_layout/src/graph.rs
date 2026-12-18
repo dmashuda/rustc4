@@ -27,6 +27,7 @@ mod geometry;
 pub(crate) mod labels;
 mod local;
 mod pack;
+pub(crate) use pack::wide;
 mod path;
 pub(crate) mod quality;
 mod route;
@@ -277,40 +278,17 @@ pub(crate) fn layouts(
     ranks: &[InRank],
     spread: bool,
 ) -> (Output, impl FnMut(Retry, f64) -> Option<Output>) {
-    let (mut g, inputs) = Graph::build(nodes, edges, direction, rank_gap, node_gap);
+    let (mut g, inputs) = Graph::ranked(nodes, edges, direction, rank_gap, node_gap, ranks);
     // Above the comparison budget use the direct routes, since there
     // is no finished-curve check to catch a reversed port order.
     g.spread = spread && edges.len() <= quality::MAX_EDGES;
-    g.rank_together(ranks, &inputs.placed);
-    g.break_cycles();
-    g.rank();
     // Explicit row constraints take precedence over automatic packing.
     let automatic = ranks.is_empty() && edges.len() <= quality::MAX_EDGES;
     let parallel = automatic && g.clusters[ROOT].children.len() >= 2;
     let (mut compact, mut multiple) = if parallel { g.compact() } else { (None, None) };
-    let mut columns = if parallel { g.columns() } else { None };
+    let mut columns = if automatic && g.clusters.len() > 1 { g.columns() } else { None };
     let mut balanced = if automatic && !parallel { g.balanced() } else { None };
-    let position = |graph: &mut Graph| {
-        graph.place_x();
-        graph.place_y(None)
-    };
-    let prepare = move |graph: &mut Graph, balance: bool| {
-        if nodes.is_empty() {
-            return Vec::new();
-        }
-        graph.across(edges);
-        graph.spans();
-        graph.fill_in(edges);
-        // A single file of boxes and labels needs no room for branching.
-        if rank_gap.is_none() && graph.ranks.iter().all(|row| row.len() <= 1) {
-            graph.rank_sep = NODE_SEP;
-        }
-        graph.order(ranks.is_empty());
-        if balance {
-            graph.order_pairs();
-        }
-        position(graph)
-    };
+    let prepare = move |graph: &mut Graph, balance| graph.prepare(edges, rank_gap, ranks, balance);
     let route = move |graph: &Graph, bands: &[Interval], limit: f64| {
         if nodes.is_empty() {
             return Some(Output {
@@ -336,7 +314,7 @@ pub(crate) fn layouts(
     (first, move |retry, limit| {
         let alternative = match retry {
             Retry::Align if g.align_branches() => {
-                bands = position(&mut g);
+                bands = g.position();
                 None
             }
             Retry::Compact => Some(compact.take()?),

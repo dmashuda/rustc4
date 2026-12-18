@@ -490,6 +490,16 @@ fn retries_trade_space_for_fewer_crossings_only_on_a_shorter_diagonal() {
     assert_eq!(choose(crossed.clone(), columns), clear);
     crossed.edges.clone_from(&clear.edges);
     assert_eq!(choose(crossed.clone(), columns), crossed);
+
+    // At equal crossings a slightly larger footprint can improve screen fit.
+    // A smaller but taller footprint can also shrink the text.
+    let alternative = |w, h| {
+        let mut d = clear.clone();
+        (d.width, d.height) = (w, h);
+        choose(crossed.clone(), |kind, _| matches!(kind, crate::graph::Retry::Columns).then(|| d.clone()))
+    };
+    assert_eq!(alternative(190., 110.).width, 190.);
+    assert_eq!(alternative(150., 125.), crossed);
 }
 
 #[test]
@@ -764,4 +774,61 @@ fn routes_leaving_a_container_do_not_cross_their_internal_siblings() {
     let path = |id| samples(d.edges.iter().find(|edge| edge.id == id).unwrap());
     assert!(!crossing(&path("c.n2->c.n1"), &path("c.n2->o1")));
     check_clearance(&d);
+}
+
+#[test]
+fn playground_production_keeps_replicas_together_inside_the_cluster() {
+    // Reduced deployment topology, including the group-to-group link
+    // and the feedback loop from the broker to both order services.
+    let text = "specification { deploymentNode host }
+    deployment {
+      host eks {
+        host edge { host gateway }
+        host ordering { host primary; host replica }
+        host cart { host basket }
+        host payments { host pay }
+        host fulfilment { host inventory; host shipping }
+        host notifications { host alerts }
+      }
+      host rds { host orderDb; host payDb; host stockDb }
+      host cache { host redis }
+      host queue { host broker }
+      eks -> rds 'subnet'
+      primary -> orderDb; replica -> orderDb; basket -> redis
+      pay -> payDb; inventory -> stockDb
+      gateway -> basket; gateway -> primary; gateway -> replica; gateway -> pay
+      primary -> inventory; replica -> inventory; primary -> pay 'authorise payment'; replica -> pay
+      primary -> broker 'publish'; replica -> broker 'publish'
+      pay -> broker; inventory -> broker; broker -> shipping; broker -> alerts
+      broker -> primary 'consume'; broker -> replica 'consume'
+    }
+    views {
+        deployment view production { include *, eks.**, rds.*, cache.*, queue.* }
+        deployment view vertical { include *, eks.**, rds.*, cache.*, queue.*; autoLayout TopBottom }
+        deployment view ranked { include *, eks.**, rds.*, cache.*, queue.*; rank same { primary, replica } }
+    }";
+    let ws = c4_model::load(&[c4_model::Source { name: "production.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    for id in ["production", "vertical", "ranked"] {
+        let d = crate::layout(&ws.model.compute_view(id).unwrap(), &ws.model.colors);
+        assert_eq!((d.nodes.len(), d.edges.len()), (23, 22));
+        check_clearance(&d);
+        let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+        let primary = node("eks.ordering.primary");
+        let replica = node("eks.ordering.replica");
+        let gateway = node("eks.edge.gateway");
+        let cluster = node("eks");
+        if id == "production" {
+            assert!(d.width > d.height);
+            assert_eq!(primary.x, replica.x);
+            assert!(gateway.x < primary.x);
+            assert!(cluster.x + cluster.width <= node("rds").x);
+            assert!(cluster.x + cluster.width <= node("queue").x);
+            assert!(d.edges.iter().any(|e| e.source == "queue.broker" && e.target == primary.id));
+        } else {
+            assert_eq!(primary.y, replica.y);
+            assert!(gateway.y < primary.y);
+            assert!(cluster.y + cluster.height <= node("rds").y);
+        }
+    }
 }
