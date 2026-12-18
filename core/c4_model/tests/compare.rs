@@ -173,3 +173,21 @@ fn a_step_is_the_same_step_by_what_it_says() {
     let shuffled = flow("b -> a 'answers'; a -> b 'asks'; b -> c 'reads'");
     assert_eq!(shuffled.compare_view(&before, "flow").unwrap().count(), 0);
 }
+
+#[test]
+fn sharing_an_arrow_preserves_both_line_ids_and_changes() {
+    let source = "specification { deploymentNode host }
+        deployment { host a; host b; a -> b 'sync'; b -> a 'sync' }
+        views { deployment view index { include * } }";
+    let now = model(source).compute_view("index").unwrap();
+    assert_eq!(now.edges.len(), 1);
+    let mut separate = now.clone();
+    separate.edges = now.edges[0].directions().to_vec();
+    assert_eq!(separate.edges.len(), 2);
+    assert_eq!(compare(&separate, &now).count(), 0);
+    assert_eq!(compare(&now, &separate).count(), 0);
+    let before = model(&source.replace("b -> a 'sync'", "b -> a 'ack'")).compute_view("index").unwrap();
+    let changed = compare(&before, &now);
+    assert_eq!(said(&changed.edges), pairs(&[("b->a", "changed: label")]));
+    assert!(changed.view.edges.iter().any(|e| e.id == "b->a"));
+}

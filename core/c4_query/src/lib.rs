@@ -577,6 +577,7 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     let lines: Vec<String> = view
         .edges
         .iter()
+        .flat_map(|edge| edge.directions())
         .enumerate()
         .map(
             |(at, edge)| {

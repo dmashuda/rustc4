@@ -1888,3 +1888,27 @@ fn shorthand_discovers_neighbours_only_on_an_empty_view() {
     check("singlePass", &["a", "b"], &["a->b"]);
     check("explicit", &["a", "b", "c"], &["a->b", "b->c"]);
 }
+
+#[test]
+fn explicit_disconnected_host_keeps_its_sibling_zone_in_either_order() {
+    let text = "specification { deploymentNode host; element service }
+        model { mon = service }
+        deployment { host prod {
+            host eu { host api; host db; api -> db }
+            host obs { host m { instanceOf mon } }
+        } }
+        views {
+            deployment view first { include prod.obs.m; include prod.** }
+            deployment view last { include prod.**; include prod.obs.m }
+        }";
+    let ws = load(&[Source { name: "zones.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    for id in ["first", "last"] {
+        let view = ws.model.compute_view(id).unwrap();
+        assert_eq!(
+            deployment_shows(&ws, id).0,
+            ["prod.eu", "prod.eu.api", "prod.eu.db", "prod.obs", "prod.obs.m"]
+        );
+        assert_eq!(view.nodes.last().unwrap().parent.as_deref(), Some("prod.obs"));
+    }
+}

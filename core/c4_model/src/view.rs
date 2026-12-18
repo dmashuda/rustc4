@@ -44,6 +44,8 @@ pub struct ViewNode {
 
 #[derive(Debug, Clone, Default)]
 pub struct ViewEdge {
+    /// The two directed links when a deployment arrow draws both.
+    pub reciprocal: Option<Box<[ViewEdge; 2]>>,
     pub id: String,
     pub source: String,
     pub target: String,
@@ -189,6 +191,16 @@ pub struct ComputedView {
     pub fragments: Vec<ViewFragment>,
 }
 
+impl ViewEdge {
+    /// Links as declared, before sharing a drawn arrow.
+    pub fn directions(&self) -> &[ViewEdge] {
+        match &self.reciprocal {
+            Some(pair) => pair.as_slice(),
+            None => std::slice::from_ref(self),
+        }
+    }
+}
+
 impl ComputedView {
     /// Its folders and title as the viewer shows them: see [`crate::named`].
     pub fn named(&self) -> String {
@@ -317,6 +329,8 @@ struct Computing<'a> {
     /// Deployment containers named for their contents and candidates from
     /// recursive selectors. Explicit includes and connected endpoints win.
     implicit: Vec<bool>,
+    /// Roots named by recursive deployment selectors.
+    roots: Vec<usize>,
     /// The view's `group`s, outer before inner, and for each element the
     /// group it was included in.
     groups: Vec<Frame<'a>>,
@@ -606,6 +620,7 @@ impl<'a> Computing<'a> {
             deployment: view.kind.is_deployment(),
             scope: view.of,
             visible: vec![false; tree.elements.len()],
+            roots: Vec::new(),
             implicit: vec![false; tree.elements.len()],
             groups: Vec::new(),
             group_of: vec![None; tree.elements.len()],
@@ -700,6 +715,7 @@ impl<'a> Computing<'a> {
                 })
                 .collect();
             edges.push(ViewEdge {
+                reciprocal: None,
                 id: format!("{s}->{t}#{}", step.number),
                 source: s.clone(),
                 target: t.clone(),
@@ -791,10 +807,12 @@ impl<'a> Computing<'a> {
                     && links[i].label == edge.label
                 {
                     let other = &mut links[i];
+                    let forward = other.clone();
                     if other.style.tail == Arrow::None {
                         other.style.tail = other.style.head;
                     }
-                    other.relations.extend(edge.relations);
+                    other.relations.extend(&edge.relations);
+                    other.reciprocal = Some(Box::new([forward, edge]));
                     other.relations.sort_unstable();
                     continue;
                 }
@@ -923,9 +941,11 @@ impl<'a> Computing<'a> {
             } else if self.implicit[i] && inside[i] < total {
                 let beside = el.parent.is_none_or(|p| inside[p] > inside[i]);
                 let branches = el.children.iter().filter(|&&c| self.visible[c] || inside[c] > 0).count();
-                // A lone explicitly named, disconnected instance stands on
-                // its own without an extra implicit deployment boundary.
-                self.visible[i] = branches > 1 || (beside && connected[i]);
+                // Keep sibling zones under a recursive selector distinct,
+                // even when one contains only an explicit, isolated node.
+                // Deeper single-child wrappers still need a connection.
+                let zone = el.parent.is_some_and(|p| self.roots.contains(&p));
+                self.visible[i] = branches > 1 || (beside && (connected[i] || zone));
             }
         }
     }
@@ -1088,10 +1108,14 @@ impl<'a> Computing<'a> {
                 if self.deployment
                     && let ElementExpr::Children(r) | ElementExpr::Descendants(r) = expr
                     && let Some(named) = self.find(r)
-                    && !self.visible[named]
                     && added.contains(&true)
                 {
-                    self.implicit[named] = true;
+                    if recursive {
+                        self.roots.push(named);
+                    }
+                    if !self.visible[named] {
+                        self.implicit[named] = true;
+                    }
                 }
                 if !self.view.kind.is_dynamic() {
                     let scope = self.scope.filter(|_| matches!(expr, ElementExpr::Wildcard));

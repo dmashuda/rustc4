@@ -151,8 +151,10 @@ fn line_changes(was: &ViewEdge, now: &ViewEdge) -> Vec<&'static str> {
 /// those that are gone, where both their ends are still drawn.
 fn lines(before: &ComputedView, now: &ComputedView, view: &mut ComputedView) -> BTreeMap<String, Difference> {
     let mut edges = BTreeMap::new();
-    for edge in &now.edges {
-        let difference = match before.edges.iter().find(|b| b.id == edge.id) {
+    let previous = before.edges.iter().flat_map(ViewEdge::directions);
+    let current = now.edges.iter().flat_map(ViewEdge::directions);
+    for edge in current.clone() {
+        let difference = match previous.clone().find(|b| b.id == edge.id) {
             None => Difference::of(Delta::Added),
             Some(was) => Difference { delta: Delta::Changed, what: line_changes(was, edge) },
         };
@@ -160,9 +162,18 @@ fn lines(before: &ComputedView, now: &ComputedView, view: &mut ComputedView) -> 
             edges.insert(edge.id.clone(), difference);
         }
     }
-    for was in &before.edges {
+    // Draw changed directions separately so each difference has its own
+    // line. An unchanged pair can still share a single arrow.
+    for i in (0..view.edges.len()).rev() {
+        if let Some(pair) =
+            view.edges[i].reciprocal.take_if(|pair| pair.iter().any(|e| edges.contains_key(&e.id)))
+        {
+            view.edges.splice(i..=i, *pair);
+        }
+    }
+    for was in previous {
         let drawn = |id: &str| view.nodes.iter().any(|n| n.id == id);
-        if now.edges.iter().any(|e| e.id == was.id) || !drawn(&was.source) || !drawn(&was.target) {
+        if current.clone().any(|e| e.id == was.id) || !drawn(&was.source) || !drawn(&was.target) {
             continue;
         }
         // The relationships it stood for were the earlier model's.

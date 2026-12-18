@@ -196,3 +196,22 @@ fn a_step_says_which_blocks_it_is_in() {
         "{text}"
     );
 }
+
+#[test]
+fn shared_deployment_arrows_report_technology_in_each_direction() {
+    let text = "specification { deploymentNode host }
+        deployment {
+            host api; host cache
+            api -> cache 'sync' { technology 'TCP' }
+            cache -> api 'sync' { technology 'UDP' }
+        }
+        views { deployment view sync { include * } }";
+    let ws = load(&[Source { name: "sync.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.compute_view("sync").unwrap().edges.len(), 1);
+    let answer = view(&ws.model, "sync").unwrap();
+    assert!(
+        answer.ends_with("2 relationships:\n- api -> cache: sync [TCP]\n- cache -> api: sync [UDP]"),
+        "{answer}"
+    );
+}

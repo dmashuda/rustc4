@@ -11,7 +11,7 @@
 //! What the reviewer writes is theirs until they tap `send`: it is kept
 //! with the review as it is written, and the agent is not shown it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use c4_layout::Diagram;
 use c4_model::{Text, View, plural};
@@ -25,8 +25,8 @@ use crate::{Block, C4Ui, Details, Item, Screen, Section, Selection};
 pub(crate) struct Reviewing {
     /// What has been said.
     pub(crate) said: Review,
-    /// The threads with nowhere on a diagram to be.
-    unattached: BTreeSet<u32>,
+    /// Where each thread is drawn, if still attached.
+    anchors: BTreeMap<u32, Subject>,
     /// What was done here and has not been taken yet.
     outbox: Vec<Change>,
     show_resolved: bool,
@@ -298,7 +298,7 @@ impl C4Ui {
     /// to be.
     pub(crate) fn review_changed(&mut self) {
         if let Some(reviewing) = &mut self.review {
-            reviewing.unattached = reviewing.said.unattached(&self.workspace.model);
+            reviewing.anchors = reviewing.said.anchors(&self.workspace.model);
         }
     }
 
@@ -317,12 +317,13 @@ impl C4Ui {
     fn go_to_thread(&mut self, id: u32) {
         let Some(reviewing) = &self.review else { return };
         let Some(thread) = reviewing.said.thread(id) else { return };
-        if reviewing.unattached.contains(&id) {
+        if self.unattached(thread) {
             self.selected = Selection::View;
             return;
         }
-        let (view, on) = (thread.view.clone(), thread.on.clone());
+        let view = thread.view.clone();
         self.show(&view);
+        let Some(on) = self.anchor(id).cloned() else { return };
         self.selected = match on {
             Subject::View => Selection::View,
             Subject::Node(fqn) => Selection::Node(fqn),
@@ -330,9 +331,17 @@ impl C4Ui {
         };
     }
 
+    /// A comparison can draw a changed direction separately again.
+    fn anchor(&self, id: u32) -> Option<&Subject> {
+        let review = self.review.as_ref()?;
+        let anchor = review.anchors.get(&id)?;
+        let original = &review.said.thread(id)?.on;
+        Some(if original != anchor && self.shows(original) { original } else { anchor })
+    }
+
     /// Whether a thread has nowhere on a diagram to be.
     fn unattached(&self, thread: &Thread) -> bool {
-        self.review.as_ref().is_some_and(|r| r.unattached.contains(&thread.id))
+        self.review.as_ref().is_some_and(|r| !r.anchors.contains_key(&thread.id))
     }
 
     /// The button that opens the comments on the view; says how many
@@ -373,10 +382,11 @@ impl C4Ui {
         let mut pins: Vec<Pin> = Vec::new();
         // Those on what the view still shows: one on something that is
         // only put back to show it is gone has nowhere to be.
-        let here = |t: &&Thread| t.view == self.view && t.is_open() && !reviewing.unattached.contains(&t.id);
+        let here = |t: &&Thread| t.view == self.view && t.is_open();
         for thread in reviewing.said.threads.iter().filter(here) {
-            let Some((x, y)) = pin_point(diagram, &thread.on) else { continue };
-            let (id, turn) = (thread.on.id(), thread.turn());
+            let Some(on) = self.anchor(thread.id) else { continue };
+            let Some((x, y)) = pin_point(diagram, on) else { continue };
+            let (id, turn) = (on.id(), thread.turn());
             match pins.iter_mut().find(|p| p.id == id) {
                 Some(pin) => {
                     pin.text = (pin.text.parse::<usize>().unwrap_or(1) + 1).to_string();
@@ -465,7 +475,7 @@ impl C4Ui {
         // to be, whatever view they were made in.
         let here = |t: &&Thread| match self.unattached(t) {
             true => on == Subject::View,
-            false => t.view == self.view && t.on == on,
+            false => t.view == self.view && self.anchor(t.id) == Some(&on),
         };
         let mut threads: Vec<&Thread> = reviewing.said.threads.iter().filter(here).collect();
         threads.sort_by_key(|t| self.unattached(t));
