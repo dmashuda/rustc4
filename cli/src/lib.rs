@@ -9,6 +9,7 @@ use c4_model::{Source, Workspace, plural};
 use c4_render::SvgOptions;
 
 mod fresh;
+mod inputs;
 mod lsp;
 mod mcp;
 mod png;
@@ -156,37 +157,15 @@ fn options(args: &[String]) -> Result<Options, String> {
     if o.paths.is_empty() {
         return Err("give at least one file or directory".into());
     }
+    if !inputs::local(&o.out) || !o.paths.iter().all(|path| inputs::local(path)) {
+        return Err("network paths are not supported".into());
+    }
     o.review = reviewing.then(|| review::file_for(&o.paths));
     Ok(o)
 }
 
 fn is_source(path: &Path) -> bool {
     matches!(path.extension().and_then(|e| e.to_str()), Some("c4" | "likec4"))
-}
-
-fn collect(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if meta.is_file() {
-        found.push(path.to_path_buf());
-        return Ok(());
-    }
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-    entries.sort();
-    for entry in entries {
-        let hidden = entry
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with('.') || n == "node_modules");
-        if entry.is_dir() && !hidden {
-            collect(&entry, found)?;
-        } else if entry.is_file() && is_source(&entry) {
-            found.push(entry);
-        }
-    }
-    Ok(())
 }
 
 /// A file's name as the model knows it: with `/` between its parts, whatever
@@ -199,31 +178,7 @@ fn slashed(name: &str, separator: char) -> String {
 
 /// Every source file under the paths given, in a fixed order.
 pub fn read_sources(paths: &[PathBuf]) -> Result<Vec<Source>, String> {
-    let mut sources = Vec::new();
-    for path in paths {
-        // A bundle stands for the files it was made from.
-        if path.extension().is_some_and(|e| e == "json") {
-            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            sources.extend(site::unbundle(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
-            continue;
-        }
-        let mut files = Vec::new();
-        collect(path, &mut files)?;
-        for file in files {
-            let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let name = slashed(&file.display().to_string(), std::path::MAIN_SEPARATOR);
-            sources.push(Source { name, text });
-        }
-    }
-    if sources.is_empty() {
-        return Err("no .c4 files found".into());
-    }
-    // The images the sources name for icons, beside them. One that is not
-    // there is left for the model to report, where it is asked for.
-    for name in c4_model::load(&sources).wanted {
-        sources.extend(std::fs::read(&name).ok().and_then(|bytes| Source::from_bytes(name, &bytes)));
-    }
-    Ok(sources)
+    Ok(inputs::read(paths, &mut std::io::sink())?.sources)
 }
 
 /// Prints the problems; returns whether any is an error.
@@ -241,7 +196,7 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
 /// The sources under the paths, the model they make, and whether anything
 /// in it is an error: its problems are printed.
 fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
-    let sources = read_sources(paths)?;
+    let sources = inputs::read(paths, err)?.sources;
     let ws = c4_model::load(&sources);
     let failed = report(&ws, err);
     Ok((sources, ws, failed))
@@ -266,12 +221,12 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
         "query" => query(rest, out, err),
         "serve" => {
             let o = options(rest)?;
-            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review)?.run(out, err)
+            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review, err)?.run(out, err)
         }
         "mcp" => {
             let o = options(rest)?;
             // Fail now, in words, rather than serve nothing.
-            read_sources(&o.paths)?;
+            inputs::read(&o.paths, err)?;
             mcp::serve(o.paths, std::io::BufReader::new(std::io::stdin()), out);
             Ok(0)
         }
@@ -360,33 +315,17 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
     let ids: Vec<&str> =
         if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
     for id in ids {
-        let path = export_view(&ws, id, &format, &o, err)?;
+        let path = export_view(&ws, id, &format, &o)?;
         let _ = writeln!(out, "{}", path.display());
     }
     Ok(i32::from(failed))
 }
 
 /// Writes one view as a file of a format; where it was written.
-fn export_view(
-    ws: &Workspace,
-    id: &str,
-    format: &Format,
-    o: &Options,
-    err: &mut dyn Write,
-) -> Result<PathBuf, String> {
+fn export_view(ws: &Workspace, id: &str, format: &Format, o: &Options) -> Result<PathBuf, String> {
     let view = ws.model.compute_view(id).expect("listed views exist");
     let diagram = c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
     let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
-    // Nothing here fetches: an icon kept elsewhere is left out.
-    let fetched =
-        diagram.nodes.iter().filter_map(|n| n.icon.as_ref()).filter(|i| !i.href.starts_with("data:"));
-    if matches!(format, Format::Png(_)) && fetched.clone().next().is_some() {
-        let _ = writeln!(
-            err,
-            "warning: {id}.png is without {}: a PNG has only icons from SVG files, not from URLs.",
-            plural(fetched.count(), "icon", "icons")
-        );
-    }
     let path = o.out.join(format!("{id}.{}", format.name()));
     let bytes = match format {
         Format::Svg => svg.into_bytes(),
@@ -478,7 +417,7 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     if paths.is_empty() {
         return Err("give at least one file or directory".into());
     }
-    let ws = c4_model::load(&read_sources(&paths)?);
+    let ws = c4_model::load(&inputs::read(&paths, err)?.sources);
     let question = mcp::question(&args[split + 1..])?;
     let reviewed = mcp::Reviewed::of(&review::file_for(&paths), &question)?;
     match mcp::answer(&ws, &reviewed, &question) {

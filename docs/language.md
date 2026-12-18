@@ -560,7 +560,7 @@ a view.
 | `opacity` | A percentage, such as `40%` |
 | `size`, `padding`, `textSize` | `xsmall`, `small`, `medium`, `large`, `xlarge`, or `xs`, `sm`, `md`, `lg`, `xl` |
 | `multiple true` | Draw the box as a stack, for something that runs as several copies |
-| `icon` | A URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
+| `icon` | A quoted `data:image/…` URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
 | `iconSize` | As `size` |
 | `iconPosition` | `left`, `right`, `top`, `bottom` |
 

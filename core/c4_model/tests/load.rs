@@ -214,7 +214,7 @@ views {
             "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
             "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
             "5:Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.",
-            "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL.",
+            "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
             "12:'ortho' routing is not supported yet; lines are drawn as curves.",
         ]

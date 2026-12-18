@@ -138,7 +138,14 @@ impl Builder<'_> {
         }
         let lower = value.to_ascii_lowercase();
         let source = self.sources.get(span.file).map(|s| s.name.as_str()).unwrap_or_default();
-        let href = if ["https://", "http://", "data:image/"].iter().any(|p| lower.starts_with(p)) {
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            self.warn(
+                span,
+                "Remote icons are not supported. Save the image locally or use a data:image URL.".into(),
+            );
+            return Some(None);
+        }
+        let href = if lower.starts_with("data:image/") {
             value.to_string()
         } else if value.starts_with("@/") {
             self.warn(span, "Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.".into(),
@@ -151,12 +158,12 @@ impl Builder<'_> {
             if named.is_none() && !value.starts_with("./") && !value.starts_with("../") {
                 self.warn(
                     span,
-                    format!("Invalid icon '{value}'. Use collection:name, a relative image path or a URL."),
+                    format!("Invalid icon '{value}'. Use collection:name, a relative image path or a data:image URL."),
                 );
                 return None;
             }
             if kind.is_none() && !path.to_ascii_lowercase().ends_with(".svg") {
-                self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a URL."));
+                self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL."));
                 return None;
             }
             let name = beside(source, path);
@@ -170,7 +177,9 @@ impl Builder<'_> {
                 } else {
                     self.error(
                         span,
-                        format!("There is no file '{name}' for this icon: check the path, or use a URL."),
+                        format!(
+                            "There is no file '{name}' for this icon: check the path and the model roots."
+                        ),
                     );
                 }
                 return None;

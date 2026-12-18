@@ -343,7 +343,7 @@ fn a_group_header_shares_space_between_the_icon_title_and_navigation() {
             model {{
                 users = block 'Users'
                 platform = block 'Customer Identity and Access Management' {{
-                    icon https://example.com/icon.svg
+                    icon 'data:image/svg+xml;base64,PHN2Zy8+'
                     service = block 'Service'
                 }}
                 users -> platform.service 'uses'

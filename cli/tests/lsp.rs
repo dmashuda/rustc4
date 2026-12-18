@@ -128,7 +128,8 @@ fn columns_are_counted_in_utf16() {
 
 #[test]
 fn the_folders_are_read() {
-    let examples = std::path::absolute("examples").unwrap();
+    let examples = crate::tests::scratch("lsp-folder");
+    std::fs::copy("examples/shop.c4", examples.join("shop.c4")).unwrap();
     let mut server = Server::new(Vec::new());
     let folder = path_uri(&drive(crate::slashed(&examples.display().to_string(), std::path::MAIN_SEPARATOR)));
     request(
@@ -375,4 +376,23 @@ fn what_could_be_written_is_suggested_as_it_is_typed() {
     let other =
         json!({ "textDocument": { "uri": "file:///w/none.c4" }, "position": { "line": 0, "character": 0 } });
     assert_eq!(request(&mut server, 5, "textDocument/completion", other)["result"], json!([]));
+}
+
+#[test]
+fn assets_stay_under_the_workspace_roots() {
+    let root = crate::tests::scratch("lsp-assets");
+    let dir = root.join("model");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(root.join("private.txt"), "private").unwrap();
+    std::fs::write(
+        dir.join("m.c4"),
+        "specification { element box }
+        model { a = box { descriptionFile ../private.txt } }",
+    )
+    .unwrap();
+    let mut server = Server::new(vec![dir]);
+    server.read_disk();
+    server.rebuild();
+    assert_eq!(server.sources.len(), 1);
+    assert_eq!(server.workspace.wanted.len(), 1);
 }

@@ -459,11 +459,11 @@ fn an_icon_has_its_place_beside_the_words() {
             "specification { element box; element group }
             model {
                 none = box 'Orders' 'Takes them'
-                left = box 'Orders' 'Takes them' { icon https://example.com/i.svg }
-                right = box 'Orders' 'Takes them' { icon https://example.com/i.svg; style { iconPosition right } }
-                top = box 'Orders' 'Takes them' { icon https://example.com/i.svg; style { iconPosition top } }
-                bottom = box 'Orders' 'Takes them' { icon https://example.com/i.svg; style { iconPosition bottom; iconSize xl } }
-                outer = group 'Outer' { icon https://example.com/i.svg; inner = box 'Inner' }
+                left = box 'Orders' 'Takes them' { icon 'data:image/svg+xml;base64,PHN2Zy8+' }
+                right = box 'Orders' 'Takes them' { icon 'data:image/svg+xml;base64,PHN2Zy8+'; style { iconPosition right } }
+                top = box 'Orders' 'Takes them' { icon 'data:image/svg+xml;base64,PHN2Zy8+'; style { iconPosition top } }
+                bottom = box 'Orders' 'Takes them' { icon 'data:image/svg+xml;base64,PHN2Zy8+'; style { iconPosition bottom; iconSize xl } }
+                outer = group 'Outer' { icon 'data:image/svg+xml;base64,PHN2Zy8+'; inner = box 'Inner' }
             }
             views { view index { include *, outer.* } }",
         );
@@ -472,7 +472,7 @@ fn an_icon_has_its_place_beside_the_words() {
     for id in ["left", "right", "top", "bottom"] {
         let n = node(id);
         let icon = n.icon.as_ref().unwrap();
-        assert_eq!(icon.href, "https://example.com/i.svg");
+        assert_eq!(icon.href, "data:image/svg+xml;base64,PHN2Zy8+");
         assert_eq!(icon.width, if id == "bottom" { 64.0 } else { 36.0 });
         // Inside the box, and clear of every line of its words.
         assert!(icon.x >= n.x && icon.x + icon.width <= n.x + n.width, "{id}");
@@ -850,7 +850,7 @@ fn a_view_beside_what_it_was_marks_what_differs() {
 fn icons_and_words_share_the_usable_area_of_each_shape() {
     use c4_model::{IconPosition, ViewNode};
     let mut node = ViewNode { title: "Order history".into(), ..Default::default() };
-    node.style.icon = Some("https://example.com/i.svg".into());
+    node.style.icon = Some("data:image/svg+xml;base64,PHN2Zy8+".into());
     node.style.multiple = true;
     for name in Shape::NAMES {
         node.style.shape = Shape::parse(name).unwrap();
