@@ -1203,3 +1203,23 @@ fn joining_a_pipeline_input_and_output_keeps_the_pipeline_forward() {
     let packed = retry(Retry::Columns, f64::INFINITY).unwrap_or(first);
     assert!(packed.nodes[3].y < packed.nodes[2].y);
 }
+
+#[test]
+fn banking_observability_keeps_short_links_straight_beside_a_long_link() {
+    let mut nodes = vec![container(None, 120., 90.)];
+    nodes.extend(boxes(5));
+    for n in &mut nodes[2..] {
+        n.parent = Some(0);
+        n.w = 240.;
+    }
+    let edges = [(2, 1), (3, 2), (3, 4), (1, 5), (5, 4)].map(|(a, b)| InEdge {
+        label_w: 64.,
+        label_h: 15.,
+        ..line(a, b)
+    });
+    let out = layout(&nodes, &edges, Direction::TopBottom);
+    for i in [1, 4] {
+        let points = &out.edges[i].points;
+        assert!(points.iter().all(|p| p.0 == points[0].0), "{points:?}");
+    }
+}

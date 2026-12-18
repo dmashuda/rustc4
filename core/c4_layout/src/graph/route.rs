@@ -662,18 +662,33 @@ impl<'a> Router<'a> {
         self.best(at, d, routes).filter(|c| self.first_blocked(d, c).is_none())
     }
 
-    /// Between two corners it keeps a line goes as straight as it can
-    /// without crossing a fixed obstacle. Only its own label may move.
-    fn straighten(&self, d: &Draft, moving: Option<usize>) -> Vec<Point> {
-        let (pts, kept) = (&d.pts, &d.kept);
-        let clear = |p, q| !self.obstacles(d.a, d.b, moving).any(|r| enters(p, q, r));
+    /// Keep mandatory corners and skip as many intervening points as possible.
+    fn straighten(&self, at: usize, d: &Draft, moving: Option<usize>) -> Vec<Point> {
+        let pts = &d.pts;
+        let blocked = |p, q, gap| self.obstacles(d.a, d.b, moving).any(|r| enters(p, q, r.grown(gap)));
         let mut straight = vec![pts[0]];
-        let mut i = 0;
-        while i + 1 < pts.len() {
-            let limit = kept.iter().copied().find(|&k| k > i).unwrap_or(pts.len() - 1);
-            let next = (i + 2..=limit).rev().find(|&j| clear(pts[i], pts[j])).unwrap_or(i + 1);
-            straight.push(pts[next]);
-            i = next;
+        for (&first, &end) in d.kept.iter().zip(d.kept.iter().skip(1)) {
+            let mut i = first;
+            while i < end {
+                let mut next = (i + 2..=end).rev().find(|&j| !blocked(pts[i], pts[j], 0.)).unwrap_or(i + 1);
+                // A long approach can overshoot the best bend. Try a shorter
+                // two-leg path without doubling back or crowding captions.
+                if i == first && next < end {
+                    let bend = |j: usize| [pts[i], pts[j], pts[end]];
+                    let alternatives = i + 1..next;
+                    for j in alternatives {
+                        if (pts[j].0 - pts[i].0) * (pts[end].0 - pts[j].0) >= 0.0
+                            && self.shorter(at, &bend(j), &bend(next), 0.)
+                            && !blocked(pts[i], pts[j], LABEL_GAP)
+                            && !blocked(pts[j], pts[end], LABEL_GAP)
+                        {
+                            next = j;
+                        }
+                    }
+                }
+                straight.push(pts[next]);
+                i = next;
+            }
         }
         straight
     }
@@ -707,12 +722,12 @@ impl<'a> Router<'a> {
                 .or_else(|| self.return_path(at, d, own?))
                 .unwrap_or_else(|| Candidate { pts: std::mem::take(&mut d.pts), label });
         }
-        let moving = own.and_then(|m| self.alongside(at, m, self.straighten(d, Some(m))));
+        let moving = own.and_then(|m| self.alongside(at, m, self.straighten(at, d, Some(m))));
         if let Some((_, corners)) = &d.words {
             d.kept.extend(corners.clone());
             d.kept.sort_unstable();
         }
-        let fixed = Candidate { pts: self.straighten(d, None), label };
+        let fixed = Candidate { pts: self.straighten(at, d, None), label };
         let (Some(free), Some(m), Some(original)) = (moving, own, label) else { return fixed };
         if free.pts == fixed.pts || !self.fits(at, &[m], original.reserved) {
             return free;
@@ -884,18 +899,6 @@ impl<'a> Router<'a> {
         let line = &self.lines[at];
         let (start, end) = (line[0], line[line.len() - 1]);
         let span = Interval { lo: start.0.min(end.0), hi: start.0.max(end.0) };
-        if span.width() > 2.0 * STUB {
-            let mut pts = line.clone();
-            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.from));
-            pts.reverse();
-            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.to));
-            pts.reverse();
-            if pts != *line {
-                route.points = self.drawing_points(&pts, edge.reversed);
-                self.lines[at] = pts;
-            }
-            return;
-        }
         if span.width() < 1.0 {
             return;
         }
@@ -907,25 +910,33 @@ impl<'a> Router<'a> {
             }
             None => span.middle(),
         };
-        if x < span.lo - 0.01 || x > span.hi + 0.01 {
-            return;
-        }
-        for n in [edge.from, edge.to] {
-            let span = Axis::Horizontal.span(&self.g.nodes[n], PORT_INSET);
-            if x < span.lo || x > span.hi {
-                return;
-            }
-        }
+        let fits = [edge.from, edge.to].into_iter().all(|n| {
+            let face = Axis::Horizontal.span(&self.g.nodes[n], PORT_INSET);
+            face.lo <= x && x <= face.hi
+        });
         let (p, q) = ((x, start.1), (x, end.1));
         // Keep the whole swept strip clear so ports cannot trade places.
         let lane = Bounds { left: span.lo, right: span.hi, top: p.1, bottom: q.1 }.grown(CLEAR_BOX);
-        if !self.empty_lane(at, lane) || !self.clear_obstacles(edge, labels, |r| enters(p, q, r)) {
+        let pts = if fits
+            && x >= span.lo - 0.01
+            && x <= span.hi + 0.01
+            && self.empty_lane(at, lane)
+            && self.clear_obstacles(edge, labels, |r| enters(p, q, r))
+        {
+            vec![p, q]
+        } else if span.width() > 2.0 * STUB {
+            let mut pts = line.clone();
+            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.from));
+            pts.reverse();
+            self.adjust(at, edge, labels, &mut pts, Adjustment::Slide(edge.to));
+            pts.reverse();
+            pts
+        } else {
             return;
-        }
-        self.lines[at] = vec![p, q];
-        route.points = vec![self.g.turn.point(x, p.1), self.g.turn.point(x, q.1)];
-        if edge.reversed {
-            route.points.reverse();
+        };
+        if pts != *line {
+            route.points = self.drawing_points(&pts, edge.reversed);
+            self.lines[at] = pts;
         }
     }
 
