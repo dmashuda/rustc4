@@ -5,7 +5,7 @@ use super::{Bounds, geometry::clip, path::Point as Corner};
 use crate::{Anchor, Label, Marker, Point, draw::round};
 use c4_model::{Arrow, RelationStyle};
 
-const HALF_TIP: f64 = 4.5;
+const HALF_TIP: f64 = 3.75;
 
 /// Clip at the last exit from the source and the first entry into the target.
 /// A detour can cross a group border more than once.
@@ -119,7 +119,7 @@ fn mark(points: &mut [Corner], end: usize, neighbor: usize, arrow: Arrow) -> Opt
     };
     let (outline, cut): (_, f64) = match arrow {
         Arrow::None => return None,
-        Arrow::Normal | Arrow::ONormal => (vec![at(0.0, 0.0), at(10.0, HALF_TIP), at(10.0, -HALF_TIP)], 9.0),
+        Arrow::Normal | Arrow::ONormal => (vec![at(0.0, 0.0), at(9.0, HALF_TIP), at(9.0, -HALF_TIP)], 8.5),
         Arrow::Open => (vec![at(9.0, 5.0), at(0.0, 0.0), at(9.0, -5.0)], 0.5),
         Arrow::Diamond | Arrow::ODiamond => {
             (vec![at(0.0, 0.0), at(6.5, 4.5), at(13.0, 0.0), at(6.5, -4.5)], 12.5)

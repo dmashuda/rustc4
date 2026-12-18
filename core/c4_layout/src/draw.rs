@@ -43,7 +43,7 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
         text: text::fit(&node.title, header.room, GROUP_TITLE_SIZE, true),
         size: GROUP_TITLE_SIZE,
         bold: true,
-        color: swatch.stroke.clone(),
+        color: theme::heading(&swatch.stroke).to_owned(),
         anchor: Anchor::Start,
         role: TextRole::GroupTitle,
     };
@@ -87,9 +87,9 @@ pub(crate) fn node(
             let tint = if node.style.opacity < 1.0 {
                 node.style.opacity
             } else if depth == 0 {
-                0.10
+                0.08
             } else {
-                0.06
+                0.05
             };
             (labels, icon, tint, swatch.fill.clone())
         }

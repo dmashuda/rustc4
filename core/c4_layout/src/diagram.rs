@@ -333,7 +333,7 @@ impl Diagram {
 
 impl Edge {
     /// Stroke shared by the line and its markers.
-    pub const STROKE_WIDTH: f64 = 2.0;
+    pub const STROKE_WIDTH: f64 = 1.75;
 
     /// Combined text bounds (left, top, right, bottom) for placement and rendering.
     pub fn label_bounds(&self) -> Option<[f64; 4]> {

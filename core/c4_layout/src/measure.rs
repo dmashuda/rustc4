@@ -10,7 +10,7 @@ use crate::{TextRole, graph, sequence, shape, text};
 
 pub(crate) const TITLE_SIZE: f64 = 15.0;
 pub(crate) const TITLE_LINE: f64 = 19.0;
-pub(crate) const TECH_SIZE: f64 = 11.0;
+pub(crate) const TECH_SIZE: f64 = 11.5;
 pub(crate) const TECH_LINE: f64 = 15.0;
 pub(crate) const DESC_SIZE: f64 = 12.5;
 pub(crate) const DESC_LINE: f64 = 16.5;
@@ -21,10 +21,10 @@ pub(crate) const MIN_W: f64 = 150.0;
 pub(crate) const MIN_H: f64 = 76.0;
 
 const GROUP_BASELINE: f64 = 27.0;
-pub(crate) const GROUP_TITLE_SIZE: f64 = 13.0;
+pub(crate) const GROUP_TITLE_SIZE: f64 = 14.0;
 pub(crate) const EDGE_SIZE: f64 = 12.0;
 pub(crate) const EDGE_LINE: f64 = 15.0;
-pub(crate) const EDGE_TECH_SIZE: f64 = 10.5;
+pub(crate) const EDGE_TECH_SIZE: f64 = 11.0;
 /// What a frame round a block of steps says: its size, the room on
 /// either side of it, and how long it may be.
 pub(crate) const FRAME_TEXT_SIZE: f64 = 11.0;
@@ -71,7 +71,7 @@ pub(crate) fn text_scale(size: Size) -> f64 {
 pub(crate) const ICON_GAP: f64 = 12.0;
 /// Before a group's title: the icon's side, and the gap after it.
 const GROUP_ICON: f64 = 16.0;
-const GROUP_ICON_GAP: f64 = 6.0;
+const GROUP_ICON_GAP: f64 = 8.0;
 
 /// The side of the square an icon is drawn in.
 pub(crate) fn icon_side(size: Size) -> f64 {
@@ -238,7 +238,7 @@ pub(crate) struct PlacedHeader {
 impl Header {
     pub fn place(self, rect: graph::Rect) -> PlacedHeader {
         use graph::Rect;
-        let inset = 16.0;
+        let inset = 18.0;
         let gap = graph::GROUP_PAD - inset;
         let right = rect.x + rect.w;
         let navigation = self.navigate.then(|| {

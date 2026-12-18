@@ -278,13 +278,13 @@ fn captions_keep_their_contrast_on_any_page() {
     for background in [None, Some("#fff"), Some("#14171c")] {
         let svg = render(source, &SvgOptions { background: background.map(String::from) });
         let mut captions = svg.split(r#"<rect class="caption""#).skip(1);
-        for (fill, ink, caption) in [("#414e63", "#fff", "neutral"), ("#ffee00", "#000", "custom")] {
+        for (fill, ink, caption) in [("#29384f", "#fff", "neutral"), ("#ffee00", "#000", "custom")] {
             let group = captions.next().unwrap().split_once("</g>").unwrap().0;
             assert!(group.contains(&format!(r#"fill="{fill}"/>"#)), "{group}");
             assert!(group.contains(&format!(r#"fill="{ink}">{caption}</text>"#)), "{group}");
         }
         assert!(captions.next().is_none());
-        assert!(svg.contains(r##"stroke="#626f83" stroke-width="2""##));
+        assert!(svg.contains(r##"stroke="#586b83" stroke-width="1.75""##));
     }
 }
 
@@ -316,5 +316,5 @@ fn group_titles_follow_the_page_on_dark_exports() {
         views { view index { include *, a.* } }";
     let svg = render(source, &SvgOptions { background: Some("#14171c".into()) });
     assert!(svg.contains(r##"fill="#d1d9e6">Outer</text>"##), "{svg}");
-    assert!(svg.contains(r##"fill="#eff6ff">Inner</text>"##));
+    assert!(svg.contains(r##"fill="#ffffff">Inner</text>"##));
 }
