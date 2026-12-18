@@ -1,6 +1,10 @@
 use super::*;
 use crate::tests::scratch;
 
+fn read(paths: &[PathBuf]) -> Result<Inputs, String> {
+    super::read(paths, &mut std::io::sink())
+}
+
 const MODEL: &str = "specification { element box }
 model { one = box { descriptionFile ../shared/readme.md; icon ../shared/icon.svg } }";
 

@@ -1,5 +1,5 @@
 use super::*;
-use std::io::Read;
+use std::io::{Read, sink};
 use std::net::Ipv4Addr;
 
 const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -23,7 +23,7 @@ fn serves_the_site_and_follows_the_files() {
         )
     };
     std::fs::write(&file, model("Before")).unwrap();
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None, &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
 
@@ -65,9 +65,9 @@ fn serves_the_site_and_follows_the_files() {
 fn says_when_the_port_is_taken() {
     let dir = crate::tests::scratch("serve-port");
     std::fs::write(dir.join("m.c4"), "model {}").unwrap();
-    let first = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
+    let first = Server::bind(vec![dir.clone()], LOCAL, 0, true, None, &mut sink()).unwrap();
     let port = first.addr().unwrap().port();
-    let message = Server::bind(vec![dir], LOCAL, port, true, None).err().unwrap();
+    let message = Server::bind(vec![dir], LOCAL, port, true, None, &mut sink()).err().unwrap();
     assert!(message.starts_with(&format!("port {port}: ")) && message.ends_with("--port)"), "{message}");
 }
 
@@ -76,7 +76,8 @@ fn says_when_the_port_is_taken() {
 fn listens_where_it_is_told() {
     let dir = crate::tests::scratch("serve-host");
     std::fs::write(dir.join("m.c4"), "model {}").unwrap();
-    let server = Server::bind(vec![dir], IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, true, None).unwrap();
+    let server =
+        Server::bind(vec![dir], IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0, true, None, &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     assert!(addr.ip().is_unspecified());
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
@@ -107,7 +108,7 @@ fn keeps_a_review_when_asked_to() {
     )
     .unwrap();
     let file = dir.join("rustc4-review.json");
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone()), &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     let mut said = Vec::new();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
@@ -198,7 +199,7 @@ fn keeps_a_review_when_asked_to() {
 fn takes_no_comments_unless_asked_to() {
     let dir = crate::tests::scratch("serve-no-review");
     std::fs::write(dir.join("m.c4"), "model {}").unwrap();
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, None, &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
     assert!(!get(addr, "/model.json").contains("x-rustc4-review"));
@@ -209,7 +210,8 @@ fn takes_no_comments_unless_asked_to() {
 
     // A file there that is not a review is not one to write into.
     std::fs::write(dir.join("rustc4-review.json"), "oops").unwrap();
-    let refused = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(dir.join("rustc4-review.json")));
+    let refused =
+        Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(dir.join("rustc4-review.json")), &mut sink());
     assert!(refused.err().unwrap().contains("rustc4-review.json: not a review: "));
 }
 
@@ -224,7 +226,7 @@ fn keeps_the_design_last_accepted_and_serves_it_with_the_model() {
     std::fs::write(dir.join("m.c4"), model("Before")).unwrap();
     let file = dir.join("rustc4-review.json");
     let kept = dir.join("rustc4-baseline.json");
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone()), &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
     let served = || -> serde_json::Value { serde_json::from_str(body(&get(addr, "/model.json"))).unwrap() };
@@ -279,7 +281,7 @@ fn keeps_the_design_last_accepted_and_serves_it_with_the_model() {
 
     // Started again, it compares with what was accepted, not with what is there.
     std::fs::write(dir.join("m.c4"), model("Later")).unwrap();
-    let again = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file)).unwrap();
+    let again = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file), &mut sink()).unwrap();
     let addr = again.addr().unwrap();
     std::thread::spawn(move || again.run(&mut std::io::sink(), &mut std::io::sink()));
     let later: serde_json::Value = serde_json::from_str(body(&get(addr, "/model.json"))).unwrap();
@@ -297,7 +299,7 @@ fn an_accepting_that_fails_is_not_told_and_one_from_elsewhere_is_followed() {
     };
     std::fs::write(dir.join("m.c4"), model("Before")).unwrap();
     let file = dir.join("rustc4-review.json");
-    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone())).unwrap();
+    let server = Server::bind(vec![dir.clone()], LOCAL, 0, true, Some(file.clone()), &mut sink()).unwrap();
     let addr = server.addr().unwrap();
     std::thread::spawn(move || server.run(&mut std::io::sink(), &mut std::io::sink()));
     let served = || -> serde_json::Value { serde_json::from_str(body(&get(addr, "/model.json"))).unwrap() };

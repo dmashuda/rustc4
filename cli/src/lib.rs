@@ -178,7 +178,7 @@ fn slashed(name: &str, separator: char) -> String {
 
 /// Every source file under the paths given, in a fixed order.
 pub fn read_sources(paths: &[PathBuf]) -> Result<Vec<Source>, String> {
-    Ok(inputs::read(paths)?.sources)
+    Ok(inputs::read(paths, &mut std::io::sink())?.sources)
 }
 
 /// Prints the problems; returns whether any is an error.
@@ -196,7 +196,7 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
 /// The sources under the paths, the model they make, and whether anything
 /// in it is an error: its problems are printed.
 fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
-    let sources = read_sources(paths)?;
+    let sources = inputs::read(paths, err)?.sources;
     let ws = c4_model::load(&sources);
     let failed = report(&ws, err);
     Ok((sources, ws, failed))
@@ -221,12 +221,12 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
         "query" => query(rest, out, err),
         "serve" => {
             let o = options(rest)?;
-            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review)?.run(out, err)
+            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review, err)?.run(out, err)
         }
         "mcp" => {
             let o = options(rest)?;
             // Fail now, in words, rather than serve nothing.
-            read_sources(&o.paths)?;
+            inputs::read(&o.paths, err)?;
             mcp::serve(o.paths, std::io::BufReader::new(std::io::stdin()), out);
             Ok(0)
         }
@@ -417,7 +417,7 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     if paths.is_empty() {
         return Err("give at least one file or directory".into());
     }
-    let ws = c4_model::load(&read_sources(&paths)?);
+    let ws = c4_model::load(&inputs::read(&paths, err)?.sources);
     let question = mcp::question(&args[split + 1..])?;
     let reviewed = mcp::Reviewed::of(&review::file_for(&paths), &question)?;
     match mcp::answer(&ws, &reviewed, &question) {

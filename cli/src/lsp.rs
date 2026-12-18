@@ -60,7 +60,7 @@ impl Server {
         for root in self.roots.iter().filter(|p| crate::inputs::local(p)) {
             // Absolute, as the editor names files.
             let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
-            let _ = crate::inputs::collect(&root, &mut files);
+            let _ = crate::inputs::collect(&root, &mut files, &mut drop);
         }
         files.sort();
         files.dedup();
