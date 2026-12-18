@@ -39,11 +39,19 @@ fn plan(problem: Problem<'_>) -> Diagram {
     let mut alternatives = choices.into_iter();
     let mut best = alternatives.next().expect("flow is always available").draft;
     let mut result = Drawing::new(&best);
+    let mut crossed_fit = result.crossed_fit();
     for (i, next) in alternatives.enumerate() {
-        if result.clear() || (i > 0 && !result.quality.obscured && result.quality.crossings() < 2) {
-            break;
+        // Chord order is not fit order. Skip individual alternatives
+        // that cannot improve scale, but keep looking at later drafts.
+        if (result.clear() || (i > 0 && !result.quality.obscured && result.quality.crossings() < 2))
+            && next.fit >= planning::fit_limit(result.fit())
+        {
+            continue;
         }
         let other = Drawing::new(&next.draft);
+        if let Some(size) = other.crossed_fit() {
+            crossed_fit = Some(crossed_fit.map_or(size, |old| old.min(size)));
+        }
         if result.prefers(&other) {
             best = next.draft;
             result = other;
@@ -61,16 +69,13 @@ fn plan(problem: Problem<'_>) -> Diagram {
     if !result.clear() && best.align() {
         result = result.better(Drawing::new(&best));
     }
-    problem.widescreen(result.diagram, result.quality)
+    problem.widescreen(result.diagram, result.quality, crossed_fit)
 }
 
 struct Candidate<'a> {
     draft: Draft<'a>,
     score: f64,
-}
-
-fn fit((w, h): (f64, f64)) -> f64 {
-    h.max(w * 9.0 / 16.0)
+    fit: f64,
 }
 
 impl<'a> Candidate<'a> {
@@ -89,8 +94,10 @@ impl<'a> Candidate<'a> {
         }
         // Estimate mean travel, charging two standard rank gaps per
         // conflict. The screen term has the same units as the edge term.
-        let score = fit(draft.size()) + (length + 144.0 * conflicts as f64) / chords.len() as f64;
-        Self { draft, score }
+        let (w, h) = draft.size();
+        let fit = planning::fit(w, h);
+        let score = fit + (length + 144.0 * conflicts as f64) / chords.len() as f64;
+        Self { draft, score, fit }
     }
 }
 
@@ -111,6 +118,14 @@ impl Drawing {
         Self { diagram, quality }
     }
 
+    fn fit(&self) -> f64 {
+        planning::fit(self.diagram.width, self.diagram.height)
+    }
+
+    fn crossed_fit(&self) -> Option<f64> {
+        (self.quality.crossings() > 0 && !self.quality.obscured).then(|| self.fit())
+    }
+
     fn clear(&self) -> bool {
         self.quality.crossings() == 0 && !self.quality.obscured
     }
@@ -118,7 +133,9 @@ impl Drawing {
     fn prefers(&self, other: &Self) -> bool {
         let (a, b) = (&self.quality, &other.quality);
         !b.obscured
-            && (a.obscured || (b.crossings(), b.shared(), b.crowded) < (a.crossings(), a.shared(), a.crowded))
+            && (a.obscured
+                || (b.crossings(), b.shared(), b.crowded, other.fit())
+                    < (a.crossings(), a.shared(), a.crowded, self.fit()))
     }
 
     fn better(self, other: Self) -> Self {

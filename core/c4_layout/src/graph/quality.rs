@@ -120,7 +120,7 @@ pub(crate) fn route(mut layout: impl FnMut(bool) -> (Diagram, Routes)) -> (Diagr
 }
 
 /// Height needed to display the diagram in a 16:9 viewport.
-pub(super) fn fit(width: f64, height: f64) -> f64 {
+pub fn fit(width: f64, height: f64) -> f64 {
     height.max(width * 9.0 / 16.0)
 }
 
@@ -128,20 +128,27 @@ fn viewport(d: &Diagram) -> f64 {
     fit(d.width, d.height)
 }
 
+/// Minimum improvement worth another layout.
+pub fn fit_limit(height: f64) -> f64 {
+    height / 1.1
+}
+
 pub(crate) fn widescreen(
     (best, score): (Diagram, Routes),
+    crossed_fit: Option<f64>,
     trial: impl FnOnce(f64) -> Option<Diagram>,
 ) -> Diagram {
-    // Leave a clean landscape layout alone. A small scale change is
-    // rarely worth disturbing aligned labels or parallel branches.
-    if (best.width >= best.height && score.crossings == 0)
+    // Preserve a clean landscape layout unless removing crossings cost
+    // substantial screen space. A horizontal flow may recover that space.
+    let oversized = crossed_fit.is_some_and(|size| size < fit_limit(viewport(&best)));
+    if (best.width >= best.height && score.crossings == 0 && !oversized)
         || viewport(&best) > best.height
         || !(2..=MAX_EDGES).contains(&best.edges.len())
     {
         return best;
     }
     // Require at least 10% more readable scale to change direction.
-    let limit = viewport(&best) / 1.1;
+    let limit = fit_limit(viewport(&best));
     let Some(next) = trial(limit) else { return best };
     let candidate = Routes::measure(&next);
     if viewport(&next) < limit

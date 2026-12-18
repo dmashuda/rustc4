@@ -81,3 +81,39 @@ fn a_dense_pipeline_competes_with_the_routed_flow() {
     assert!(!quality.obscured);
     assert!(quality.crossings() <= 5, "{} crossings", quality.crossings());
 }
+
+#[test]
+fn a_clean_packing_that_stretches_the_view_still_competes_with_horizontal_flow() {
+    // The compact vertical drafts have crossings. The first clean packing
+    // needs 789px of height, while horizontal flow needs only 451px.
+    let d = draw(
+        "specification { element sys; element box }
+        model {
+            g0 = sys 'G0' { n2 = box 'g0.n2'; n1 = box 'g0.n1'; n0 = box 'g0.n0' }
+            g1 = sys 'G1' { n0 = box 'g1.n0'; n2 = box 'g1.n2'; n1 = box 'g1.n1' }
+            g0.n0 -> g1.n1; g1.n1 -> g0.n0
+            g0.n1 -> g0.n2; g0.n1 -> g1.n2
+            g0.n0 -> g0.n1; g0.n2 -> g1.n2; g0.n1 -> g1.n1
+        }
+        views { view index { include *, g0.*, g1.* } }",
+    );
+    let q = planning::measure(&d);
+    assert_eq!(q.crossings(), 0);
+    assert!(!q.obscured);
+    assert!(planning::fit(d.width, d.height) < 500.0, "{} x {}", d.width, d.height);
+}
+
+#[test]
+fn equal_route_quality_favors_a_larger_display_scale() {
+    let small = draw(
+        "specification { element box } model { a = box; b = box; a -> b }
+        views { view index { include * } }",
+    );
+    let mut large = small.clone();
+    large.width *= 2.0;
+    large.height *= 2.0;
+    let a = Drawing { quality: planning::measure(&large), diagram: large };
+    let b = Drawing { quality: planning::measure(&small), diagram: small };
+    assert!(a.prefers(&b));
+    assert!(!b.prefers(&a));
+}

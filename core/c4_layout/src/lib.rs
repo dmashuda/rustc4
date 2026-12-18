@@ -168,7 +168,7 @@ fn arrange(problem: planning::Problem<'_>) -> Diagram {
     {
         best.0
     } else {
-        graph::quality::widescreen(best, |limit| {
+        graph::quality::widescreen(best, None, |limit| {
             graph::wide(nodes, edges, limit).map(|placed| render(placed, true))
         })
     }

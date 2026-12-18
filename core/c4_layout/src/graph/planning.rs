@@ -1,5 +1,6 @@
 //! A measured view and the geometric operations available to a planner.
 //! A draft owns its row geometry so it can be routed without placing it again.
+pub use super::quality::{fit, fit_limit};
 use super::{
     Graph, InEdge, InNode, InRank, Interval, MARGIN, Output, build::Inputs, build::Placed, labels, quality,
 };
@@ -56,7 +57,7 @@ impl Problem<'_> {
     }
 
     /// Judge a change of direction against the finished original-axis routes.
-    pub fn widescreen(&self, diagram: Diagram, score: Quality) -> Diagram {
+    pub fn widescreen(&self, diagram: Diagram, score: Quality, crossed_fit: Option<f64>) -> Diagram {
         let v = self.view;
         if v.direction != Direction::TopBottom
             || v.explicit_direction
@@ -65,7 +66,7 @@ impl Problem<'_> {
         {
             return diagram;
         }
-        quality::widescreen((diagram, score.routes), |limit| {
+        quality::widescreen((diagram, score.routes), crossed_fit, |limit| {
             let wide = (self.render)(super::wide(self.nodes, self.edges, limit)?, true);
             (!hits_navigation(&wide)).then_some(wide)
         })
