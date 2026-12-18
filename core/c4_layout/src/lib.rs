@@ -119,7 +119,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         }
     };
     let mut diagram = if sequence {
-        let (placed, lines_down, framed) = sequence::layout(&in_nodes, &in_edges, measure::frames(view));
+        let (placed, lines_down, framed) = sequence::layout(&in_nodes, in_edges, measure::frames(view));
         let mut d = draw(placed, true);
         d.lifelines = draw::lifelines(view, &lines_down);
         d.frames = draw::frames(framed);

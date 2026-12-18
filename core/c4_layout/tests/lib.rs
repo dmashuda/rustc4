@@ -129,13 +129,15 @@ fn a_sequence_puts_each_step_under_the_last() {
     let ws = load(&[Source { name: "shop.c4".into(), text: source }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let d = layout(&ws.model.compute_view("buying").unwrap(), &ws.model.colors);
-    // Who takes part, in the order they come into it; no group.
-    let ids: Vec<&str> = d.nodes.iter().map(|n| n.id.as_str()).collect();
+    // Only participants receive lifelines.
+    let (shop, actors) = d.nodes.split_first().unwrap();
+    assert!(shop.group && shop.id == "shop");
+    let ids: Vec<&str> = actors.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["customer", "shop.ui", "shop.api", "shop.db"]);
-    assert!(d.nodes.iter().all(|n| !n.group && n.parent.is_none()));
+    assert!(actors[1..].iter().all(|n| n.parent.as_deref() == Some("shop")));
     // Side by side, standing on one line, a line down from the middle of each.
     assert_eq!(d.lifelines.len(), 4);
-    for (pair, line) in d.nodes.windows(2).zip(&d.lifelines) {
+    for (pair, line) in actors.windows(2).zip(&d.lifelines) {
         assert!(pair[0].x + pair[0].width < pair[1].x);
         assert_eq!(pair[0].y + pair[0].height, pair[1].y + pair[1].height);
         assert_eq!(line.from.x, pair[0].x + pair[0].width / 2.0);
@@ -925,4 +927,44 @@ fn a_short_legend_shares_one_line_with_its_heading() {
     assert!(title.y > sample.y && title.y < sample.y + sample.height);
     assert!(legend.width < d.width - 2.0 * LEGEND_MARGIN);
     assert_eq!(legend.height, sample.height + 2.0 * crate::legend::LEGEND_PAD);
+}
+
+#[test]
+fn nested_sequence_headers_keep_interleaved_participants_together() {
+    let d = drawn(
+        "specification { element box }
+    model {
+        user=box
+        cloud=box { api=box { a=box; b=box } data=box { db=box } }
+    }
+    views { dynamic view index {
+        variant sequence
+        user -> cloud.api.a
+        cloud.api.a -> cloud.data.db
+        cloud.data.db -> cloud.api.b
+        cloud.api.b -> cloud.api.b
+        include cloud, cloud.api, cloud.data
+    }}",
+    );
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+    assert_eq!(
+        d.lifelines.iter().map(|l| l.node.as_str()).collect::<Vec<_>>(),
+        ["user", "cloud.api.a", "cloud.api.b", "cloud.data.db"]
+    );
+    assert_eq!(d.nodes.len(), 7);
+    for n in &d.nodes {
+        if let Some(parent) = &n.parent {
+            let p = node(parent);
+            assert!(p.group && p.x < n.x && n.x + n.width < p.x + p.width);
+            assert!(p.y < n.y && n.y + n.height < p.y + p.height);
+        }
+    }
+    let api = node("cloud.api");
+    assert!(api.x + api.width < node("cloud.data").x);
+    assert!(node("cloud").y + node("cloud").height < d.edges[0].path[0].y);
+    for e in &d.edges {
+        let x = |id: &str| d.lifelines.iter().find(|l| l.node == id).unwrap().from.x;
+        assert_eq!(e.path[0].x, x(&e.source));
+        assert_eq!(e.markers[0].points[0].x, x(&e.target));
+    }
 }
