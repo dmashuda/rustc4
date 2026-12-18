@@ -14,7 +14,7 @@ use crate::{draw, text, theme};
 /// From the edge of the drawing to the legend's frame.
 pub(crate) const LEGEND_MARGIN: f64 = 24.0;
 /// Inside the frame.
-pub(crate) const LEGEND_PAD: f64 = 10.0;
+pub(crate) const LEGEND_PAD: f64 = 8.0;
 pub(crate) const LEGEND_TITLE: f64 = 20.0;
 /// A sample: big enough for every shape to be itself.
 pub(crate) const SAMPLE_W: f64 = 48.0;
@@ -25,7 +25,7 @@ const TEXT_SIZE: f64 = 12.5;
 const TEXT_LINE: f64 = 16.5;
 /// Between one entry and the next, across and down.
 pub(crate) const ENTRY_GAP_X: f64 = 16.0;
-pub(crate) const ENTRY_GAP_Y: f64 = 8.0;
+pub(crate) const ENTRY_GAP_Y: f64 = 6.0;
 /// The most entries in a row, however wide the drawing.
 pub(crate) const LEGEND_COLUMNS: usize = 5;
 
@@ -35,42 +35,87 @@ enum Sample<'a> {
     Edge(&'a c4_model::ViewEdge),
 }
 
-/// One entry for each different look that has a `notation`, with what it
-/// says: boxes first, in the order they first appear.
-fn entries(view: &ComputedView) -> Vec<(Sample<'_>, &str)> {
-    let mut entries: Vec<(Sample, &str)> = Vec::new();
-    for node in view.nodes.iter().filter(|n| !n.notation.is_empty()) {
-        let same = |other: &ViewNode| {
-            let look = |n: &ViewNode| (n.style.shape, n.style.color.clone(), n.style.border);
-            other.notation == node.notation && look(other) == look(node)
-        };
-        if !entries.iter().any(|(s, _)| matches!(s, Sample::Node(other) if same(other))) {
-            entries.push((Sample::Node(node), &node.notation));
-        }
+struct Entry<'a> {
+    samples: Vec<Sample<'a>>,
+    notation: &'a str,
+}
+
+impl Entry<'_> {
+    fn prefix(&self) -> f64 {
+        self.samples.len() as f64 * (SAMPLE_W + SAMPLE_GAP)
     }
-    for edge in view.edges.iter().filter(|e| !e.notation.is_empty()) {
-        let same = |other: &c4_model::ViewEdge| other.notation == edge.notation && other.style == edge.style;
-        if !entries.iter().any(|(s, _)| matches!(s, Sample::Edge(other) if same(other))) {
-            entries.push((Sample::Edge(edge), &edge.notation));
+}
+
+/// Share a caption between variants of one notation. Split long runs
+/// before they could widen the drawing, even at the widest text setting.
+fn entries<'a, K: PartialEq>(
+    items: impl Iterator<Item = (&'a str, K, Sample<'a>)>,
+    room: f64,
+) -> Vec<Entry<'a>> {
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut seen = Vec::new();
+    for (notation, look, sample) in items {
+        let key = (notation, look);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        if let Some(entry) = entries
+            .iter_mut()
+            .find(|e| e.notation == notation && e.prefix() + SAMPLE_W + SAMPLE_GAP + TEXT_MAX <= room)
+        {
+            entry.samples.push(sample);
+        } else {
+            entries.push(Entry { samples: vec![sample], notation });
         }
     }
     entries
 }
 
+/// Compare resolved paints, keeping box and line keys distinct.
+fn samples<'a>(view: &'a ComputedView, colors: &BTreeMap<String, String>, room: f64) -> Vec<Entry<'a>> {
+    let boxes = view.nodes.iter().filter(|n| !n.notation.is_empty()).map(|n| {
+        let s = &n.style;
+        (n.notation.as_str(), (s.shape, theme::rgb(&s.color, colors), s.border), Sample::Node(n))
+    });
+    let lines = view.edges.iter().filter(|e| !e.notation.is_empty()).map(|e| {
+        let s = &e.style;
+        (e.notation.as_str(), (s.line, theme::line(&s.color, colors), s.head, s.tail), Sample::Edge(e))
+    });
+    let mut keys = entries(boxes, room);
+    keys.extend(entries(lines, room));
+    keys
+}
+
+/// Try balanced rows, sizing each column to its own widest caption.
+/// A long key need not stretch every other column.
+fn columns(widths: &[f64], room: f64) -> (Vec<f64>, f64) {
+    let balanced = |limit| widths.len().div_ceil(widths.len().div_ceil(limit));
+    let mut count = balanced(LEGEND_COLUMNS);
+    loop {
+        let mut offsets = Vec::with_capacity(count);
+        let mut x = 0.0;
+        for i in 0..count {
+            let width = widths[i..].iter().step_by(count).copied().fold(0.0, f64::max);
+            offsets.push(x);
+            x += width.ceil() + ENTRY_GAP_X;
+        }
+        let needed = x - ENTRY_GAP_X;
+        if needed <= room || count == 1 {
+            return (offsets, needed);
+        }
+        count = balanced(count - 1);
+    }
+}
+
 /// A box that looks as `node` does, at a place.
-fn sample_node(
-    node: &ViewNode,
-    notation: &str,
-    left: f64,
-    top: f64,
-    colors: &BTreeMap<String, String>,
-) -> Node {
+fn sample_node(node: &ViewNode, left: f64, top: f64, colors: &BTreeMap<String, String>) -> Node {
     let swatch = theme::element(&node.style.color, colors);
     Node {
         id: String::new(),
         parent: None,
         kind: node.kind.clone(),
-        title: notation.to_string(),
+        title: node.notation.clone(),
         shape: node.style.shape,
         group: false,
         depth: 0,
@@ -91,13 +136,7 @@ fn sample_node(
 }
 
 /// A line that looks as `edge` does, across the middle of a sample's place.
-fn sample_edge(
-    edge: &c4_model::ViewEdge,
-    notation: &str,
-    left: f64,
-    top: f64,
-    colors: &BTreeMap<String, String>,
-) -> Edge {
+fn sample_edge(edge: &c4_model::ViewEdge, left: f64, top: f64, colors: &BTreeMap<String, String>) -> Edge {
     let middle = top + SAMPLE_H / 2.0;
     let points = vec![(left, middle), (left + SAMPLE_W, middle)];
     let stroke = finish(points, &edge.style, std::iter::empty());
@@ -111,51 +150,41 @@ fn sample_edge(
         markers: stroke.markers,
         caption_fill: None,
         labels: Vec::new(),
-        title: notation.to_string(),
+        title: edge.notation.clone(),
         navigate_to: None,
         mark: None,
     }
 }
 
-/// The legend for a view, over a drawing this wide: one entry for each
-/// different look that has a `notation`, boxes first, in the order they
-/// first appear. Rows are balanced across the available width.
+/// Lay out the legend above the drawing, boxes first in notation order.
 pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) -> Option<Legend> {
-    let entries = entries(view);
+    let room = width - 2.0 * (LEGEND_MARGIN + LEGEND_PAD);
+    let entries = samples(view, colors, room);
     if entries.is_empty() {
         return None;
     }
 
-    let room = width - 2.0 * LEGEND_MARGIN - 2.0 * LEGEND_PAD;
     let wrap = |limit| {
         entries
             .iter()
-            .map(|(_, notation)| TextBlock::wrapped(notation, TextRole::Legend, limit, TEXT_SIZE, TEXT_LINE))
+            .map(|entry| TextBlock::wrapped(entry.notation, TextRole::Legend, limit, TEXT_SIZE, TEXT_LINE))
             .collect::<Vec<_>>()
     };
     // Two lines already fit beside a sample. Use that space to keep
     // a short legend in one row, without truncating longer descriptions.
-    let available =
-        ((room + ENTRY_GAP_X) / entries.len() as f64 - ENTRY_GAP_X - SAMPLE_W - SAMPLE_GAP).floor();
+    let prefixes: f64 = entries.iter().map(Entry::prefix).sum();
+    let available = ((room + ENTRY_GAP_X - prefixes) / entries.len() as f64 - ENTRY_GAP_X).floor();
     let words = (entries.len() <= LEGEND_COLUMNS && (TEXT_MAX / 2.0..TEXT_MAX).contains(&available))
         .then(|| wrap(available))
         .filter(|blocks| blocks.iter().all(|b| b.lines.len() <= 2))
         .unwrap_or_else(|| wrap(TEXT_MAX));
-    let text_w = words.iter().map(|block| block.w).fold(0.0, f64::max).ceil();
-    let cell_w = SAMPLE_W + SAMPLE_GAP + text_w;
-    let fit = (((room + ENTRY_GAP_X) / (cell_w + ENTRY_GAP_X)).floor() as usize).clamp(1, entries.len());
-    // Rows of about the same length rather than a full one and a remainder,
-    // and never one long thin row.
-    let rows = entries.len().div_ceil(fit.min(LEGEND_COLUMNS));
-    let columns = entries.len().div_ceil(rows);
-    // Keep short keys together. Put the heading beside a single row
-    // only when it fits without rewrapping any entries.
-    let needed = columns as f64 * cell_w + (columns - 1) as f64 * ENTRY_GAP_X;
+    let widths: Vec<_> = entries.iter().zip(&words).map(|(e, w)| e.prefix() + w.w).collect();
+    let (offsets, needed) = columns(&widths, room);
+    let columns = offsets.len();
     let heading = text::width("Legend", GROUP_TITLE_SIZE, true).ceil() + ENTRY_GAP_X;
-    let inline = rows == 1 && needed + heading <= room;
+    let inline = needed + heading <= room;
     let offset = if inline { heading } else { 0.0 };
-    let inner = if inline { needed + offset } else { needed.max(room) };
-    let pitch = (inner - offset + ENTRY_GAP_X) / columns as f64;
+    let inner = needed + offset;
     let (x, y) = (LEGEND_MARGIN, LEGEND_MARGIN);
     let legend_w = 2.0 * LEGEND_PAD + inner;
     let title = draw::caption(
@@ -170,25 +199,24 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
     // Only the row containing a wrapped caption needs to grow.
     let mut top = y + LEGEND_PAD + if inline { 0.0 } else { LEGEND_TITLE };
-    for (samples, blocks) in entries.chunks(columns).zip(words.chunks(columns)) {
+    for (row, (samples, blocks)) in entries.chunks(columns).zip(words.chunks(columns)).enumerate() {
         let height = blocks.iter().map(|b| b.h).fold(SAMPLE_H, f64::max);
-        if inline {
+        if inline && row == 0 {
             labels[0].y = round(crate::measure::baseline(top, height, GROUP_TITLE_SIZE));
         }
-        for (i, ((sample, notation), lines)) in samples.iter().zip(blocks).enumerate() {
-            let left = x + LEGEND_PAD + offset + i as f64 * pitch;
+        for (i, (entry, lines)) in samples.iter().zip(blocks).enumerate() {
+            let mut left = x + LEGEND_PAD + offset + offsets[i];
             let sample_y = top + (height - SAMPLE_H) / 2.0;
-            match sample {
-                Sample::Node(node) => nodes.push(sample_node(node, notation, left, sample_y, colors)),
-                Sample::Edge(edge) => edges.push(sample_edge(edge, notation, left, sample_y, colors)),
+            for sample in &entry.samples {
+                match sample {
+                    Sample::Node(node) => nodes.push(sample_node(node, left, sample_y, colors)),
+                    Sample::Edge(edge) => edges.push(sample_edge(edge, left, sample_y, colors)),
+                }
+                left += SAMPLE_W + SAMPLE_GAP;
             }
-            labels.extend(draw::labels(
-                lines,
-                left + SAMPLE_W + SAMPLE_GAP,
-                top + (height - lines.h) / 2.0,
-                Anchor::Start,
-                |_| theme::LABEL_GRAY,
-            ));
+            labels.extend(draw::labels(lines, left, top + (height - lines.h) / 2.0, Anchor::Start, |_| {
+                theme::LABEL_GRAY
+            }));
         }
         top += height + ENTRY_GAP_Y;
     }
