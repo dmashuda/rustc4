@@ -37,7 +37,7 @@ bazel build --config=release --platforms=//bazel:macos_aarch64 //cli    # bazel-
 
 ## Before sending a pull request
 
-CI runs these, and all three must pass:
+Check the Rust changes with the same tools as CI.
 
 ```bash
 bazel test //...                       # every test
@@ -48,6 +48,33 @@ bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
 
 `bazel test //core/...` runs only the Rust tests and is the fastest loop
 while you work.
+
+### Security checks
+
+On pull requests, main and a weekly schedule, CI checks that external
+actions use full commit SHAs and queries [OSV](https://osv.dev/) with the
+public package names, ecosystems and versions from both lockfiles.
+These checks use Python 3.11 or newer with PyYAML and curl. On Linux,
+`strace` checks for attempted network calls during rendering, including
+failed calls. Run them from the repository root.
+
+```bash
+python3 -B tools/security/test_security.py
+python3 tools/security/dependencies.py audit
+bazel build --config=release //tools/release
+bash tools/security/offline.sh
+```
+
+The security job runs independently of the build. An OSV outage or
+incomplete lookup blocks merging while the tests, lint and cache steps
+continue. The required `bazel test` check verifies that both jobs passed.
+The weekly run checks security only.
+
+RustSec marks `ttf-parser` and `rustybuzz` as unmaintained. CI treats
+these two notices as warnings only for the exact versions and advisory
+IDs in `tools/security/dependencies.py`.
+Remove the entries when the PNG renderer moves off those dependencies.
+Other findings fail the build.
 
 Tests cannot tell you whether a layout change looks right. Export the
 examples as PNG and look at them:
@@ -173,10 +200,11 @@ git tag v0.1.0 && git push origin v0.1.0
    each Linux binary and a font into a container image (`//tools/docker`).
 3. Runs each binary on a machine of its own platform, and the image on
    each architecture.
-4. Attests the archives and uploads the image by digest to
+4. Attests the archives and the CycloneDX dependency inventory, then
+   uploads the image by digest to
    `ghcr.io/dmashuda/rustc4`. It signs and verifies that digest against the
    workflow, tag and commit before assigning the version and `latest` tags.
-5. Publishes the archives as a GitHub release.
+5. Publishes the archives, inventory and checksums as a GitHub release.
 
 CI and Release use `--lockfile_mode=error`. When changing dependencies, run
 Bazel locally and commit the reviewed changes to `MODULE.bazel.lock`.
