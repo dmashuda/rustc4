@@ -64,7 +64,12 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 .any(|(j, l)| i != j && l.is_some_and(|b| b.grown(LABEL_GAP).overlaps(r)))
         };
         let tight = near(edge, old, TEXT_CLEARANCE);
-        let aligned = || {
+        let keep_alignment = || {
+            // An aligned row can spare a little padding, but keep at least
+            // two units between the letters and their own stroke.
+            if near(edge, old, 2.0) {
+                return false;
+            }
             d.edges.iter().enumerate().any(|(j, other)| {
                 i != j
                     && (edge.source == other.source || edge.target == other.target)
@@ -75,7 +80,7 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
             })
         };
         let gap = if tight { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
-        if !detached && !rival(old, gap) && !overlaps(old) && (!tight || aligned()) {
+        if !detached && !rival(old, gap) && !overlaps(old) && (!tight || keep_alignment()) {
             continue;
         }
         // Clipping can leave a caption inside a group its line never

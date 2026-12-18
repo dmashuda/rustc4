@@ -1,10 +1,11 @@
-//! Flow-axis placement. Use the same row measurements for the shared grid
-//! and for each container's independent grid.
-use super::{GROUP_PAD, Graph, Interval, ROOT};
+//! Placement within fixed borders. Align long routes across rows, then
+//! measure rows on the shared grid or each container's independent grid.
+use super::{GROUP_PAD, Graph, Interval, Kind, ROOT, Separations};
 
 #[derive(Clone, Default)]
 struct Row {
     height: f64,
+    labels: usize,
     above: f64,
     below: f64,
     gap: f64,
@@ -21,7 +22,35 @@ impl Row {
     }
 }
 
+impl Separations {
+    pub(super) fn lane(&self, via: &[usize], x: &[f64]) -> Option<Interval> {
+        let (&first, rest) = via.split_first()?;
+        rest.iter().try_fold(self.space(first, x)?, |lane, &i| {
+            let space = self.space(i, x)?;
+            Interval::new(lane.lo.max(space.lo), lane.hi.min(space.hi))
+        })
+    }
+}
+
 impl Graph {
+    pub(super) fn align_lanes(&self, cons: &Separations, x: &mut [f64]) {
+        // Adjacent routes already have separation constraints in every row.
+        // Straighten a long route only where all rows share a clear lane.
+        for edge in &self.edges {
+            let via = edge.placeholders();
+            if via.len() < 3 {
+                continue;
+            }
+            if let Some(lane) = cons.lane(via, x) {
+                let mean = via.iter().map(|&i| x[i]).sum::<f64>() / via.len() as f64;
+                let target = mean.clamp(lane.lo, lane.hi);
+                for &i in via {
+                    x[i] = target;
+                }
+            }
+        }
+    }
+
     /// With a previous placement, keep each outer container in its allotted
     /// space. Nested borders and their contents move together inside it.
     pub(super) fn place_y(&mut self, previous: Option<&[Interval]>) -> Vec<Interval> {
@@ -42,6 +71,17 @@ impl Graph {
             let (c, r) = index(n);
             let row = &mut rows[c][r];
             row.height = row.height.max(n.h);
+            // Leave turning room on both sides of a busy caption row.
+            // Explicit spacing takes precedence over automatic padding.
+            if self.spread && self.caption_pad > 0.0 && n.kind == Kind::Label {
+                row.labels += 1;
+                if row.labels == 3 && r > 0 {
+                    let gap = self.rank_sep / 2.0 + self.caption_pad;
+                    row.gap = row.gap.max(gap);
+                    let previous = &mut rows[c][r - 1];
+                    previous.gap = previous.gap.max(gap);
+                }
+            }
         }
         // Padding stacks only where a child shares its parent's first or last row.
         let [.., top, bottom] = self.turn.padding();

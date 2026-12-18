@@ -16,6 +16,26 @@ use super::{
     path::{self, Point, enters},
 };
 
+impl Interval {
+    /// Allocate ports in route order. For a fan on both sides of the
+    /// center, balance aiming at the next lane with even spacing.
+    /// Reserve room for the remaining ports even when all aim at one corner.
+    fn fan(self, count: usize, straddles: bool) -> impl FnMut(usize, f64) -> f64 {
+        let last = count - 1;
+        let step = self.width() / last.max(1) as f64;
+        let gap = APART.min(step);
+        let mut left = self.lo;
+        move |k, target| {
+            let aim = target.clamp(self.lo, self.hi);
+            let want = if straddles && count > 2 { (aim + self.lo + k as f64 * step) / 2.0 } else { aim };
+            let right = self.hi - (last - k) as f64 * gap;
+            let x = want.clamp(left.min(right), right);
+            left = x + gap;
+            x
+        }
+    }
+}
+
 /// Keep ports away from rounded box corners.
 const PORT_INSET: f64 = 18.0;
 
@@ -1285,9 +1305,8 @@ impl Graph {
             sides.push((first, Side::Bottom, self.nodes[next].x, i, 0));
             sides.push((last, into, self.nodes[prev].x, i, 1));
         }
-        sides.sort_by(|p, q| {
-            (p.0, p.1).cmp(&(q.0, q.1)).then(p.2.total_cmp(&q.2)).then((p.3, p.4).cmp(&(q.3, q.4)))
-        });
+        // Stable ordering keeps parallel edges in input order.
+        sides.sort_by(|p, q| (p.0, p.1).cmp(&(q.0, q.1)).then(p.2.total_cmp(&q.2)));
         let mut ends = vec![[Port::default(); 2]; self.edges.len()];
         for same in sides.chunk_by(|p, q| (p.0, p.1) == (q.0, q.1)) {
             let (n, side, ..) = same[0];
@@ -1312,20 +1331,24 @@ impl Graph {
                 let gap = Interval::new(past, span.hi)?;
                 Some((gap.ports(same.len(), FAN_GAP)?, edge))
             });
+            let straddles = same[0].2 < node.x && same[same.len() - 1].2 > node.x;
+            let mut aim = span.fan(same.len(), straddles);
             for (k, &(_, _, next, edge, end)) in same.iter().enumerate() {
                 let (x, through) = if !real {
                     (node.x, None)
                 } else if let Some((port, outer)) = &fan {
                     (port(k), Some(*outer))
                 } else {
-                    // Aim toward the next point, clear of the box's corners.
-                    ((node.x + (next - node.x) * 0.35).clamp(span.lo, span.hi), None)
+                    let target = node.x + (next - node.x) * 0.35;
+                    let x = if self.spread { aim(k, target) } else { target.clamp(span.lo, span.hi) };
+                    (x, None)
                 };
                 let returning = side == Side::Bottom && end == 1;
+                let stubbed = real || returning;
                 ends[edge][end] = Port {
                     point: (x, y),
-                    stub: (real || returning).then_some(stub),
-                    row: if real || returning { row } else { None },
+                    stub: stubbed.then_some(stub),
+                    row: if stubbed { row } else { None },
                     through: if returning { None } else { through },
                 };
             }

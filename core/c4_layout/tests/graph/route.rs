@@ -716,3 +716,12 @@ fn a_long_route_can_take_an_earlier_bend_without_cutting_through_a_box() {
     router.lines.push(vec![(105., 190.), (105., 220.)]);
     assert!(router.straighten(0, &d, None).contains(&d.pts[3]));
 }
+
+#[test]
+fn a_fan_reserves_room_for_later_ports_even_at_a_corner() {
+    let side = Interval { lo: 20., hi: 80. };
+    let mut fan = side.fan(3, false);
+    assert_eq!([fan(0, 90.), fan(1, 100.), fan(2, 110.)], [56., 68., 80.]);
+    let mut narrow = Interval { lo: 10., hi: 20. }.fan(3, true);
+    assert_eq!([narrow(0, 0.), narrow(1, 19.), narrow(2, 50.)], [10., 15., 20.]);
+}

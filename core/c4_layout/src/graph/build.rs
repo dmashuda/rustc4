@@ -92,6 +92,8 @@ impl Graph {
             edges: Vec::new(),
             ranks: Vec::new(),
             rank_sep: rank_gap.unwrap_or(RANK_SEP),
+            caption_pad: if rank_gap.is_none() { 2.0 * LABEL_GAP } else { 0.0 },
+            spread: true,
             node_sep: node_gap.unwrap_or(NODE_SEP),
             set: Vec::new(),
             first: None,
