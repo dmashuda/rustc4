@@ -1,23 +1,13 @@
-//! A measured view and the geometric operations available to a planner.
-//! A draft owns its row geometry so it can be routed without placing it again.
-pub use super::quality::{fit, fit_limit};
-use super::{
-    Graph, InEdge, InNode, InRank, Interval, MARGIN, Output, build::Inputs, build::Placed, labels, quality,
-};
+//! Plan on box geometry first. Spend the routing budget on a finalist,
+//! then repair conflicts without repeating the placement search.
+use super::quality::{Quality, fit, fit_limit};
+use super::{Graph, InEdge, InNode, InRank, Interval, MARGIN, Output, build::Inputs, build::Placed, quality};
 use crate::{Diagram, Point};
 use c4_model::{ComputedView, Direction};
 use std::rc::Rc;
 
-pub struct Problem<'a> {
-    pub(crate) view: &'a ComputedView,
-    pub(crate) nodes: &'a [InNode],
-    pub(crate) edges: &'a [InEdge],
-    pub(crate) ranks: &'a [InRank],
-    pub(crate) render: &'a dyn Fn(Output, bool) -> Diagram,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Packing {
+pub(super) enum Packing {
     Columns,
     Compact,
     Balance,
@@ -25,69 +15,49 @@ pub enum Packing {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Ports {
+pub(super) enum Ports {
     Spread,
     Direct,
 }
 
 #[derive(Clone)]
-pub struct Draft<'a> {
+pub(super) struct Draft<'a> {
     graph: Graph,
     inputs: Rc<Inputs>,
     bands: Vec<Interval>,
     local: bool,
     edges: &'a [InEdge],
-    render: &'a dyn Fn(Output, bool) -> Diagram,
-}
-
-impl Problem<'_> {
-    pub fn edge_count(&self) -> usize {
-        self.edges.len()
-    }
-
-    pub fn groups(&self) -> usize {
-        self.nodes.iter().filter(|n| n.header.is_some()).count()
-    }
-
-    pub fn rank(&self) -> Ranked<'_> {
-        let v = self.view;
-        let (graph, inputs) =
-            Graph::ranked(self.nodes, self.edges, v.direction, v.rank_gap, v.node_gap, self.ranks);
-        Ranked { graph, inputs: Rc::new(inputs), problem: self }
-    }
-
-    /// Judge a change of direction against the finished original-axis routes.
-    pub fn widescreen(&self, diagram: Diagram, score: Quality, crossed_fit: Option<f64>) -> Diagram {
-        let v = self.view;
-        if v.direction != Direction::TopBottom
-            || v.explicit_direction
-            || v.kind.is_dynamic()
-            || !self.ranks.is_empty()
-        {
-            return diagram;
-        }
-        quality::widescreen((diagram, score.routes), crossed_fit, |limit| {
-            let wide = (self.render)(super::wide(self.nodes, self.edges, limit)?, true);
-            (!hits_navigation(&wide)).then_some(wide)
-        })
-    }
 }
 
 /// Share one ranking and input map between all drafts on the same axis.
-pub struct Ranked<'a> {
+pub(super) struct Ranked<'a> {
     graph: Graph,
     inputs: Rc<Inputs>,
-    problem: &'a Problem<'a>,
+    edges: &'a [InEdge],
+    ranks: &'a [InRank],
+    rank_gap: Option<f64>,
 }
 
 impl<'a> Ranked<'a> {
-    pub fn flow(mut self, ports: Ports) -> Draft<'a> {
+    pub(super) fn new(
+        nodes: &[InNode],
+        edges: &'a [InEdge],
+        direction: Direction,
+        rank_gap: Option<f64>,
+        node_gap: Option<f64>,
+        ranks: &'a [InRank],
+    ) -> Self {
+        let (graph, inputs) = Graph::ranked(nodes, edges, direction, rank_gap, node_gap, ranks);
+        Self { graph, inputs: Rc::new(inputs), edges, ranks, rank_gap }
+    }
+
+    pub(super) fn flow(mut self, ports: Ports) -> Draft<'a> {
         self.graph.spread = ports == Ports::Spread;
         self.prepare(None)
     }
 
-    pub fn pack(&self, kind: Packing) -> Option<Draft<'a>> {
-        if !self.problem.ranks.is_empty() || self.problem.view.kind.is_dynamic() {
+    pub(super) fn pack(&self, kind: Packing) -> Option<Draft<'a>> {
+        if !self.ranks.is_empty() {
             return None;
         }
         let g = &self.graph;
@@ -102,22 +72,22 @@ impl<'a> Ranked<'a> {
             }
             _ => return None,
         };
-        Some(Self { graph, inputs: self.inputs.clone(), problem: self.problem }.prepare(Some(kind)))
+        Some(Self { graph, inputs: self.inputs.clone(), ..*self }.prepare(Some(kind)))
     }
 
     fn prepare(self, kind: Option<Packing>) -> Draft<'a> {
-        let Self { mut graph, inputs, problem: p } = self;
-        let mut bands = graph.prepare(p.edges, p.view.rank_gap, p.ranks, kind == Some(Packing::Balance));
+        let Self { mut graph, inputs, edges, ranks, rank_gap } = self;
+        let mut bands = graph.prepare(edges, rank_gap, ranks, kind == Some(Packing::Balance));
         let local = matches!(kind, Some(Packing::Columns | Packing::Local));
         if local {
             bands = graph.place_y(Some(&bands));
         }
-        Draft { graph, inputs, bands, local, edges: p.edges, render: p.render }
+        Draft { graph, inputs, bands, local, edges }
     }
 }
 
 impl Draft<'_> {
-    pub fn size(&self) -> (f64, f64) {
+    fn size(&self) -> (f64, f64) {
         if self.inputs.placed.is_empty() {
             return (2.0 * MARGIN, 2.0 * MARGIN);
         }
@@ -126,7 +96,7 @@ impl Draft<'_> {
     }
 
     /// Straight lines between box centres in a common coordinate system.
-    pub fn chords(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+    fn chords(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
         let center = |i: usize| {
             let r = match self.inputs.placed[i] {
                 Placed::Box(n) => self.graph.nodes[n].bounds(),
@@ -145,7 +115,7 @@ impl Draft<'_> {
     }
 
     /// Reuse ranks and placeholder order when only port policy changes.
-    pub fn direct(&self) -> Option<Self> {
+    fn direct(&self) -> Option<Self> {
         if !self.graph.spread {
             return None;
         }
@@ -155,7 +125,7 @@ impl Draft<'_> {
         Some(next)
     }
 
-    pub fn align(&mut self) -> bool {
+    fn align(&mut self) -> bool {
         if !self.graph.align_branches() {
             return false;
         }
@@ -163,39 +133,161 @@ impl Draft<'_> {
         true
     }
 
-    pub fn draw(&self) -> Diagram {
-        let output = if self.inputs.placed.is_empty() {
+    pub(super) fn output(&self) -> Output {
+        if self.inputs.placed.is_empty() {
             Output { nodes: vec![], edges: vec![], width: 2.0 * MARGIN, height: 2.0 * MARGIN }
         } else {
             self.graph.output(self.edges.len(), &self.inputs, &self.bands)
-        };
-        (self.render)(output, self.graph.turn.0.is_horizontal())
+        }
     }
 }
 
-pub struct Quality {
-    routes: quality::Routes,
-    pub crowded: usize,
-    pub obscured: bool,
-}
-
-impl Quality {
-    pub fn crossings(&self) -> usize {
-        self.routes.crossings
+pub(crate) fn plan(
+    view: &ComputedView,
+    nodes: &[InNode],
+    edges: &[InEdge],
+    ranks: &[InRank],
+    render: impl Fn(Output, bool) -> Diagram,
+) -> Diagram {
+    let draw = |draft: &Draft<'_>| render(draft.output(), view.direction.is_horizontal());
+    // Pairwise conflict tests are deliberately limited to small graphs.
+    let ranked = Ranked::new(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks);
+    let links = edges.len();
+    if links > quality::MAX_EDGES {
+        return draw(&ranked.flow(Ports::Direct));
     }
-    pub fn shared(&self) -> usize {
-        self.routes.shared
+    if links < 2 {
+        return draw(&ranked.flow(Ports::Spread));
     }
-}
-
-pub fn measure(d: &Diagram) -> Quality {
-    let r = quality::Routes::measure(d);
-    Quality { routes: r, crowded: labels::crowding(d), obscured: labels::obscured(d) || hits_navigation(d) }
-}
-
-fn hits_navigation(d: &Diagram) -> bool {
-    d.nodes.iter().filter_map(|n| n.navigation_center()).any(|p| {
-        let h = crate::Node::NAVIGATION_SIZE * 0.5;
-        d.edges.iter().any(|e| super::stroke::path_hits(&e.path, [p.x - h, p.y - h, p.x + h, p.y + h]))
+    let mut choices = Vec::new();
+    if !view.kind.is_dynamic() && nodes.iter().any(|n| n.header.is_some()) {
+        for packing in [Packing::Columns, Packing::Compact, Packing::Balance, Packing::Local] {
+            if let Some(draft) = ranked.pack(packing) {
+                choices.push(Candidate::new(draft));
+            }
+        }
+    }
+    let flow = Candidate::new(ranked.flow(Ports::Spread));
+    choices.sort_by(|a, b| a.score.total_cmp(&b.score));
+    // Straight chords miss detours through dense pipelines. Always compare
+    // a crossed packing against the routed flow, even if it ranked last.
+    let better_estimate = choices.first().is_some_and(|p| p.score < flow.score);
+    choices.insert(usize::from(better_estimate), flow);
+    let mut alternatives = choices.into_iter();
+    let mut best = alternatives.next().expect("flow is always available").draft;
+    let mut result = Drawing::new(draw(&best));
+    let mut crossed_fit = result.crossed_fit();
+    for (i, next) in alternatives.enumerate() {
+        // Chord order is not fit order. Skip individual alternatives
+        // that cannot improve scale, but keep looking at later drafts.
+        if (result.clear() || (i > 0 && !result.quality.obscured && result.quality.crossings < 2))
+            && next.fit >= fit_limit(result.fit())
+        {
+            continue;
+        }
+        let other = Drawing::new(draw(&next.draft));
+        if let Some(size) = other.crossed_fit() {
+            crossed_fit = Some(crossed_fit.map_or(size, |old| old.min(size)));
+        }
+        if result.prefers(&other) {
+            best = next.draft;
+            result = other;
+        }
+    }
+    if !result.clear()
+        && let Some(direct) = best.direct()
+    {
+        let other = Drawing::new(draw(&direct));
+        if result.prefers(&other) {
+            best = direct;
+            result = other;
+        }
+    }
+    if !result.clear() && best.align() {
+        result = result.better(Drawing::new(draw(&best)));
+    }
+    if view.direction != Direction::TopBottom
+        || view.explicit_direction
+        || view.kind.is_dynamic()
+        || !ranks.is_empty()
+    {
+        return result.diagram;
+    }
+    quality::widescreen((result.diagram, result.quality), crossed_fit, |limit| {
+        Some(render(super::wide(nodes, edges, limit)?, true))
     })
 }
+
+struct Candidate<'a> {
+    draft: Draft<'a>,
+    score: f64,
+    fit: f64,
+}
+
+impl<'a> Candidate<'a> {
+    fn new(draft: Draft<'a>) -> Self {
+        let mut chords = Vec::new();
+        let mut length = 0.0;
+        let mut conflicts = 0;
+        for (a, b) in draft.chords() {
+            length += (a.x - b.x).hypot(a.y - b.y);
+            for &(p, q) in &chords {
+                if crosses(a, b, p, q) {
+                    conflicts += 1;
+                }
+            }
+            chords.push((a, b));
+        }
+        // Estimate mean travel, charging two standard rank gaps per
+        // conflict. The screen term has the same units as the edge term.
+        let (w, h) = draft.size();
+        let fit = fit(w, h);
+        let score = fit + (length + 2.0 * super::RANK_SEP * conflicts as f64) / chords.len() as f64;
+        Self { draft, score, fit }
+    }
+}
+
+fn crosses(a: Point, b: Point, p: Point, q: Point) -> bool {
+    let side = |a: Point, b: Point, p: Point| (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    side(a, b, p) * side(a, b, q) < 0.0 && side(p, q, a) * side(p, q, b) < 0.0
+}
+
+struct Drawing {
+    diagram: Diagram,
+    quality: Quality,
+}
+
+impl Drawing {
+    fn new(diagram: Diagram) -> Self {
+        let quality = Quality::measure(&diagram);
+        Self { diagram, quality }
+    }
+
+    fn fit(&self) -> f64 {
+        fit(self.diagram.width, self.diagram.height)
+    }
+
+    fn crossed_fit(&self) -> Option<f64> {
+        (self.quality.crossings > 0 && !self.quality.obscured).then(|| self.fit())
+    }
+
+    fn clear(&self) -> bool {
+        self.quality.crossings == 0 && !self.quality.obscured
+    }
+
+    fn prefers(&self, other: &Self) -> bool {
+        let (a, b) = (&self.quality, &other.quality);
+        !b.obscured
+            && (a.obscured
+                || (b.crossings, b.shared, b.crowded, other.fit())
+                    < (a.crossings, a.shared, a.crowded, self.fit()))
+    }
+
+    fn better(self, other: Self) -> Self {
+        if self.prefers(&other) { other } else { self }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/graph/planning.rs"]
+mod tests;

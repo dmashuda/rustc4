@@ -3,7 +3,7 @@
 ```
 rustc4 check  <path>...
 rustc4 views  <path>...
-rustc4 export <svg|png|json> <path>... [-o <dir>] [--view <id>]... [--background <color>] [--scale <n>] [--no-legend] [--layout classic|plan|both]
+rustc4 export <svg|png|json> <path>... [-o <dir>] [--view <id>]... [--background <color>] [--scale <n>] [--no-legend]
 rustc4 build  <path>... [-o <dir>] [--no-legend] [--review]
 rustc4 serve  <path>... [--port <n>] [--host <address>] [--no-legend] [--review]
 rustc4 bundle <path>... -o <file.json>
@@ -66,27 +66,17 @@ the folder's path before its title: `Payments / Checkout`. The ids are what
 rustc4 export svg examples/shop.c4 -o out
 rustc4 export png examples/shop.c4 -o out --view shop --scale 2 --background '#fff'
 rustc4 export json examples/shop.c4 -o out
-rustc4 export png examples/shop.c4 --view production --layout both -o compare
 ```
 
-Writes one file per view per engine, named `<view id>.<format>`, and prints each path.
-The comparison above writes `compare/classic/production.png` and
-`compare/plan/production.png` from the same computed view.
+Writes one file per view, named `<view id>.<format>`, and prints each path.
 
 | Option | Meaning |
 | --- | --- |
 | `-o`, `--out <dir>` | Where to write. Default: the current directory |
-| `--layout <engine>` | Use `classic` (default), the experimental `plan` engine, or `both` for separate `classic/` and `plan/` directories |
 | `--view <id>` | Export only this view. Repeat it for several. An element that has children but no written view gets a generated one, which is exported only when asked for. Its id is the element's name with `_` in place of `.` (`--view shop_api`) |
 | `--background <color>` | Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
 | `--scale <n>` | PNG only. Pixels per diagram unit, up to 8. Default: 2 |
 | `--no-legend` | Leave out the [legend](#legends) |
-
-**Layout comparison.** The planner estimates screen fit, connection length
-and crossings from box positions before routing. It checks the finished
-curves when choosing between close alternatives. Both engines use the same
-text sizes, sequence layout, styling and renderers. The flag applies to
-SVG, PNG and JSON exports. The viewer continues to use classic.
 
 **PNG fonts.** A PNG is drawn with Helvetica, Arial, Liberation Sans,
 DejaVu Sans or Noto Sans, whichever is found first on the machine. The

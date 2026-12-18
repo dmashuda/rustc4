@@ -29,13 +29,12 @@ mod local;
 mod pack;
 pub(crate) use pack::wide;
 mod path;
-pub mod planning;
+pub(crate) mod planning;
 pub(crate) mod quality;
 mod route;
 pub(crate) mod stroke;
 
 use geometry::{Bounds, Interval, Turn};
-pub(crate) use quality::Retry;
 
 /// Gap between two boxes in a row, and between a box and a line passing it.
 const NODE_SEP: f64 = 46.0;
@@ -267,73 +266,6 @@ struct Graph {
     /// `true` when nothing else may be on that row.
     first: Option<(usize, bool)>,
     last: Option<(usize, bool)>,
-}
-
-/// Place the usual order first. Only route an alternative on demand.
-pub(crate) fn layouts(
-    nodes: &[InNode],
-    edges: &[InEdge],
-    direction: Direction,
-    rank_gap: Option<f64>,
-    node_gap: Option<f64>,
-    ranks: &[InRank],
-    spread: bool,
-) -> (Output, impl FnMut(Retry, f64) -> Option<Output>) {
-    let (mut g, inputs) = Graph::ranked(nodes, edges, direction, rank_gap, node_gap, ranks);
-    // Above the comparison budget use the direct routes, since there
-    // is no finished-curve check to catch a reversed port order.
-    g.spread = spread && edges.len() <= quality::MAX_EDGES;
-    // Explicit row constraints take precedence over automatic packing.
-    let automatic = ranks.is_empty() && edges.len() <= quality::MAX_EDGES;
-    let parallel = automatic && g.clusters[ROOT].children.len() >= 2;
-    let (mut compact, mut multiple) = if parallel { g.compact() } else { (None, None) };
-    let mut columns = if automatic && g.clusters.len() > 1 { g.columns() } else { None };
-    let mut balanced = if automatic && !parallel { g.balanced() } else { None };
-    let prepare = move |graph: &mut Graph, balance| graph.prepare(edges, rank_gap, ranks, balance);
-    let route = move |graph: &Graph, bands: &[Interval], limit: f64| {
-        if nodes.is_empty() {
-            return Some(Output {
-                nodes: Vec::new(),
-                edges: Vec::new(),
-                width: 2.0 * MARGIN,
-                height: 2.0 * MARGIN,
-            });
-        }
-        // Routing can only add to the space taken by the boxes and groups.
-        if limit.is_finite() {
-            let frame = graph.frame();
-            let width = (frame.right - frame.left + 2.0 * MARGIN).ceil();
-            let height = (frame.bottom - frame.top + 2.0 * MARGIN).ceil();
-            if width * height > limit {
-                return None;
-            }
-        }
-        Some(graph.output(edges.len(), &inputs, bands))
-    };
-    let mut bands = prepare(&mut g, false);
-    let first = route(&g, &bands, f64::INFINITY).unwrap();
-    (first, move |retry, limit| {
-        let alternative = match retry {
-            Retry::Align if g.align_branches() => {
-                bands = g.position();
-                None
-            }
-            Retry::Compact => Some(compact.take()?),
-            // Local can reuse the previous placement when only one group moved.
-            Retry::Local if parallel => multiple.take(),
-            Retry::Columns => Some(columns.take()?),
-            Retry::Balance => Some(balanced.take()?),
-            _ => return None,
-        };
-        if let Some(other) = alternative {
-            g = other;
-            bands = prepare(&mut g, matches!(retry, Retry::Balance));
-        }
-        if matches!(retry, Retry::Local | Retry::Columns) {
-            bands = g.place_y(Some(&bands));
-        }
-        route(&g, &bands, limit)
-    })
 }
 
 enum Order {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::{Options, layout_with};
 
 fn draw(text: &str) -> Diagram {
     let ws = c4_model::load(&[c4_model::Source { name: "plan.c4".into(), text: text.into() }]);
@@ -77,9 +78,9 @@ fn a_dense_pipeline_competes_with_the_routed_flow() {
     model.push_str("o0 -> c.n0 'uses'\n} views { view index { include *, c.* } }");
     let diagram = draw(&model);
     assert_eq!(diagram.edges.len(), 20);
-    let quality = planning::measure(&diagram);
+    let quality = Quality::measure(&diagram);
     assert!(!quality.obscured);
-    assert!(quality.crossings() <= 5, "{} crossings", quality.crossings());
+    assert!(quality.crossings <= 5, "{} crossings", quality.crossings);
 }
 
 #[test]
@@ -97,10 +98,10 @@ fn a_clean_packing_that_stretches_the_view_still_competes_with_horizontal_flow()
         }
         views { view index { include *, g0.*, g1.* } }",
     );
-    let q = planning::measure(&d);
-    assert_eq!(q.crossings(), 0);
+    let q = Quality::measure(&d);
+    assert_eq!(q.crossings, 0);
     assert!(!q.obscured);
-    assert!(planning::fit(d.width, d.height) < 500.0, "{} x {}", d.width, d.height);
+    assert!(fit(d.width, d.height) < 500.0, "{} x {}", d.width, d.height);
 }
 
 #[test]
@@ -112,8 +113,8 @@ fn equal_route_quality_favors_a_larger_display_scale() {
     let mut large = small.clone();
     large.width *= 2.0;
     large.height *= 2.0;
-    let a = Drawing { quality: planning::measure(&large), diagram: large };
-    let b = Drawing { quality: planning::measure(&small), diagram: small };
+    let a = Drawing::new(large);
+    let b = Drawing::new(small);
     assert!(a.prefers(&b));
     assert!(!b.prefers(&a));
 }

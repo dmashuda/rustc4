@@ -20,7 +20,6 @@ pub use diagram::{
     Anchor, Delta, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Mark, Marker,
     Node, Outline, Point, Shape, TextRole,
 };
-pub use graph::planning;
 pub use text::FONT_FAMILY;
 
 /// What to draw besides the view itself.
@@ -48,17 +47,6 @@ pub fn layout(view: &ComputedView, colors: &BTreeMap<String, String>) -> Diagram
     layout_with(view, colors, Options::default())
 }
 pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, options: Options) -> Diagram {
-    layout_using(view, colors, options, arrange)
-}
-
-/// Use another placement strategy with the same measurement, sequence
-/// layout, label association, drawing and legend as the default engine.
-pub fn layout_using(
-    view: &ComputedView,
-    colors: &BTreeMap<String, String>,
-    options: Options,
-    plan: impl FnOnce(planning::Problem<'_>) -> Diagram,
-) -> Diagram {
     let sequence = view.kind.is_sequence();
     let participants;
     let view = if sequence {
@@ -143,7 +131,7 @@ pub fn layout_using(
             graph::labels::associate(&mut d, &in_nodes);
             d
         };
-        plan(planning::Problem { view, nodes: &in_nodes, edges: &in_edges, ranks: &ranks, render: &render })
+        graph::planning::plan(view, &in_nodes, &in_edges, &ranks, render)
     };
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)
@@ -151,27 +139,6 @@ pub fn layout_using(
         legend::put_over(&mut diagram, legend);
     }
     diagram
-}
-
-fn arrange(problem: planning::Problem<'_>) -> Diagram {
-    let planning::Problem { view, nodes, edges, ranks, render } = problem;
-    let best = graph::quality::route(|spread| {
-        let render = |placed| render(placed, view.direction.is_horizontal());
-        let (first, mut retry) =
-            graph::layouts(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks, spread);
-        graph::quality::choose(render(first), |kind, limit| retry(kind, limit).map(render))
-    });
-    if view.explicit_direction
-        || view.direction != c4_model::Direction::TopBottom
-        || !ranks.is_empty()
-        || view.kind.is_dynamic()
-    {
-        best.0
-    } else {
-        graph::quality::widescreen(best, None, |limit| {
-            graph::wide(nodes, edges, limit).map(|placed| render(placed, true))
-        })
-    }
 }
 
 /// Lays out a view beside what it was: every box and line of either, and

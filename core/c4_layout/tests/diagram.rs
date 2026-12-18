@@ -4,10 +4,6 @@ use c4_model::{ComputedView, Direction};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-fn choose(best: Diagram, retry: impl FnMut(crate::graph::Retry, f64) -> Option<Diagram>) -> Diagram {
-    crate::graph::quality::choose(best, retry).0
-}
-
 fn edge(path: &[(f64, f64)]) -> Edge {
     Edge {
         id: "a->b".into(),
@@ -451,58 +447,6 @@ fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
 }
 
 #[test]
-fn retries_trade_space_for_fewer_crossings_only_on_a_shorter_diagonal() {
-    let source = include_str!("../../../examples/shop.c4");
-    let model = c4_model::load(&[c4_model::Source { name: "shop.c4".into(), text: source.into() }]).model;
-    let view = model.compute_view("index").unwrap();
-    let mut clear = crate::layout(&view, &model.colors);
-    clear.edges = vec![
-        edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 0.0), (8.0, 0.0)]),
-        edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 8.0), (8.0, 8.0)]),
-    ];
-    let mut smaller = clear.clone();
-    smaller.width -= 1.0;
-    let chosen = choose(clear.clone(), |kind, _| {
-        assert!(!matches!(kind, crate::graph::Retry::Align));
-        Some(smaller.clone())
-    });
-    assert_eq!(chosen, smaller);
-    // Reducing area alone can still shrink the text when fitted to a screen.
-    let mut tall = clear.clone();
-    (tall.width, tall.height) = (100., 200.);
-    let balance = |kind, _| matches!(kind, crate::graph::Retry::Balance).then(|| tall.clone());
-    let mut wide = clear.clone();
-    (wide.width, wide.height) = (240., 100.);
-    assert_eq!(choose(wide.clone(), balance), wide);
-    let mut crossed = clear.clone();
-    crossed.edges = vec![
-        edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 8.0), (8.0, 8.0)]),
-        edge(&[(0.0, 8.0), (0.0, 8.0), (8.0, 0.0), (8.0, 0.0)]),
-    ];
-    assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), clear);
-    clear.width += 1.0;
-    assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), crossed);
-
-    // Like the banking overview, a taller arrangement can be easier to fit.
-    (crossed.width, crossed.height) = (200., 100.);
-    (clear.width, clear.height) = (180., 120.);
-    let columns = |kind, _| matches!(kind, crate::graph::Retry::Columns).then(|| clear.clone());
-    assert_eq!(choose(crossed.clone(), columns), clear);
-    crossed.edges.clone_from(&clear.edges);
-    assert_eq!(choose(crossed.clone(), columns), crossed);
-
-    // At equal crossings a slightly larger footprint can improve screen fit.
-    // A smaller but taller footprint can also shrink the text.
-    let alternative = |w, h| {
-        let mut d = clear.clone();
-        (d.width, d.height) = (w, h);
-        choose(crossed.clone(), |kind, _| matches!(kind, crate::graph::Retry::Columns).then(|| d.clone()))
-    };
-    assert_eq!(alternative(190., 110.).width, 190.);
-    assert_eq!(alternative(150., 125.), crossed);
-}
-
-#[test]
 fn parallel_workflows_can_share_a_column_without_a_rank_rule() {
     let text = "specification { element stage }
     model {
@@ -523,7 +467,8 @@ fn parallel_workflows_can_share_a_column_without_a_rank_rule() {
     let d = crate::layout(&v, &ws.model.colors);
     check_clearance(&d);
     let x = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().x;
-    assert_eq!(x("p.edit"), x("q.translate"));
+    assert!(x("p.edit") <= x("q.translate"));
+    assert_eq!(x("p.review"), x("q.proofread"));
     assert!(x("p.draft") < x("p.edit") && x("p.edit") < x("p.review"));
     assert!(x("q.translate") < x("q.proofread") && x("q.proofread") < x("q.approve"));
 }
@@ -548,7 +493,7 @@ fn captions_follow_connections_across_nested_containers() {
 }
 
 #[test]
-fn shared_entry_stays_above_both_regions_and_replication_takes_the_short_route() {
+fn shared_entry_leads_both_regions_on_a_widescreen_and_replication_takes_the_short_route() {
     let model = c4_model::load(&[c4_model::Source {
         name: "shop.c4".into(),
         text: include_str!("../../../examples/shop.c4").into(),
@@ -557,36 +502,17 @@ fn shared_entry_stays_above_both_regions_and_replication_takes_the_short_route()
     let d = crate::layout(&model.compute_view("production").unwrap(), &model.colors);
     let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
     let (entry, eu, us) = (node("prod.edge"), node("prod.eu"), node("prod.us"));
-    assert!(entry.y + entry.height < eu.y.min(us.y));
-    let center = |n: &Node| n.x + n.width / 2.0;
-    let left = center(node("prod.eu.k8s.api"));
-    let right = center(node("prod.us.k8s.api"));
-    assert!((center(entry) - (left + right) / 2.0).abs() < entry.width / 2.0);
+    assert!(entry.x + entry.width < eu.x.min(us.x));
+    let center = |n: &Node| n.y + n.height / 2.0;
+    let upper = center(node("prod.eu.k8s.api"));
+    let lower = center(node("prod.us.k8s.api"));
+    assert!((center(entry) - (upper + lower) / 2.0).abs() < entry.height / 2.0);
     let edge =
         d.edges.iter().find(|e| e.source == "prod.eu.primary" && e.target == "prod.us.replica").unwrap();
     let line = samples(edge);
     let distance = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
     let length: f64 = line.windows(2).map(|p| distance(p[0], p[1])).sum();
     assert!(length < 1.1 * distance(line[0], *line.last().unwrap()));
-}
-
-#[test]
-fn a_crossing_must_remove_a_substantial_detour() {
-    let model = c4_model::load(&[c4_model::Source {
-        name: "shop.c4".into(),
-        text: include_str!("../../../examples/shop.c4").into(),
-    }])
-    .model;
-    let mut direct = crate::layout(&model.compute_view("index").unwrap(), &model.colors);
-    let segment = |a, b| edge(&[a, a, b, b]);
-    direct.edges = vec![segment((0.0, 0.0), (200.0, 0.0)), segment((100.0, -10.0), (100.0, 10.0))];
-    for height in [30.0, 200.0] {
-        let mut around = direct.clone();
-        around.width += 1.0;
-        around.edges[0] = edge(&[(0.0, 0.0), (0.0, height), (200.0, height), (200.0, 0.0)]);
-        let chosen = choose(around.clone(), |_, _| Some(direct.clone()));
-        assert_eq!(&chosen, if height > 100.0 { &direct } else { &around });
-    }
 }
 
 #[test]
