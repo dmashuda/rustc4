@@ -173,15 +173,19 @@ git tag v0.1.0 && git push origin v0.1.0
    each Linux binary and a font into a container image (`//tools/docker`).
 3. Runs each binary on a machine of its own platform, and the image on
    each architecture.
-4. Attests the archives and the image, publishes the archives as a GitHub
-   release, and pushes the image to `ghcr.io/dmashuda/rustc4` under the
-   version and `latest`.
+4. Attests the archives and uploads the image by digest to
+   `ghcr.io/dmashuda/rustc4`. It signs and verifies that digest against the
+   workflow, tag and commit before assigning the version and `latest` tags.
+5. Publishes the archives as a GitHub release.
+
+CI and Release use `--lockfile_mode=error`. When changing dependencies, run
+Bazel locally and commit the reviewed changes to `MODULE.bazel.lock`.
 
 A tag with a suffix, such as `v0.2.0-rc.1`, is published as a pre-release
 and does not move `latest`.
 
 To try a change to the workflow, run it from the Actions tab. It builds the
-same archives and images and publishes nothing.
+same archives and images and publishes nothing, even when run on a tag.
 
 To build the image by hand and load it into Docker as `rustc4:arm64` (use
 `load_amd64` for the other architecture):

@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Bazel version
         run: bazel --version
@@ -50,11 +52,11 @@ jobs:
             bazel-v1-
 
       - name: Test everything
-        run: bazel test --keep_going //...
+        run: bazel test --lockfile_mode=error --keep_going //...
 
       - name: Clippy
         run: |
-          bazel build --keep_going \
+          bazel build --lockfile_mode=error --keep_going \
             --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
             --output_groups=clippy_checks \
             //core/... //bindings/... //cli/...
@@ -62,7 +64,7 @@ jobs:
       # The .rustfmt.toml to check against comes from .bazelrc.
       - name: Rustfmt
         run: |
-          bazel build --keep_going \
+          bazel build --lockfile_mode=error --keep_going \
             --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect \
             --output_groups=rustfmt_checks \
             //core/... //bindings/... //cli/...
@@ -71,7 +73,7 @@ jobs:
       # before tagging. Only CI reuses these build outputs.
       - name: Release build
         run: |
-          bazel build --config=release --output_groups=+tarball \
+          bazel build --lockfile_mode=error --config=release --output_groups=+tarball \
             //cli //apps/web:site \
             //tools/release //tools/docker:index \
             //tools/docker:load_amd64 //tools/docker:load_arm64
