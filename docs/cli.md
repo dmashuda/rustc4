@@ -198,7 +198,9 @@ icon gives a warning. Use an explicit path to require the file.
 Supply a directory to allow icons and descriptions under it. A single
 model file allows its parent directory. A reference may cross between
 explicitly supplied roots. Directory scans and asset lookups skip symlinks
-beneath those roots. Use trusted input paths on a local filesystem and
+beneath those roots. The CLI lists links skipped during the initial scan
+in one warning. To include a linked model directory, pass its target as
+another input path. Use trusted input paths on a local filesystem and
 avoid changing links while rendering. Bundles use their embedded files
 and cannot request more from disk.
 

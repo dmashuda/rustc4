@@ -273,8 +273,37 @@ fn remote_icons_are_omitted_from_diagrams() {
     for format in ["svg", "json"] {
         let (code, _, err) = rustc4(&["export", format, file.to_str().unwrap(), "-o", dir.to_str().unwrap()]);
         assert_eq!(code, 0, "{err}");
-        assert_eq!(err.matches("Remote icons are disabled").count(), 2);
+        assert_eq!(err.matches("Remote icons are not supported").count(), 2);
         let output = std::fs::read_to_string(dir.join(format!("index.{format}"))).unwrap();
         assert!(!output.contains("icons.invalid"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn skipped_links_are_reported_once_even_when_no_models_remain() {
+    use std::os::unix::fs::symlink;
+    let root = scratch("skipped-links");
+    let app = root.join("app");
+    let other = root.join("other");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("more.c4"), "model { b = box }").unwrap();
+    symlink(&other, app.join("linked")).unwrap();
+    symlink(root.join("missing"), app.join("broken.c4")).unwrap();
+
+    let path = app.to_str().unwrap();
+    let (code, _, err) = rustc4(&["check", path]);
+    assert_ne!(code, 0);
+    assert!(err.contains("skipped links") && err.contains("no .c4 files found"), "{err}");
+
+    std::fs::write(app.join("main.c4"), "specification { element box } model { a = box }").unwrap();
+    let (code, out, err) = rustc4(&["check", path]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("1 element"), "{out}");
+    assert_eq!(err.matches("warning:").count(), 1, "{err}");
+    assert!(err.contains("linked") && err.contains("broken.c4") && err.contains("separate input"), "{err}");
+    let (code, out, err) = rustc4(&["check", path, other.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("2 elements"), "{out}");
 }

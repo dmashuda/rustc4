@@ -139,7 +139,10 @@ impl Builder<'_> {
         let lower = value.to_ascii_lowercase();
         let source = self.sources.get(span.file).map(|s| s.name.as_str()).unwrap_or_default();
         if lower.starts_with("http://") || lower.starts_with("https://") {
-            self.warn(span, "Remote icons are disabled. Use a local image or a data:image URL.".into());
+            self.warn(
+                span,
+                "Remote icons are not supported. Save the image locally or use a data:image URL.".into(),
+            );
             return Some(None);
         }
         let href = if lower.starts_with("data:image/") {

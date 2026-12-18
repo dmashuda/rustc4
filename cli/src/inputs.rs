@@ -1,7 +1,9 @@
 //! A model may ask for assets in any of the supplied directories. A single
 //! model file names its parent as a root. Bundles bring their own assets.
 
+use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use c4_model::Source;
@@ -25,7 +27,11 @@ pub(crate) fn linked(meta: &fs::Metadata) -> bool {
 
 /// The top-level path is an explicit input. Never follow links discovered
 /// by walking a directory, including loops and links to other models.
-pub(crate) fn collect(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn collect(
+    path: &Path,
+    found: &mut Vec<PathBuf>,
+    skipped: &mut dyn FnMut(PathBuf),
+) -> Result<(), String> {
     if !local(path) {
         return Err("network paths are not supported".into());
     }
@@ -43,6 +49,7 @@ pub(crate) fn collect(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), Strin
     for entry in entries {
         let Ok(meta) = entry.symlink_metadata() else { continue };
         if linked(&meta) {
+            skipped(entry);
             continue;
         }
         let hidden = entry
@@ -50,7 +57,7 @@ pub(crate) fn collect(path: &Path, found: &mut Vec<PathBuf>) -> Result<(), Strin
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with('.') || n == "node_modules");
         if meta.is_dir() && !hidden {
-            collect(&entry, found)?;
+            collect(&entry, found, skipped)?;
         } else if meta.is_file() && is_source(&entry) {
             found.push(entry);
         }
@@ -109,7 +116,8 @@ pub(crate) struct Inputs {
     pub watched: Vec<String>,
 }
 
-pub(crate) fn read(paths: &[PathBuf]) -> Result<Inputs, String> {
+pub(crate) fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<Inputs, String> {
+    let mut links = BTreeSet::new();
     let mut sources = Vec::new();
     let mut disk = Vec::new();
     for path in paths {
@@ -122,12 +130,25 @@ pub(crate) fn read(paths: &[PathBuf]) -> Result<Inputs, String> {
             continue;
         }
         let mut files = Vec::new();
-        collect(path, &mut files)?;
+        collect(path, &mut files, &mut |link| {
+            links.insert(link);
+        })?;
         for file in files {
             let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let name = slashed(&file.display().to_string(), std::path::MAIN_SEPARATOR);
             disk.push(sources.len());
             sources.push(Source { name, text });
+        }
+    }
+    // Even a directory containing only links should explain the empty model.
+    // Never inspect their targets to prepare the warning.
+    if !links.is_empty() {
+        let _ = writeln!(
+            err,
+            "warning: skipped links while scanning for models. Pass each target as a separate input path to include it."
+        );
+        for link in links {
+            let _ = writeln!(err, "  {link:?}");
         }
     }
     if sources.is_empty() {

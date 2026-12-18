@@ -91,7 +91,7 @@ type Stamp = Vec<(PathBuf, Option<(Option<SystemTime>, u64)>)>;
 fn stamp(paths: &[PathBuf], named: &[String]) -> Stamp {
     let mut files = Vec::new();
     for path in paths {
-        if inputs::collect(path, &mut files).is_err() {
+        if inputs::collect(path, &mut files, &mut drop).is_err() {
             files.push(path.clone());
         }
     }
@@ -198,8 +198,9 @@ impl Server {
         port: u16,
         legend: bool,
         review: Option<PathBuf>,
+        err: &mut dyn Write,
     ) -> Result<Server, String> {
-        let inputs::Inputs { sources, watched } = inputs::read(&paths)?;
+        let inputs::Inputs { sources, watched } = inputs::read(&paths, err)?;
         let (mut said, mut baseline) = (String::new(), Vec::new());
         if let Some(file) = &review {
             // One that is not a review is not written over: say so now.
@@ -269,7 +270,7 @@ impl Server {
                 continue;
             }
             let mut live = lock(&shared.live);
-            let read = inputs::read(&paths)
+            let read = inputs::read(&paths, &mut std::io::sink())
                 .and_then(|input| Ok((shared.bundle(&input.sources, &live.baseline)?, input)));
             match read {
                 // Written again with the same in it.
