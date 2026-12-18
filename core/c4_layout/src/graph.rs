@@ -269,6 +269,7 @@ pub(crate) enum Retry {
     Compact,
     Local,
     Columns,
+    Balance,
 }
 
 /// Place the usual order first. Only route an alternative on demand.
@@ -285,19 +286,16 @@ pub(crate) fn layouts(
     g.break_cycles();
     g.rank();
     // Explicit row constraints take precedence over automatic packing.
-    let automatic =
-        ranks.is_empty() && edges.len() <= quality::MAX_EDGES && g.clusters[ROOT].children.len() >= 2;
-    let (mut compact, mut multiple, mut columns) = if automatic {
-        let (pair, all) = g.compact();
-        (pair, all, g.columns())
-    } else {
-        (None, None, None)
-    };
+    let automatic = ranks.is_empty() && edges.len() <= quality::MAX_EDGES;
+    let parallel = automatic && g.clusters[ROOT].children.len() >= 2;
+    let (mut compact, mut multiple) = if parallel { g.compact() } else { (None, None) };
+    let mut columns = if parallel { g.columns() } else { None };
+    let mut balanced = if automatic && !parallel { g.balanced() } else { None };
     let position = |graph: &mut Graph| {
         graph.place_x();
         graph.place_y(None)
     };
-    let prepare = move |graph: &mut Graph| {
+    let prepare = move |graph: &mut Graph, balance: bool| {
         if nodes.is_empty() {
             return Vec::new();
         }
@@ -309,6 +307,9 @@ pub(crate) fn layouts(
             graph.rank_sep = NODE_SEP;
         }
         graph.order(ranks.is_empty());
+        if balance {
+            graph.order_pairs();
+        }
         position(graph)
     };
     let route = move |graph: &Graph, bands: &[Interval], limit: f64| {
@@ -331,7 +332,7 @@ pub(crate) fn layouts(
         }
         Some(graph.output(edges.len(), &inputs, bands))
     };
-    let mut bands = prepare(&mut g);
+    let mut bands = prepare(&mut g, false);
     let first = route(&g, &bands, f64::INFINITY).unwrap();
     (first, move |retry, limit| {
         let alternative = match retry {
@@ -341,13 +342,14 @@ pub(crate) fn layouts(
             }
             Retry::Compact => Some(compact.take()?),
             // Local can reuse the previous placement when only one group moved.
-            Retry::Local if automatic => multiple.take(),
+            Retry::Local if parallel => multiple.take(),
             Retry::Columns => Some(columns.take()?),
+            Retry::Balance => Some(balanced.take()?),
             _ => return None,
         };
         if let Some(other) = alternative {
             g = other;
-            bands = prepare(&mut g);
+            bands = prepare(&mut g, matches!(retry, Retry::Balance));
         }
         if matches!(retry, Retry::Local | Retry::Columns) {
             bands = g.place_y(Some(&bands));

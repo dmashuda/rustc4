@@ -464,6 +464,13 @@ fn retries_trade_space_for_fewer_crossings_only_on_a_shorter_diagonal() {
         Some(smaller.clone())
     });
     assert_eq!(chosen, smaller);
+    // Reducing area alone can still shrink the text when fitted to a screen.
+    let mut tall = clear.clone();
+    (tall.width, tall.height) = (100., 200.);
+    let balance = |kind, _| matches!(kind, crate::graph::Retry::Balance).then(|| tall.clone());
+    let mut wide = clear.clone();
+    (wide.width, wide.height) = (240., 100.);
+    assert_eq!(choose(wide.clone(), balance), wide);
     let mut crossed = clear.clone();
     crossed.edges = vec![
         edge(&[(0.0, 0.0), (0.0, 0.0), (8.0, 8.0), (8.0, 8.0)]),
@@ -645,6 +652,10 @@ fn boutique_checkout_and_cart_keep_their_fans_together() {
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let v = ws.model.compute_view("index").unwrap();
     let d = crate::layout(&v, &ws.model.colors);
+    // Already balanced fans should retain their parallel service rows.
+    let y = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().y;
+    assert_eq!(y("shop.cart"), y("shop.checkout"));
+    assert_eq!(y("shop.mail"), y("shop.ship"));
     check_clearance(&d);
     let lines: Vec<_> = d.edges.iter().map(samples).collect();
     let pairs: usize = lines
@@ -653,4 +664,38 @@ fn boutique_checkout_and_cart_keep_their_fans_together() {
         .map(|(i, l)| lines[..i].iter().filter(|other| crossing(l, other)).count())
         .sum();
     assert!(pairs <= 1, "{pairs} crossing pairs");
+}
+
+#[test]
+fn banking_observability_keeps_the_application_outside_and_reads_forward() {
+    let text = "specification { element service }
+    model {
+        app = service
+        monitoring = service {
+            metrics = service
+            dashboard = service
+            traces = service
+            collector = service
+        }
+        monitoring.metrics -> app 'Scrape'
+        monitoring.dashboard -> monitoring.metrics 'Query'
+        monitoring.dashboard -> monitoring.traces 'Query'
+        app -> monitoring.collector 'Trace'
+        monitoring.collector -> monitoring.traces 'Export'
+    }
+    views { view index { include *, monitoring.*; autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "monitoring.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    let d = crate::layout(&view, &ws.model.colors);
+    check_clearance(&d);
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+    let group = node("monitoring");
+    let app = node("app");
+    assert!(app.x + app.width <= group.x || group.x + group.width <= app.x);
+    assert_eq!(node("monitoring.dashboard").y, node("monitoring.metrics").y);
+    assert!(node("monitoring.dashboard").x < node("monitoring.metrics").x);
+    assert!(node("monitoring.metrics").x < app.x);
+    assert!(node("monitoring.metrics").y < node("monitoring.collector").y);
+    assert!(node("monitoring.collector").y < node("monitoring.traces").y);
 }
