@@ -28,6 +28,13 @@ On Windows the archive holds `rustc4.exe`:
 Expand-Archive rustc4-v0.7.0-windows-x86_64.zip
 ```
 
+The release workflow also produces `rustc4-<version>.cdx.json`, a
+CycloneDX software bill of materials (SBOM). It lists locked Rust and
+npm packages with their archive hashes, including development and editor
+dependencies. It does not identify which packages are linked into each
+binary or cover toolchains, OS libraries or the container font. Verify
+it with the same checksum and attestation commands as an archive.
+
 ### Verifying a download
 
 Every release includes a `SHA256SUMS` file. Download it next to the archive
