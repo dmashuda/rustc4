@@ -168,11 +168,9 @@ git tag v0.1.0 && git push origin v0.1.0
 `.github/workflows/release.yml` then:
 
 1. Checks that the tag is on `main`.
-2. Builds the CLI for every platform on one Linux machine
-   (`//tools/release`), reusing from CI's cache whatever CI already built
-   on `main`. The two Linux binaries also become a container image
-   (`//tools/docker`: the binary with musl linked in, plus a font, on no
-   base image).
+2. Builds the CLI for every platform (`//tools/release`) on a fresh Linux
+   runner without restoring CI's Bazel cache. The same build packages
+   each Linux binary and a font into a container image (`//tools/docker`).
 3. Runs each binary on a machine of its own platform, and the image on
    each architecture.
 4. Attests the archives and the image, publishes the archives as a GitHub
