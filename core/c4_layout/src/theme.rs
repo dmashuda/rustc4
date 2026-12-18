@@ -35,6 +35,12 @@ pub fn label_gray(background: Option<&str>) -> &'static str {
     }
 }
 
+/// Use the higher-contrast of black and white on a solid caption.
+/// Their WCAG contrast ratios are equal at sqrt(1.05 * 0.05) - 0.05.
+pub fn caption_ink(fill: &str) -> &'static str {
+    if c4_model::parse_hex(fill).is_some_and(|rgb| luminance(rgb) > 0.179) { "#000" } else { "#fff" }
+}
+
 pub fn element(name: &str, custom: &BTreeMap<String, String>) -> Swatch {
     match name {
         "primary" | "blue" => swatch("#3b82f6", "#2563eb", "#eff6ff", "#bfdbfe"),
@@ -62,9 +68,8 @@ pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
     }
 }
 
-/// The color of the words beside a line: the line's, but for a gray line,
-/// whose words are a little darker than it to be read.
-pub fn line_text(name: &str, custom: &BTreeMap<String, String>) -> String {
+/// Neutral captions are a little darker than the stroke.
+pub fn caption_fill(name: &str, custom: &BTreeMap<String, String>) -> String {
     match name {
         "gray" | "muted" | "slate" => LABEL_GRAY.to_string(),
         other => element(other, custom).fill,

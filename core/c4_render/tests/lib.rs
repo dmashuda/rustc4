@@ -106,7 +106,7 @@ fn an_icon_is_an_image_under_the_words() {
             views { view index { include * } }",
         &SvgOptions::default(),
     );
-    let image = r#"<image href="https://example.com/a.svg?x=1&amp;y=2" x="59.41" y="44" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>"#;
+    let image = r#"<image href="https://example.com/a.svg?x=1&amp;y=2" x="57.54" y="44" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>"#;
     let (shape, at, words) = (out.find("<rect").unwrap(), out.find(image), out.find("<text").unwrap());
     assert!(at.is_some_and(|at| shape < at && at < words), "{out}");
 }
@@ -271,16 +271,19 @@ fn render_model(model: &c4_model::Model) -> String {
 }
 
 #[test]
-fn neutral_relationships_contrast_with_the_page_and_preserve_custom_colours() {
-    let source = "specification { element box; color brand #414e63 }
+fn captions_keep_their_contrast_on_any_page() {
+    let source = "specification { element box; color brand #ffee00 }
         model { a = box; b = box; a -> b 'neutral'; b -> a 'custom' { color brand } }
         views { view index { include * } }";
-    for (background, ink) in [("#fff", "#414e63"), ("#14171c", "#d1d9e6"), ("black", "#d1d9e6")] {
-        let svg = render(source, &SvgOptions { background: Some(background.into()) });
-        assert_eq!(svg.matches(r#"<rect class="caption""#).count(), 2);
-        assert_eq!(svg.matches(&format!(r#"fill="{background}" fill-opacity="0.94""#)).count(), 2);
-        assert!(svg.contains(&format!(r#"fill="{ink}" data-neutral="true">neutral</text>"#)), "{svg}");
-        assert!(svg.contains(r##"fill="#414e63">custom</text>"##));
+    for background in [None, Some("#fff"), Some("#14171c")] {
+        let svg = render(source, &SvgOptions { background: background.map(String::from) });
+        let mut captions = svg.split(r#"<rect class="caption""#).skip(1);
+        for (fill, ink, caption) in [("#414e63", "#fff", "neutral"), ("#ffee00", "#000", "custom")] {
+            let group = captions.next().unwrap().split_once("</g>").unwrap().0;
+            assert!(group.contains(&format!(r#"fill="{fill}"/>"#)), "{group}");
+            assert!(group.contains(&format!(r#"fill="{ink}">{caption}</text>"#)), "{group}");
+        }
+        assert!(captions.next().is_none());
         assert!(svg.contains(r##"stroke="#626f83" stroke-width="2""##));
     }
 }
@@ -304,4 +307,14 @@ fn legend_scales_fixed_shape_details_with_the_sample() {
     assert_eq!(samples.matches(r#"width="20" height="10""#).count(), 2);
     assert!(samples.contains(r#"r="19""#));
     assert!(!samples.contains("<text") && captions.contains(">A component</text>"));
+}
+
+#[test]
+fn group_titles_follow_the_page_on_dark_exports() {
+    let source = "specification { element box }
+        model { a = box 'Outer' { b = box 'Inner' } }
+        views { view index { include *, a.* } }";
+    let svg = render(source, &SvgOptions { background: Some("#14171c".into()) });
+    assert!(svg.contains(r##"fill="#d1d9e6">Outer</text>"##), "{svg}");
+    assert!(svg.contains(r##"fill="#eff6ff">Inner</text>"##));
 }

@@ -47,7 +47,10 @@ fn a_chain_runs_straight_down() {
     let n = &out.nodes;
     assert!(n[0].y < n[1].y && n[1].y < n[2].y);
     assert!((n[0].x - n[1].x).abs() < 0.5 && (n[1].x - n[2].x).abs() < 0.5, "{n:?}");
-    assert_eq!(n[1].y - (n[0].y + n[0].h), RANK_SEP);
+    assert_eq!(n[1].y - (n[0].y + n[0].h), NODE_SEP);
+    let spaced =
+        layout_spaced(&boxes(3), &[line(0, 1), line(1, 2)], Direction::TopBottom, Some(90.0), None, &[]);
+    assert_eq!(spaced.nodes[1].y - spaced.nodes[0].y - spaced.nodes[0].h, 90.0);
     assert_eq!((n[0].x, n[0].y), (MARGIN, MARGIN));
     assert!((out.width - (100.0 + 2.0 * MARGIN)).abs() < 0.5);
     // Each line leaves the bottom of one box and arrives at the top of the next.

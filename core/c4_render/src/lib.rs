@@ -47,15 +47,18 @@ fn dash(line: LineStyle) -> &'static str {
     }
 }
 
-fn text(out: &mut String, label: &Label, gray: Option<&str>) {
+fn page_text(out: &mut String, label: &Label, gray: &str) {
+    if label.color == c4_layout::theme::LABEL_GRAY {
+        write_text(out, label, gray, r#" data-neutral="true""#);
+    } else {
+        write_text(out, label, &label.color, "");
+    }
+}
+
+fn write_text(out: &mut String, label: &Label, fill: &str, neutral: &str) {
     let anchor = match label.anchor {
         Anchor::Start => "",
         Anchor::Middle => r#" text-anchor="middle""#,
-    };
-    let (fill, neutral) = if let Some(gray) = gray.filter(|_| label.color == c4_layout::theme::LABEL_GRAY) {
-        (gray, r#" data-neutral="true""#)
-    } else {
-        (label.color.as_str(), "")
     };
     let weight = if label.bold { r#" font-weight="700""# } else { "" };
     let _ = write!(
@@ -331,7 +334,7 @@ fn outline(out: &mut String, node: &Node) {
     );
 }
 
-fn node(out: &mut String, node: &Node) {
+fn node(out: &mut String, node: &Node, gray: &str) {
     let class = if node.group { "node group" } else { "node" };
     let _ = write!(out, r#"<g class="{class}" data-id="{}" data-kind="{}""#, esc(&node.id), esc(&node.kind));
     if let Some(view) = &node.navigate_to {
@@ -371,7 +374,9 @@ fn node(out: &mut String, node: &Node) {
         );
     }
     for label in &node.labels {
-        text(out, label, None);
+        // Group headings sit on a tint of the page, unlike solid boxes.
+        let fill = if node.group && gray != c4_layout::theme::LABEL_GRAY { gray } else { &label.color };
+        write_text(out, label, fill, "");
     }
     if let Some(center) = node.navigation_center() {
         // A magnifying glass in the corner: there is a closer view. Under
@@ -416,7 +421,7 @@ fn edge(out: &mut String, edge: &Edge) {
 fn legend(out: &mut String, legend: &Legend, gray: &str) {
     let _ = write!(
         out,
-        r#"<g class="legend"><rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="none" stroke="{}" stroke-opacity="0.55" stroke-width="1.25"/>"#,
+        r#"<g class="legend"><rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="none" stroke="{}" stroke-opacity="0.30" stroke-width="1"/>"#,
         n(legend.x),
         n(legend.y),
         n(legend.width),
@@ -437,7 +442,7 @@ fn legend(out: &mut String, legend: &Legend, gray: &str) {
         line(out, edge, false);
     }
     for label in &legend.labels {
-        text(out, label, Some(gray));
+        page_text(out, label, gray);
     }
     out.push_str("</g>");
 }
@@ -558,41 +563,38 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             );
         }
         for label in &frame.labels {
-            text(&mut out, label, Some(gray));
+            page_text(&mut out, label, gray);
         }
         out.push_str("</g>");
     }
     // Groups at the back, then lines, then boxes, then the words on lines.
     for item in diagram.nodes.iter().filter(|x| x.group) {
-        node(&mut out, item);
+        node(&mut out, item, gray);
         outline(&mut out, item);
     }
     for item in &diagram.edges {
         edge(&mut out, item);
     }
     for item in diagram.nodes.iter().filter(|x| !x.group) {
-        node(&mut out, item);
+        node(&mut out, item, gray);
         outline(&mut out, item);
     }
-    let paper = esc(options.background.as_deref().unwrap_or("#fff"));
     for item in &diagram.edges {
-        if let Some([left, top, right, bottom]) = item.label_bounds() {
+        if let (Some(fill), Some([left, top, right, bottom])) = (&item.caption_fill, item.label_bounds()) {
             let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
             marked(&mut out, item.mark.as_ref());
             out.push('>');
-            // Mask the stroke beneath the words without hiding the rest of the route.
             let _ = write!(
                 out,
-                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="3" fill="{paper}" fill-opacity="0.94" stroke="{}" stroke-opacity="0.28"/>"#,
+                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="3" fill="{}"/>"#,
                 n(left - 3.0),
                 n(top - 1.0),
                 n(right - left + 6.0),
                 n(bottom - top + 2.0),
-                esc(&item.color)
+                esc(fill)
             );
-            let ink = (item.color == c4_layout::theme::LINE_GRAY).then_some(gray);
             for label in &item.labels {
-                text(&mut out, label, ink);
+                write_text(&mut out, label, &label.color, "");
             }
             out.push_str("</g>");
         }
