@@ -895,7 +895,9 @@ impl Graph {
                 best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
             }
             let mut stable = 0;
-            for sweep in 0..12 {
+            // Same-row links use the full averaging budget without restarting.
+            let sweeps = if between_rows { 12 } else { 24 };
+            for sweep in 0..sweeps {
                 if stable == 2 || best.0 == 0 {
                     break;
                 }
@@ -925,7 +927,11 @@ impl Graph {
                         let adjacent = &neighbours[node];
                         value[node] = if through {
                             adjacent.average(&value, pos[node])
-                        } else if restart && adjacent.lines.len() > 1 && adjacent.anchors.is_empty() {
+                        } else if restart
+                            && matches!(pass, Order::Leftmost)
+                            && adjacent.lines.len() > 1
+                            && adjacent.anchors.is_empty()
+                        {
                             adjacent.lines.iter().map(|&n| pos[n]).fold(f64::INFINITY, f64::min)
                         } else {
                             adjacent.average(&pos, pos[node])

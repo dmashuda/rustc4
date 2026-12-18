@@ -64,7 +64,10 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
             d.edges.iter().enumerate().any(|(j, other)| {
                 i != j
                     && (edge.source == other.source || edge.target == other.target)
-                    && labels[j].is_some_and(|b| b.top == old.top || b.left + b.right == old.left + old.right)
+                    && labels[j].is_some_and(|b| {
+                        round(b.top) == round(old.top)
+                            || round((b.left + b.right) / 2.0) == round((old.left + old.right) / 2.0)
+                    })
             })
         };
         let gap = if tight { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
@@ -86,11 +89,11 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 && !rival(r, 2.0 * LABEL_GAP)
         };
         if let Some(r) = closest(edge, old, detached, clear) {
-            labels[i] = Some(r);
             for l in &mut d.edges[i].labels {
                 l.x = round(l.x + (r.left - old.left));
                 l.y = round(l.y + (r.top - old.top));
             }
+            labels[i] = ink(&d.edges[i]);
         }
     }
 }

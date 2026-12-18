@@ -95,7 +95,7 @@ impl End<'_> {
 fn crowded_arrivals(fan: &[End<'_>]) -> bool {
     let mut last = f64::NEG_INFINITY;
     for end in fan.iter().filter(|e| e.arrives()) {
-        if end.x - last < stroke::TIP_WIDTH {
+        if end.x - last < APART {
             return true;
         }
         last = end.x;
