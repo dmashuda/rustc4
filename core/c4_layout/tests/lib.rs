@@ -478,9 +478,10 @@ fn an_icon_has_its_place_beside_the_words() {
         assert!(icon.x >= n.x && icon.x + icon.width <= n.x + n.width, "{id}");
         assert!(icon.y >= n.y && icon.y + icon.height <= n.y + n.height, "{id}");
         for label in &n.labels {
-            let half = text::width(&label.text, label.size, label.bold) / 2.0;
-            let (l, r) = (label.x - half, label.x + half);
-            let (t, b) = (label.y - label.size, label.y);
+            let side = matches!(id, "left" | "right");
+            assert_eq!(label.anchor, if side { Anchor::Start } else { Anchor::Middle });
+            assert_eq!(label.x, n.labels[0].x);
+            let [l, t, r, b] = label.ink(text::width(&label.text, label.size, label.bold));
             let clear = r <= icon.x || l >= icon.x + icon.width || b <= icon.y || t >= icon.y + icon.height;
             assert!(clear, "{} under the icon of {id}", label.text);
             assert!(l >= n.x && r <= n.x + n.width, "{} out of {id}", label.text);
@@ -613,7 +614,7 @@ fn a_legend_has_one_entry_for_each_look_with_a_notation() {
 }
 
 #[test]
-fn a_legend_is_as_wide_as_the_drawing_in_even_rows() {
+fn a_legend_keeps_even_rows_without_stretching_across_the_drawing() {
     // So many kinds, one box of each, side by side; how many are on
     // each row of the legend.
     let rows = |kinds: usize| -> (Diagram, Vec<usize>) {
@@ -639,7 +640,8 @@ fn a_legend_is_as_wide_as_the_drawing_in_even_rows() {
     let (d, counts) = rows(9);
     assert_eq!(counts, [5, 4]);
     let legend = d.legend.unwrap();
-    assert_eq!((legend.x, legend.x + legend.width), (LEGEND_MARGIN, d.width - LEGEND_MARGIN));
+    assert_eq!(legend.x, LEGEND_MARGIN);
+    assert!(legend.x + legend.width < d.width - LEGEND_MARGIN);
     // The second row stands under the first, the columns evenly apart.
     let xs: Vec<f64> = legend.nodes.iter().map(|n| n.x).collect();
     assert_eq!(xs[5..], xs[..4]);
@@ -967,4 +969,43 @@ fn nested_sequence_headers_keep_interleaved_participants_together() {
         assert_eq!(e.path[0].x, x(&e.source));
         assert_eq!(e.markers[0].points[0].x, x(&e.target));
     }
+}
+
+#[test]
+fn legends_merge_equivalent_paints_but_keep_distinct_keys() {
+    let d = drawn(
+        "specification { element box { notation 'Service' } }
+    model {
+        a = box
+        b = box { style { color blue } }
+        c = box { style { color red } }
+        d = box { notation 'External' }
+    }
+    views { view index { include * } }",
+    );
+    let legend = d.legend.unwrap();
+    let titles: Vec<_> = legend.nodes.iter().map(|n| n.title.as_str()).collect();
+    assert_eq!(titles, ["Service", "Service", "External"]);
+    assert_eq!(legend.labels.iter().filter(|l| l.text == "Service").count(), 1);
+    assert!(legend.nodes[1].x + SAMPLE_W < legend.labels[1].x);
+    assert_ne!(legend.nodes[0].fill, legend.nodes[1].fill);
+}
+
+#[test]
+fn descriptions_only_grow_the_card_when_the_end_fits() {
+    let card = |words: usize| {
+        let d = drawn(&format!(
+            "specification {{ element box }} model {{ a = box 'A' '{}' }}
+             views {{ view index {{ include * }} }}",
+            "word ".repeat(words)
+        ));
+        d.nodes.into_iter().next().unwrap()
+    };
+    let five = card(34);
+    assert_eq!(five.labels.len(), 6);
+    assert!(!five.labels.last().unwrap().text.ends_with('…'));
+    let long = card(100);
+    assert_eq!(long.labels.len(), 5);
+    assert!(long.labels.last().unwrap().text.ends_with('…'));
+    assert!(long.height < five.height);
 }

@@ -137,7 +137,13 @@ fn box_text(node: &ViewNode) -> TextBlock {
         let tech = text::fit(node.technology.trim(), width, TECH_SIZE * scale, false);
         block.push(tech, TextRole::Technology, TECH_SIZE * scale, TECH_LINE * scale, 2.0);
         let size = DESC_SIZE * scale;
-        let lines = text::clamp_lines(text::wrap(&node.description, width, size, false), 4);
+        let mut lines = text::wrap(&node.description, width, size, false);
+        // Grow by one line or a little width only if the whole
+        // description then fits. Keep long prose at the usual footprint.
+        if lines.len() > 5 {
+            let wider = text::wrap(&node.description, width * 1.1, size, false);
+            lines = if wider.len() <= 5 { wider } else { text::clamp_lines(lines, 4) };
+        }
         for (i, line) in lines.into_iter().enumerate() {
             block.push(line, TextRole::Description, size, DESC_LINE * scale, if i == 0 { 6.0 } else { 0.0 });
         }
@@ -153,6 +159,7 @@ pub(crate) struct Sized {
     pub stack: f64,
     pub words: TextBlock,
     pub centre: f64,
+    pub side_icon: bool,
     pub top: f64,
     pub icon: Option<graph::Rect>,
 }
@@ -208,7 +215,7 @@ fn size(node: &ViewNode) -> Sized {
         w: side,
         h: side,
     });
-    Sized { w, h, stack, words, centre, top, icon }
+    Sized { w, h, stack, words, centre, top, icon, side_icon: side.is_some() && dx != 0.0 }
 }
 
 pub(crate) enum Measured {

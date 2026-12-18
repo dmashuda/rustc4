@@ -93,7 +93,7 @@ struct Outline<'a> {
 fn shape(out: &mut String, node: &Node, [x, y, w, h]: [f64; 4], behind: bool) {
     let (fill, stroke) = (esc(&node.fill), esc(&node.stroke));
     let border = dash(node.border);
-    let paint = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="1.5"{border}"#);
+    let paint = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="1.25"{border}"#);
     let at = Outline { x, y, w, h, fill: &fill, stroke: &stroke, border, paint: &paint };
     match node.shape {
         Shape::Rectangle => rectangle(out, &at),
@@ -137,7 +137,7 @@ fn screen(out: &mut String, at: &Outline, [left, right, top, bottom]: [f64; 4], 
     let Outline { x, y, w, h, fill, stroke, border, .. } = *at;
     let _ = write!(
         out,
-        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{outer}" fill="{stroke}" stroke="{stroke}" stroke-width="1.5"{border}/>"#,
+        r#"<rect x="{}" y="{}" width="{}" height="{}" rx="{outer}" fill="{stroke}" stroke="{stroke}" stroke-width="1.25"{border}/>"#,
         n(x),
         n(y),
         n(w),
@@ -185,7 +185,7 @@ fn cylinder(out: &mut String, at: &Outline) {
     let (rx, ry) = (w / 2.0, RIM_RADIUS);
     let _ = write!(
         out,
-        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}V{bottom}A{rx} {ry} 0 0 1 {x0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}V{bottom}A{rx} {ry} 0 0 1 {x0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.25"/>"#,
         x0 = n(x),
         x1 = n(x + w),
         top = n(y + ry),
@@ -245,7 +245,7 @@ fn bucket(out: &mut String, at: &Outline) {
     let (rx, ry, lean) = (w / 2.0, RIM_RADIUS, BUCKET_LEAN);
     let _ = write!(
         out,
-        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        r#"<path d="M{x0} {top}A{rx} {ry} 0 0 1 {x1} {top}L{b1} {bottom}A{brx} {bry} 0 0 1 {b0} {bottom}Z" {paint}/><path d="M{x0} {top}A{rx} {ry} 0 0 0 {x1} {top}" fill="none" stroke="{stroke}" stroke-width="1.25"/>"#,
         x0 = n(x),
         x1 = n(x + w),
         b0 = n(x + lean),
@@ -295,7 +295,7 @@ fn queue(out: &mut String, at: &Outline) {
     let (rx, ry) = (RIM_RADIUS, h / 2.0);
     let _ = write!(
         out,
-        r#"<path d="M{left} {y0}H{right}A{rx} {ry} 0 0 1 {right} {y1}H{left}A{rx} {ry} 0 0 1 {left} {y0}Z" {paint}/><path d="M{right} {y0}A{rx} {ry} 0 0 0 {right} {y1}" fill="none" stroke="{stroke}" stroke-width="1.5"/>"#,
+        r#"<path d="M{left} {y0}H{right}A{rx} {ry} 0 0 1 {right} {y1}H{left}A{rx} {ry} 0 0 1 {left} {y0}Z" {paint}/><path d="M{right} {y0}A{rx} {ry} 0 0 0 {right} {y1}" fill="none" stroke="{stroke}" stroke-width="1.25"/>"#,
         left = n(x + rx),
         right = n(x + w - rx),
         y0 = n(y),
@@ -334,6 +334,22 @@ fn outline(out: &mut String, node: &Node) {
     );
 }
 
+/// Give the back face of a stack a single, slightly offset silhouette.
+/// Keep it inside the node so it fades with selection in the viewer.
+fn faces(out: &mut String, node: &Node) {
+    let rect = |x, y| [x, y, node.width, node.height];
+    if node.mark.is_none() {
+        let (x, y) = node.behind.last().map_or((node.x, node.y), |p| (p.x, p.y));
+        out.push_str(r#"<g class="shadow" opacity="0.16" pointer-events="none">"#);
+        shape(out, node, rect(x, y + 2.5), true);
+        out.push_str("</g>");
+    }
+    for corner in &node.behind {
+        shape(out, node, rect(corner.x, corner.y), true);
+    }
+    shape(out, node, rect(node.x, node.y), false);
+}
+
 fn node(out: &mut String, node: &Node, gray: &str) {
     let class = if node.group { "node group" } else { "node" };
     let _ = write!(out, r#"<g class="{class}" data-id="{}" data-kind="{}""#, esc(&node.id), esc(&node.kind));
@@ -356,11 +372,7 @@ fn node(out: &mut String, node: &Node, gray: &str) {
             dash(node.border),
         );
     } else {
-        // A stack: the ones behind first.
-        for corner in &node.behind {
-            shape(out, node, [corner.x, corner.y, node.width, node.height], true);
-        }
-        shape(out, node, [node.x, node.y, node.width, node.height], false);
+        faces(out, node);
     }
     if let Some(icon) = &node.icon {
         let _ = write!(
@@ -501,6 +513,27 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
     }
 }
 
+fn edge_caption(out: &mut String, item: &Edge) {
+    if let (Some(fill), Some([left, top, right, bottom])) = (&item.caption_fill, item.label_bounds()) {
+        let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
+        marked(out, item.mark.as_ref());
+        out.push('>');
+        let _ = write!(
+            out,
+            r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="4" fill="{}"/>"#,
+            n(left - 3.0),
+            n(top - 1.5),
+            n(right - left + 6.0),
+            n(bottom - top + 3.0),
+            esc(fill)
+        );
+        for label in &item.labels {
+            write_text(out, label, &label.color, "");
+        }
+        out.push_str("</g>");
+    }
+}
+
 pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
     let mut out = String::new();
     let gray = c4_layout::theme::label_gray(options.background.as_deref());
@@ -580,24 +613,7 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
         outline(&mut out, item);
     }
     for item in &diagram.edges {
-        if let (Some(fill), Some([left, top, right, bottom])) = (&item.caption_fill, item.label_bounds()) {
-            let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
-            marked(&mut out, item.mark.as_ref());
-            out.push('>');
-            let _ = write!(
-                out,
-                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="4" fill="{}"/>"#,
-                n(left - 3.0),
-                n(top - 1.5),
-                n(right - left + 6.0),
-                n(bottom - top + 3.0),
-                esc(fill)
-            );
-            for label in &item.labels {
-                write_text(&mut out, label, &label.color, "");
-            }
-            out.push_str("</g>");
-        }
+        edge_caption(&mut out, item);
     }
     if let Some(item) = &diagram.legend {
         legend(&mut out, item, gray);

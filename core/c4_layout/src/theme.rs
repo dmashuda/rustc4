@@ -44,7 +44,7 @@ pub(crate) fn heading(stroke: &str) -> &str {
     if c4_model::parse_hex(stroke).is_some_and(|rgb| luminance(rgb) > 0.14) { LABEL_GRAY } else { stroke }
 }
 
-fn rgb(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8) {
+pub(crate) fn rgb(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8) {
     const PRIMARY: (u8, u8, u8) = (0x24, 0x5d, 0xb5);
     match name {
         "secondary" | "sky" => (0x03, 0x65, 0x96),

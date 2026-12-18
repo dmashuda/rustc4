@@ -92,7 +92,8 @@ fn a_stack_is_its_shape_twice() {
     );
     // A cylinder is two paths: the one behind is drawn first, 8 along
     // and 8 down.
-    let node = &out[out.find(r#"<g class="node""#).unwrap()..];
+    assert_eq!(out.matches(r#"class="shadow""#).count(), 1);
+    let (_, node) = out.split_once("</g>").unwrap();
     let starts: Vec<&str> =
         node.match_indices(r#"<path d="M"#).map(|(i, m)| &node[i + m.len()..i + m.len() + 5]).collect();
     assert_eq!(starts, ["32 42", "32 42", "24 34", "24 34"]);
@@ -150,7 +151,7 @@ fn a_box_without_a_border_has_nothing_drawn_around_it() {
             views { view index { include * } }",
         &SvgOptions::default(),
     );
-    assert!(out.contains(r#"stroke-width="1.5" stroke-dasharray="0 1"/>"#), "{out}");
+    assert!(out.contains(r#"stroke-width="1.25" stroke-dasharray="0 1"/>"#), "{out}");
 }
 
 #[test]
@@ -172,6 +173,11 @@ fn each_shape_is_drawn_inside_its_box() {
             ),
             &SvgOptions::default(),
         )
+    };
+    let draw = |shape: &str, more: &str| {
+        let svg = draw(shape, more);
+        assert_eq!(svg.matches(r#"class="shadow""#).count(), 1);
+        svg.split_once("</g>").unwrap().1.to_string()
     };
     // A box and two tabs; a page with a wave; a lid and a narrower base.
     assert_eq!(draw("component", "").matches(r#"width="20" height="10""#).count(), 2);

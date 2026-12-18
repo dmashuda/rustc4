@@ -98,7 +98,15 @@ pub(crate) fn node(
             if s.stack > 0.0 {
                 behind.push(Point { x: round(rect.x + s.stack), y: round(rect.y + s.stack) });
             }
-            let words = labels(&s.words, rect.x + s.centre, rect.y + s.top, Anchor::Middle, |role| {
+            // Side icons and their text form two columns. Keep the whole
+            // block centered, with a shared leading edge for its lines.
+            let centre = rect.x + s.centre;
+            let (x, anchor) = if s.side_icon {
+                (centre - s.words.w / 2.0, Anchor::Start)
+            } else {
+                (centre, Anchor::Middle)
+            };
+            let words = labels(&s.words, x, rect.y + s.top, anchor, |role| {
                 if role == TextRole::Technology { &swatch.text_soft } else { &swatch.text }
             });
             let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
