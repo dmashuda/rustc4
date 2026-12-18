@@ -65,9 +65,14 @@ bazel build --config=release //tools/release
 bash tools/security/offline.sh
 ```
 
-A failed or incomplete OSV lookup blocks CI. The two current RustSec
-unmaintained notices for `ttf-parser` and `rustybuzz` are warnings only
-for the exact versions and advisory IDs in `tools/security/dependencies.py`.
+The security job runs independently of the build. An OSV outage or
+incomplete lookup blocks merging while the tests, lint and cache steps
+continue. The required `bazel test` check verifies that both jobs passed.
+The weekly run checks security only.
+
+RustSec marks `ttf-parser` and `rustybuzz` as unmaintained. CI treats
+these two notices as warnings only for the exact versions and advisory
+IDs in `tools/security/dependencies.py`.
 Remove the entries when the PNG renderer moves off those dependencies.
 Other findings fail the build.
 

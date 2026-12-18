@@ -17,12 +17,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: bazel test
+  security:
     runs-on: ubuntu-latest
-    # A cold run compiles glibc, libc++, compiler-rt and libunwind from
-    # source for the hermetic toolchain. The cache makes later runs short.
-    timeout-minutes: 90
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -32,6 +29,18 @@ jobs:
         run: |
           /usr/bin/python3 -B tools/security/test_security.py
           /usr/bin/python3 tools/security/dependencies.py audit
+
+  build:
+    name: Build, test and lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # A cold run compiles glibc, libc++, compiler-rt and libunwind from
+    # source for the hermetic toolchain. The cache makes later runs short.
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Bazel version
         run: bazel --version
@@ -106,3 +115,21 @@ jobs:
           name: testlogs
           path: bazel-testlogs/**
           if-no-files-found: ignore
+
+  # Branch protection requires this exact name. Check both results explicitly
+  # so a failed dependency cannot turn the required job into a skipped check.
+  test:
+    name: bazel test
+    if: always() && github.event_name != 'schedule'
+    needs: [build, security]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require a successful build and security checks
+        env:
+          BUILD: ${{ needs.build.result }}
+          SECURITY: ${{ needs.security.result }}
+        run: |
+          echo "Build finished with $BUILD and security finished with $SECURITY"
+          test "$BUILD" = success
+          test "$SECURITY" = success
