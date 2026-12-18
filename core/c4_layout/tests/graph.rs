@@ -1188,3 +1188,18 @@ fn banking_platform_packs_independent_services_beside_the_audit_pipeline() {
         assert!(inside(&packed.nodes[i], &packed.nodes[n.parent.unwrap()]));
     }
 }
+
+#[test]
+fn joining_a_pipeline_input_and_output_keeps_the_pipeline_forward() {
+    let mut nodes = vec![container(None, 120., 90.), container(None, 120., 90.)];
+    nodes.extend(boxes(4));
+    for (node, parent) in nodes[2..].iter_mut().zip([0, 0, 1, 1]) {
+        node.parent = Some(parent);
+    }
+    // The pipeline's last step is declared first. Joining 4 and 5 closes
+    // a loop in which the depth-first walk reaches the internal edge last.
+    let edges = [line(5, 3), line(3, 2), line(2, 4)];
+    let (first, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[]);
+    let packed = retry(Retry::Columns, f64::INFINITY).unwrap_or(first);
+    assert!(packed.nodes[3].y < packed.nodes[2].y);
+}

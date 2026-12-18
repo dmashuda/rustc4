@@ -96,8 +96,15 @@ impl Graph {
         }
         let mut g = self.clone();
         g.set = set;
-        // Joining rows may close a cycle through another container.
+        // Joining rows can close a loop through a pipeline. Allow links
+        // between groups to turn, but preserve the original internal order.
         g.break_cycles();
+        if self.edges.iter().zip(&g.edges).any(|(before, after)| {
+            before.reversed != after.reversed
+                && self.nodes[before.from].cluster == self.nodes[before.to].cluster
+        }) {
+            return None;
+        }
         g.rank();
         // Start each group beside its earliest upstream neighbour.
         for e in &g.edges {
