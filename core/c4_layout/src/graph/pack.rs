@@ -7,27 +7,26 @@ use super::{
 /// before routing when even the boxes alone would not fit better.
 pub(crate) fn wide(nodes: &[InNode], edges: &[InEdge], limit: f64) -> Option<Output> {
     nodes.iter().filter(|n| n.header.is_some()).nth(1)?;
-    let mut degrees = vec![(0, 0); nodes.len()];
-    for edge in edges {
-        degrees[edge.source].0 += 1;
-        degrees[edge.target].1 += 1;
-    }
-    if degrees.iter().all(|&(outgoing, incoming)| outgoing <= 1 && incoming <= 1) {
+    if !branching(nodes.len(), edges) {
         return None;
     }
     let (mut g, inputs) = Graph::ranked(nodes, edges, Direction::LeftRight, None, None, &[]);
     g.spread = false;
-    if let Some(columns) = g.columns() {
-        g = columns;
-    }
-    if let Some(aligned) = g.align_external_links() {
-        g = aligned;
-    }
+    g = g.boundary();
     let bands = g.prepare(edges, None, &[], false);
     let frame = g.frame();
     let width = frame.bottom - frame.top + 2.0 * MARGIN;
     let height = frame.right - frame.left + 2.0 * MARGIN;
     (quality::fit(width, height) < limit).then(|| g.output(edges.len(), &inputs, &bands))
+}
+
+pub(super) fn branching(count: usize, edges: &[InEdge]) -> bool {
+    let mut degree = vec![(0, 0); count];
+    edges.iter().any(|e| {
+        degree[e.source].0 += 1;
+        degree[e.target].1 += 1;
+        degree[e.source].0 > 1 || degree[e.target].1 > 1
+    })
 }
 
 impl Graph {
@@ -58,6 +57,11 @@ impl Graph {
             self.order_pairs();
         }
         self.position()
+    }
+
+    pub(super) fn boundary(self) -> Self {
+        let g = self.columns().unwrap_or(self);
+        g.align_external_links().unwrap_or(g)
     }
 
     /// When services send to and receive from a common external box,

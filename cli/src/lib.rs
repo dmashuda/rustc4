@@ -56,6 +56,8 @@ Options:
   -o, --out <dir>       Where to write (default: the current directory; for build, ./dist)
   --view <id>           Only this view (may be repeated)
   --background <color>  Paint behind the diagram, e.g. '#ffffff' (default: transparent)
+  --layout <engine>     Export with classic (default), plan or both.
+                        Both writes classic/ and plan/ under the output directory.
   --scale <n>           PNG pixels per diagram pixel (default: 2)
   --port <n>            Where serve listens (default: 8080; 0 for any free port)
   --host <address>      Who serve listens to (default: 127.0.0.1, this machine
@@ -85,7 +87,23 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Engine {
+    Classic,
+    Plan,
+}
+
+impl Engine {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Plan => "plan",
+        }
+    }
+}
+
 struct Options {
+    engines: &'static [Engine],
     paths: Vec<PathBuf>,
     out: PathBuf,
     views: BTreeSet<String>,
@@ -105,6 +123,10 @@ fn host(text: &str) -> Result<IpAddr, String> {
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
+    parse_options(args, false)
+}
+
+fn parse_options(args: &[String], exporting: bool) -> Result<Options, String> {
     // This machine only, unless told otherwise: the model is not everyone's
     // to read. A container is told by its image, where nothing outside it
     // could reach a server that listened only inside.
@@ -113,6 +135,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         _ => IpAddr::V4(Ipv4Addr::LOCALHOST),
     };
     let mut o = Options {
+        engines: &[Engine::Classic],
         paths: Vec::new(),
         out: PathBuf::from("."),
         views: BTreeSet::new(),
@@ -133,6 +156,14 @@ fn options(args: &[String]) -> Result<Options, String> {
                 o.views.insert(value("--view")?);
             }
             "--background" => o.background = Some(value("--background")?),
+            "--layout" if exporting => {
+                o.engines = match value("--layout")?.as_str() {
+                    "classic" => &[Engine::Classic],
+                    "plan" => &[Engine::Plan],
+                    "both" => &[Engine::Classic, Engine::Plan],
+                    _ => return Err("--layout expects classic, plan or both".into()),
+                };
+            }
             "--no-legend" => o.legend = false,
             "--review" => reviewing = true,
             "--scale" => {
@@ -342,7 +373,7 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
     let Some(format) = Format::named(word) else {
         return Err(format!("export what? 'svg', 'png' or 'json', not '{word}'"));
     };
-    let o = options(&args[1..])?;
+    let o = parse_options(&args[1..], true)?;
     // Problems are reported, and whatever could be understood is
     // still drawn: a diagram with a gap says more than no diagram.
     let (_, ws, failed) = read(&o.paths, err)?;
@@ -354,29 +385,45 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
             ));
         }
     }
-    std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
+    for engine in o.engines {
+        let dir = o.directory(*engine);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     // Every written view, or just those asked for (which may be
     // the generated view of an element nobody wrote one for).
     let ids: Vec<&str> =
         if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
     for id in ids {
-        let path = export_view(&ws, id, &format, &o, err)?;
-        let _ = writeln!(out, "{}", path.display());
+        let view = ws.model.compute_view(id).expect("listed views exist");
+        for &engine in o.engines {
+            let layout = match engine {
+                Engine::Classic => c4_layout::layout_with,
+                Engine::Plan => c4_layout_plan::layout_with,
+            };
+            let diagram = layout(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
+            let path = o.directory(engine).join(format!("{id}.{}", format.name()));
+            export_view(&diagram, &path, &format, &o, err)?;
+            let _ = writeln!(out, "{}", path.display());
+        }
     }
     Ok(i32::from(failed))
 }
 
-/// Writes one view as a file of a format; where it was written.
+impl Options {
+    fn directory(&self, engine: Engine) -> PathBuf {
+        if self.engines.len() == 1 { self.out.clone() } else { self.out.join(engine.name()) }
+    }
+}
+
 fn export_view(
-    ws: &Workspace,
-    id: &str,
+    diagram: &c4_layout::Diagram,
+    path: &Path,
     format: &Format,
     o: &Options,
     err: &mut dyn Write,
-) -> Result<PathBuf, String> {
-    let view = ws.model.compute_view(id).expect("listed views exist");
-    let diagram = c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
-    let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
+) -> Result<(), String> {
+    let id = &diagram.id;
+    let svg = || c4_render::svg(diagram, &SvgOptions { background: o.background.clone() });
     // Nothing here fetches: an icon kept elsewhere is left out.
     let fetched =
         diagram.nodes.iter().filter_map(|n| n.icon.as_ref()).filter(|i| !i.href.starts_with("data:"));
@@ -387,17 +434,15 @@ fn export_view(
             plural(fetched.count(), "icon", "icons")
         );
     }
-    let path = o.out.join(format!("{id}.{}", format.name()));
+
     let bytes = match format {
-        Format::Svg => svg.into_bytes(),
-        Format::Json => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
+        Format::Svg => svg().into_bytes(),
+        Format::Json => serde_json::to_vec_pretty(diagram).map_err(|e| e.to_string())?,
         Format::Png(renderer) => {
-            write_png(renderer, &svg, o.scale, &path)?;
-            return Ok(path);
+            return write_png(renderer, &svg(), o.scale, path);
         }
     };
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
+    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// A PNG is written as it is drawn, since a large one is not held whole:

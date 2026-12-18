@@ -259,3 +259,30 @@ fn builds_a_site_that_shows_what_changed_since_it_was_accepted() {
     assert!(text(&built()["baseline"]).contains("'After'"));
     assert_eq!(rustc4(&["query", file, "--", "changes"]).1, "No view differs from what it was.\n");
 }
+
+#[test]
+fn comparing_layouts_reuses_the_view_and_keeps_each_export_separate() {
+    let dir = scratch("layouts");
+    let out = dir.to_str().unwrap();
+    let export = |flags: &[&str]| {
+        let mut args =
+            vec!["export", "json", "examples/shop.c4", "--view", "production", "--no-legend", "-o", out];
+        args.extend_from_slice(flags);
+        let (code, paths, err) = rustc4(&args);
+        assert_eq!(code, 0, "{err}");
+        paths
+    };
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    export(&[]);
+    let original = read("production.json");
+    let paths = export(&["--layout", "both"]);
+    assert_eq!(paths.lines().count(), 2);
+    assert_eq!(read("classic/production.json"), original);
+    assert_eq!(read("production.json"), original);
+    let planned = read("plan/production.json");
+    assert_ne!(planned, original);
+    export(&["--layout", "plan"]);
+    assert_eq!(read("production.json"), planned);
+    assert_eq!(rustc4(&["export", "svg", "examples/shop.c4", "--layout", "missing"]).0, 2);
+    assert_eq!(rustc4(&["check", "examples/shop.c4", "--layout", "both"]).0, 2);
+}

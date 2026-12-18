@@ -214,14 +214,14 @@ pub(crate) fn choose(
 
 #[derive(Default)]
 pub(crate) struct Routes {
-    shared: usize,
-    crossings: usize,
+    pub(super) shared: usize,
+    pub(super) crossings: usize,
     cost: f64,
     detour: f64,
 }
 
 impl Routes {
-    fn measure(d: &Diagram) -> Self {
+    pub(super) fn measure(d: &Diagram) -> Self {
         let lines: Vec<_> = d.edges.iter().map(compact).collect();
         let distance = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
         let mut result = Self::default();

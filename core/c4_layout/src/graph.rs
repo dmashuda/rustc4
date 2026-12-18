@@ -29,6 +29,7 @@ mod local;
 mod pack;
 pub(crate) use pack::wide;
 mod path;
+pub mod planning;
 pub(crate) mod quality;
 mod route;
 pub(crate) mod stroke;

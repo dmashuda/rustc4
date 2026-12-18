@@ -1,0 +1,56 @@
+use super::*;
+
+fn draw(text: &str) -> Diagram {
+    let ws = c4_model::load(&[c4_model::Source { name: "plan.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    layout_with(&ws.model.compute_view("index").unwrap(), &ws.model.colors, Options::default())
+}
+
+#[test]
+fn only_proper_intersections_count_when_ranking_drafts() {
+    let p = |x, y| Point { x, y };
+    let (a, b, c, d) = (p(0., 0.), p(2., 2.), p(0., 2.), p(2., 0.));
+    assert!(crosses(a, b, c, d));
+    assert!(!crosses(a, b, b, c));
+    assert!(!crosses(a, b, b, a));
+    assert!(!crosses(a, a, c, d));
+}
+
+#[test]
+fn explicit_directions_and_ranks_survive_container_packing() {
+    for direction in ["TopBottom", "BottomTop", "LeftRight", "RightLeft"] {
+        let d = draw(&format!(
+            "specification {{ element box }}
+        model {{ g = box {{ x = box; y = box }} h = box {{ a = box; b = box }}
+        g.x -> h.a; g.x -> h.b; g.y -> h.a }}
+        views {{ view index {{ include *, g.*, h.*; rank same {{ g.x, g.y }}; autoLayout {direction} }} }}"
+        ));
+        let node = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap();
+        let (x, y, a) = (node("g.x"), node("g.y"), node("h.a"));
+        match direction {
+            "TopBottom" => assert!(x.y == y.y && x.y < a.y),
+            "BottomTop" => assert!(x.y == y.y && x.y > a.y),
+            "LeftRight" => assert!(x.x == y.x && x.x < a.x),
+            _ => assert!(x.x == y.x && x.x > a.x),
+        }
+    }
+}
+
+#[test]
+fn large_fans_preserve_every_endpoint_without_pairwise_search() {
+    let nodes = (0..65).map(|i| format!("b{i} = box\na -> b{i}\n")).collect::<String>();
+    let d = draw(&format!(
+        "specification {{ element box }} model {{ a = box\n{nodes} }}
+        views {{ view index {{ include * }} }}"
+    ));
+    assert_eq!(d.nodes.len(), 66);
+    assert_eq!(d.edges.len(), 65);
+    assert!(d.edges.iter().all(|e| e.source == "a" && !e.path.is_empty()));
+}
+
+#[test]
+fn empty_views_have_a_finite_canvas() {
+    let d =
+        draw("specification { element box } model { a = box } views { view index { include *; exclude * } }");
+    assert!(d.nodes.is_empty() && d.width.is_finite() && d.height.is_finite());
+}
