@@ -146,7 +146,7 @@ fn quality(name: &str, view: &ComputedView, colors: &BTreeMap<String, String>) {
     // view must not hide a new crossing in a different one.
     let limit = match name {
         "bigbank/apiApp" => 3,
-        "delivery/rows" | "shop/production" | "bigbank/index" | "delivery/index" | "delivery/current" => 1,
+        "delivery/rows" | "shop/production" | "delivery/index" | "delivery/current" => 1,
         _ => 0,
     };
     assert!(crossings <= limit, "{name} exceeds {limit} crossing pairs: {pairs:?}");
@@ -559,4 +559,18 @@ fn a_crossing_must_remove_a_substantial_detour() {
         let chosen = choose(around.clone(), |_, _| Some(direct.clone()));
         assert_eq!(&chosen, if height > 100.0 { &direct } else { &around });
     }
+}
+
+#[test]
+fn a_tight_caption_clears_its_diagonal_without_losing_the_line() {
+    let model = c4_model::load(&[c4_model::Source {
+        name: "shop.c4".into(),
+        text: include_str!("../../../examples/shop.c4").into(),
+    }])
+    .model;
+    let d = crate::layout(&model.compute_view("index").unwrap(), &model.colors);
+    let owner = d.edges.iter().find(|e| e.id == "customer->shop").unwrap();
+    let [l, t, r, b] = owner.label_bounds().unwrap();
+    let near = |gap: f64| crate::graph::stroke::path_hits(&owner.path, [l - gap, t - gap, r + gap, b + gap]);
+    assert!(!near(3.0) && near(11.0));
 }

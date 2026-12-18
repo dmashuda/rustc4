@@ -382,6 +382,10 @@ button {
   filter: brightness(1.08);
 }
 
+.world .edge-label .caption {
+  fill: var(--panel);
+}
+
 .world .edge:hover > path:not(.hit) {
   stroke-width: 2.6;
 }

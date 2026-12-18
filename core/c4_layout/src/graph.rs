@@ -297,7 +297,7 @@ pub(crate) fn layouts(
         graph.across(edges);
         graph.spans();
         graph.fill_in(edges);
-        graph.order();
+        graph.order(ranks.is_empty());
         position(graph)
     };
     let route = move |graph: &Graph, bands: &[Interval], limit: f64| {
@@ -856,7 +856,7 @@ impl Graph {
     }
 
     /// Puts each row in the order that crosses fewest lines.
-    fn order(&mut self) {
+    fn order(&mut self, automatic_ranks: bool) {
         let n = self.nodes.len();
         let (up, down) = self.neighbours();
         // Start with groups together, in the order things were written.
@@ -870,57 +870,80 @@ impl Graph {
         let mut value = vec![0.0; n];
         let mut best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
 
-        // Averages can leave a fan straddling a separate branch.
-        // Halfway through, try one down/up pass using the leftmost neighbour
-        // instead, then relax again. Only a strict improvement survives.
-        // Same-row links use temporary detours that may disappear when
-        // routed, so their crossing count is a poor guide for this pass.
-        const RESTART: usize = 12;
-        let mut stable = 0;
+        // Averages can split a fan. Restart from the best order with
+        // leftmost neighbours, then look through label rows to separate
+        // long links from boxes. Temporary same-row detours make these
+        // estimates unreliable, so only retry between-row graphs.
         let between_rows = self.edges.iter().all(|e| !matches!(e.chain, Chain::Along(_)));
-        for sweep in 0..2 * RESTART {
-            if best.0 == 0 {
+        enum Order {
+            Average,
+            Leftmost,
+            ThroughLabels,
+        }
+        for pass in [Order::Average, Order::Leftmost, Order::ThroughLabels] {
+            if best.0 == 0 || (!automatic_ranks && matches!(pass, Order::ThroughLabels)) {
                 break;
             }
-            if between_rows && sweep == RESTART {
-                stable = 0;
-                // Give the incumbent the same local swaps it gets at the end.
+            let retry = !matches!(pass, Order::Average);
+            if retry {
+                if !between_rows {
+                    break;
+                }
                 self.ranks = best.1;
                 number(&self.ranks, &mut pos);
                 self.swap_neighbours(&up, &down, &mut pos);
                 best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
             }
-            // With settled group keys, two unchanged sweeps would repeat
-            // forever. Skip to the restart if there is one.
-            if stable == 2 {
-                continue;
-            }
-            let mut changed = false;
-            let downward = sweep % 2 == 0;
-            let try_leftmost = between_rows && (RESTART..RESTART + 2).contains(&sweep);
-            let neighbours = if downward { &up } else { &down };
-            for step in 1..self.ranks.len() {
-                let r = if downward { step } else { self.ranks.len() - 1 - step };
-                for &node in &self.ranks[r] {
-                    let adjacent = &neighbours[node];
-                    value[node] = if try_leftmost && adjacent.lines.len() > 1 && adjacent.anchors.is_empty() {
-                        adjacent.lines.iter().map(|&n| pos[n]).fold(f64::INFINITY, f64::min)
-                    } else {
-                        adjacent.average(&pos, pos[node])
+            let mut stable = 0;
+            for sweep in 0..12 {
+                if stable == 2 || best.0 == 0 {
+                    break;
+                }
+                let mut changed = false;
+                let downward = sweep % 2 == 0;
+                let restart = retry && sweep < 2;
+                let neighbours = if downward { &up } else { &down };
+                for step in 1..self.ranks.len() {
+                    let r = if downward { step } else { self.ranks.len() - 1 - step };
+                    let row = &self.ranks[r];
+                    let previous = &self.ranks[if downward { r - 1 } else { r + 1 }];
+                    // Compare positions from the same row. A label's place
+                    // alone says little about where its line is going.
+                    let virtual_row = |row: &[usize]| {
+                        row.iter().all(|&i| matches!(self.nodes[i].kind, Kind::Label | Kind::Dummy))
                     };
+                    let through = restart
+                        && matches!(pass, Order::ThroughLabels)
+                        && !virtual_row(row)
+                        && virtual_row(previous);
+                    if through {
+                        for &n in previous {
+                            value[n] = neighbours[n].average(&pos, pos[n]);
+                        }
+                    }
+                    for &node in row {
+                        let adjacent = &neighbours[node];
+                        value[node] = if through {
+                            adjacent.average(&value, pos[node])
+                        } else if restart && adjacent.lines.len() > 1 && adjacent.anchors.is_empty() {
+                            adjacent.lines.iter().map(|&n| pos[n]).fold(f64::INFINITY, f64::min)
+                        } else {
+                            adjacent.average(&pos, pos[node])
+                        };
+                    }
+                    let sorted = self.arrange(row, &value);
+                    changed |= sorted != *row;
+                    self.ranks[r] = sorted;
+                    for (i, &node) in self.ranks[r].iter().enumerate() {
+                        pos[node] = i as f64;
+                    }
                 }
-                let row = self.arrange(&self.ranks[r], &value);
-                changed |= row != self.ranks[r];
-                self.ranks[r] = row;
-                for (i, &node) in self.ranks[r].iter().enumerate() {
-                    pos[node] = i as f64;
+                self.rekey(&pos);
+                stable = if changed || restart || sweep == 0 { 0 } else { stable + 1 };
+                let count = self.crossings(&down, &pos, &mut left);
+                if count < best.0 {
+                    best = (count, self.ranks.clone());
                 }
-            }
-            self.rekey(&pos);
-            stable = if changed || try_leftmost || sweep == 0 { 0 } else { stable + 1 };
-            let count = self.crossings(&down, &pos, &mut left);
-            if count < best.0 {
-                best = (count, self.ranks.clone());
             }
         }
 
