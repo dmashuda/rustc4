@@ -263,10 +263,12 @@ struct Graph {
     last: Option<(usize, bool)>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum Retry {
     Align,
     Compact,
     Local,
+    Columns,
 }
 
 /// Place the usual order first. Only route an alternative on demand.
@@ -285,7 +287,12 @@ pub(crate) fn layouts(
     // Explicit row constraints take precedence over automatic packing.
     let automatic =
         ranks.is_empty() && edges.len() <= quality::MAX_EDGES && g.clusters[ROOT].children.len() >= 2;
-    let (mut compact, mut multiple) = if automatic { g.compact() } else { (None, None) };
+    let (mut compact, mut multiple, mut columns) = if automatic {
+        let (pair, all) = g.compact();
+        (pair, all, g.columns())
+    } else {
+        (None, None, None)
+    };
     let position = |graph: &mut Graph| {
         graph.place_x();
         graph.place_y(None)
@@ -327,21 +334,23 @@ pub(crate) fn layouts(
     let mut bands = prepare(&mut g);
     let first = route(&g, &bands, f64::INFINITY).unwrap();
     (first, move |retry, limit| {
-        match retry {
-            Retry::Align if g.align_branches() => bands = position(&mut g),
-            Retry::Compact => {
-                g = compact.take()?;
-                bands = prepare(&mut g);
+        let alternative = match retry {
+            Retry::Align if g.align_branches() => {
+                bands = position(&mut g);
+                None
             }
-            Retry::Local if automatic => {
-                // Reuse the last placement unless several containers can move together.
-                if let Some(other) = multiple.take() {
-                    g = other;
-                    bands = prepare(&mut g);
-                }
-                bands = g.place_y(Some(&bands));
-            }
+            Retry::Compact => Some(compact.take()?),
+            // Local can reuse the previous placement when only one group moved.
+            Retry::Local if automatic => multiple.take(),
+            Retry::Columns => Some(columns.take()?),
             _ => return None,
+        };
+        if let Some(other) = alternative {
+            g = other;
+            bands = prepare(&mut g);
+        }
+        if matches!(retry, Retry::Local | Retry::Columns) {
+            bands = g.place_y(Some(&bands));
         }
         route(&g, &bands, limit)
     })

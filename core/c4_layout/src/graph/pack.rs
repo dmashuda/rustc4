@@ -1,4 +1,4 @@
-//! An alternative ranking for parallel containers, before adding placeholders.
+//! Alternative rankings for parallel containers, before adding placeholders.
 use super::{Graph, Kind, ROOT};
 
 impl Graph {
@@ -61,6 +61,48 @@ impl Graph {
         let top = g.nodes.iter().map(|n| n.rank).min()?;
         for n in &mut g.nodes {
             n.rank -= top;
+        }
+        Some(g)
+    }
+
+    /// A service connected to a distant neighbour can stretch an otherwise
+    /// independent group across many rows. Try ranking its members together.
+    /// Keep pipelines intact and leave nested borders and anchors alone.
+    pub(super) fn columns(&self) -> Option<Self> {
+        if self.clusters.len() != self.clusters[ROOT].children.len() + 1
+            || self.nodes.iter().any(|n| n.kind != Kind::Real)
+        {
+            return None;
+        }
+        let mut independent = vec![true; self.clusters.len()];
+        independent[ROOT] = false;
+        for edge in &self.edges {
+            let c = self.nodes[edge.from].cluster;
+            if c == self.nodes[edge.to].cluster {
+                independent[c] = false;
+            }
+        }
+        let mut first = vec![None; self.clusters.len()];
+        let mut set = self.set.clone();
+        let mut changed = false;
+        for (i, n) in self.nodes.iter().enumerate() {
+            if independent[n.cluster] {
+                set[i] = *first[n.cluster].get_or_insert(i);
+                changed |= self.nodes[set[i]].rank != n.rank;
+            }
+        }
+        if !changed {
+            return None;
+        }
+        let mut g = self.clone();
+        g.set = set;
+        // Joining rows may close a cycle through another container.
+        g.break_cycles();
+        g.rank();
+        // Start each group beside its earliest upstream neighbour.
+        for e in &g.edges {
+            let target = &mut g.clusters[g.nodes[e.to].cluster];
+            target.key = target.key.min(g.nodes[e.from].cluster as f64);
         }
         Some(g)
     }

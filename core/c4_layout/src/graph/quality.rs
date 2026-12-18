@@ -102,26 +102,38 @@ pub(crate) fn choose(
         return best;
     }
     let mut current = Routes::measure(&best);
-    // Both packing attempts share a single crossing allowance.
+    // All packing attempts share a single crossing allowance.
     let limit_crossings = current.crossings + 1;
-    for kind in [Retry::Align, Retry::Compact, Retry::Local] {
-        let packing = !matches!(kind, Retry::Align);
-        if !packing && current.crossings == 0 {
+    for kind in [Retry::Align, Retry::Compact, Retry::Local, Retry::Columns] {
+        if matches!(kind, Retry::Align) && current.crossings == 0 {
             continue;
         }
         let area = best.width * best.height;
-        // Canvas dimensions are rounded up to whole pixels. Skip routing
-        // when the boxes alone already rule out a smaller canvas.
-        let limit = if packing { area - 1.0 } else { area };
+        // A narrower, taller arrangement can fit a smaller diagonal. Its
+        // area is at most half the squared diagonal, attained by a square.
+        let diagonal = |d: &Diagram| d.width * d.width + d.height * d.height;
+        let limit = match kind {
+            Retry::Align => area,
+            Retry::Columns if current.crossings > 0 => diagonal(&best) / 2.0,
+            _ => area - 1.0,
+        };
         let Some(next) = retry(kind, limit) else { continue };
         let new_area = next.width * next.height;
-        if new_area > limit {
+        if new_area > limit || (new_area > area && diagonal(&next) >= diagonal(&best)) {
             continue;
         }
         let candidate = Routes::measure(&next);
-        if candidate.crossings <= limit_crossings
-            && (packing || candidate.crossings < current.crossings)
+        let crossings_ok = match kind {
+            Retry::Align => candidate.crossings < current.crossings,
+            Retry::Columns => {
+                candidate.crossings < current.crossings
+                    || (new_area < area && candidate.crossings == current.crossings)
+            }
+            _ => candidate.crossings <= limit_crossings,
+        };
+        if crossings_ok
             && candidate.improves(&current)
+            && (!matches!(kind, Retry::Columns) || !super::labels::obscured(&next))
             && super::labels::crowding(&next) <= super::labels::crowding(&best)
         {
             best = next;
