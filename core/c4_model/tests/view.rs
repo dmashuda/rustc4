@@ -992,6 +992,7 @@ views {
     exclude prod.eu
     include prod.eu.*, prod.backup
   }
+  deployment view tagged { include zone2.* where tag is #live }
   deployment view picked {
     include prod.** where tag is #live or kind is zone
     exclude zone1
@@ -1074,13 +1075,97 @@ fn a_deployment_view_shows_nodes_and_instances() {
         ["prod", "prod.eu", "prod.eu.zone1", "prod.eu.zone1.ui", "prod.backup", "prod.backup.db"]
     );
 
-    // `where` asks an instance for its element's kind, and both their tags.
-    let (nodes, _) = deployment_shows(&ws, "picked");
-    assert_eq!(nodes, ["prod.eu", "prod.eu.zone2", "prod.eu.zone2.ui"]);
+    // A direct child selection keeps a matching instance even on its own.
+    assert_eq!(deployment_shows(&ws, "tagged").0, ["prod.eu.zone2.ui"]);
+    // No connected pair survives the recursive selector's filter.
+    assert!(deployment_shows(&ws, "picked").0.is_empty());
 
     // The other views know nothing of it, nor it of them.
     assert_eq!(ws.model.generated_views.len(), 2);
     assert_eq!(ws.model.compute_view("cloud").unwrap().kind, crate::ViewKind::Element);
+}
+
+#[test]
+fn playground_production_keeps_connected_branches_and_explicit_selections() {
+    // Production topology without the styling. The operator is not deployed,
+    // so the monitoring instance has no connection in this environment.
+    let text = "specification { element service; deploymentNode host }
+    model {
+        gateway = service; orders = service; cart = service; pay = service
+        inventory = service; shipping = service; alerts = service
+        orderDb = service; payDb = service; stockDb = service
+        cache = service; broker = service; monitoring = service; operator = service
+        gateway -> orders; gateway -> cart; gateway -> pay
+        orders -> orderDb; orders -> pay; orders -> inventory; orders -> broker 'publish'
+        cart -> cache; pay -> payDb; pay -> broker
+        inventory -> stockDb; inventory -> broker
+        broker -> shipping; broker -> alerts; broker -> orders 'consume'
+        operator -> monitoring
+    }
+    deployment {
+        host prod {
+            host region {
+                host cluster {
+                    host edge { instanceOf gateway }
+                    host replicas { primary = instanceOf orders; replica = instanceOf orders }
+                    host carts { instanceOf cart }
+                    host payments { instanceOf pay }
+                    host fulfilment { instanceOf inventory; instanceOf shipping }
+                    host notifications { instanceOf alerts }
+                }
+                host databases { instanceOf orderDb; instanceOf payDb; instanceOf stockDb }
+                host redis { instanceOf cache }
+                host queue { instanceOf broker }
+                host grafana { instanceOf monitoring }
+                cluster -> databases
+            }
+        }
+    }
+    views {
+        deployment view production { include prod.** }
+        deployment view parents { include prod.**; includeAncestors true }
+        deployment view named { include prod.region.grafana.monitoring, prod.** }
+        deployment view later { include prod.**, prod.region.grafana.monitoring }
+    }";
+    let ws = load(&[Source { name: "production.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let (nodes, links) = deployment_shows(&ws, "production");
+    assert_eq!((nodes.len(), links.len()), (23, 22));
+    assert!(nodes.iter().all(|id| id.starts_with("prod.region.") && !id.contains("grafana")));
+    assert!(nodes.iter().any(|id| id == "prod.region.queue"));
+    let (parents, edges) = deployment_shows(&ws, "parents");
+    assert_eq!(parents[..2], ["prod", "prod.region"]);
+    assert_eq!(parents[2..], nodes);
+    assert_eq!(edges, links);
+    let named = deployment_shows(&ws, "named");
+    assert_eq!(named, deployment_shows(&ws, "later"));
+    assert_eq!(named.0.len(), 24);
+    assert!(named.0.iter().any(|id| id == "prod.region.grafana.monitoring"));
+    assert_eq!(named.1, links);
+}
+
+#[test]
+fn reciprocal_deployment_links_share_an_arrow_only_for_the_same_label() {
+    let text = "specification { deploymentNode host }
+    deployment {
+        host prod {
+            host eu; host us; host backup
+            us -> eu 'replicates'
+            eu -> us 'replicates'
+            eu -> backup 'writes'
+            backup -> eu 'confirms'
+        }
+    }
+    views { deployment view sync { include prod.** } }";
+    let ws = load(&[Source { name: "sync.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("sync").unwrap();
+    assert_eq!(view.edges.len(), 3);
+    let edge = &view.edges[0];
+    assert_eq!(edge.id, "prod.eu->prod.us");
+    assert_eq!(edge.relations.len(), 2);
+    assert_eq!((edge.style.head, edge.style.tail), (Arrow::Normal, Arrow::Normal));
+    assert!(view.edges[1..].iter().all(|e| e.style.tail == Arrow::None));
 }
 
 #[test]
@@ -1802,4 +1887,28 @@ fn shorthand_discovers_neighbours_only_on_an_empty_view() {
     check("both", &["a", "b"], &["a->b"]);
     check("singlePass", &["a", "b"], &["a->b"]);
     check("explicit", &["a", "b", "c"], &["a->b", "b->c"]);
+}
+
+#[test]
+fn explicit_disconnected_host_keeps_its_sibling_zone_in_either_order() {
+    let text = "specification { deploymentNode host; element service }
+        model { mon = service }
+        deployment { host prod {
+            host eu { host api; host db; api -> db }
+            host obs { host m { instanceOf mon } }
+        } }
+        views {
+            deployment view first { include prod.obs.m; include prod.** }
+            deployment view last { include prod.**; include prod.obs.m }
+        }";
+    let ws = load(&[Source { name: "zones.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    for id in ["first", "last"] {
+        let view = ws.model.compute_view(id).unwrap();
+        assert_eq!(
+            deployment_shows(&ws, id).0,
+            ["prod.eu", "prod.eu.api", "prod.eu.db", "prod.obs", "prod.obs.m"]
+        );
+        assert_eq!(view.nodes.last().unwrap().parent.as_deref(), Some("prod.obs"));
+    }
 }

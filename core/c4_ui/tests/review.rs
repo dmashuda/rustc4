@@ -490,3 +490,28 @@ fn what_was_not_kept_is_said_until_it_is_dismissed() {
     let mut plain = C4Ui::new(vec![Source { name: "m.c4".into(), text: MODEL.into() }], false);
     assert!(plain.not_kept(&lost, "Why").notice.is_none());
 }
+
+#[test]
+fn a_reverse_thread_stays_on_the_shared_deployment_arrow() {
+    let text = "specification { deploymentNode host }
+        deployment { host a; host b; a -> b 'sync'; b -> a 'sync' }
+        views { deployment view sync { include * } }";
+    let mut ui = C4Ui::new(vec![Source { name: "sync.c4".into(), text: text.into() }], false);
+    ui.set_review("");
+    ui.tap("view.sync");
+    ui.tap("edge.a->b");
+    ui.say("comment", "Check the reverse link");
+    let mut saved = review(&ui).clone();
+    saved.threads[0].on = Subject::Edge("b->a".into());
+    let screen = ui.set_review(&saved.write());
+    assert_eq!(screen.pins[0].id, "edge.a->b");
+    let screen = ui.tap("thread.1");
+    assert_eq!(threads(screen.details.as_ref().unwrap()).len(), 1);
+    assert_eq!(review(&ui).threads[0].on, saved.threads[0].on);
+
+    let before = text.replace("b -> a 'sync'", "b -> a 'ack'");
+    let screen = ui.set_baseline(vec![Source { name: "sync.c4".into(), text: before }]);
+    assert_eq!(screen.pins[0].id, "edge.b->a");
+    let screen = ui.tap("thread.1");
+    assert_eq!(threads(screen.details.as_ref().unwrap()).len(), 1);
+}

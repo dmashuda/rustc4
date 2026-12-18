@@ -18,7 +18,7 @@
 //! Nothing here knows what a diagram looks like; of the model it asks only
 //! whether a view still shows what a thread is on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use c4_model::{ComputedView, Model, Source};
 use serde::{Deserialize, Serialize};
@@ -472,13 +472,30 @@ impl Review {
     /// is gone, or the box or line was renamed or removed. They are kept,
     /// and have nowhere on a diagram to be.
     pub fn unattached(&self, model: &Model) -> BTreeSet<u32> {
-        let mut out = BTreeSet::new();
+        let anchors = self.anchors(model);
+        self.threads.iter().map(|t| t.id).filter(|id| !anchors.contains_key(id)).collect()
+    }
+
+    /// Where each attached thread appears on the current diagrams.
+    /// The stored subject retains its direction if a shared arrow splits.
+    pub fn anchors(&self, model: &Model) -> BTreeMap<u32, Subject> {
+        let mut out = BTreeMap::new();
         let views: BTreeSet<&str> = self.threads.iter().map(|t| t.view.as_str()).collect();
         for id in views {
-            let view = model.compute_view(id);
+            let Some(view) = model.compute_view(id) else { continue };
             for thread in self.threads.iter().filter(|t| t.view == id) {
-                if view.as_ref().and_then(|view| called(view, &thread.on)).is_none() {
-                    out.insert(thread.id);
+                match &thread.on {
+                    Subject::Edge(id) => {
+                        if let Some(edge) =
+                            view.edges.iter().find(|e| e.directions().iter().any(|d| d.id == *id))
+                        {
+                            out.insert(thread.id, Subject::Edge(edge.id.clone()));
+                        }
+                    }
+                    on if called(&view, on).is_some() => {
+                        out.insert(thread.id, on.clone());
+                    }
+                    _ => {}
                 }
             }
         }
@@ -496,7 +513,7 @@ pub fn called(view: &ComputedView, on: &Subject) -> Option<String> {
         Subject::View => Some(view.named()),
         Subject::Node(node) => title(node).map(str::to_string),
         Subject::Edge(edge) => {
-            let edge = view.edges.iter().find(|e| e.id == *edge)?;
+            let edge = view.edges.iter().flat_map(|e| e.directions()).find(|e| e.id == *edge)?;
             Some(format!("{} → {}", title(&edge.source)?, title(&edge.target)?))
         }
     }

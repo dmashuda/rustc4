@@ -869,7 +869,10 @@ impl C4Ui {
         // What is showing is of the deployment model in a deployment
         // view, of the elements in any other.
         let model = whole.tree_of(&self.view);
-        let view = whole.compute_view(&self.view)?;
+        let view = match self.compared() {
+            Some(comparison) => comparison.view,
+            None => whole.compute_view(&self.view)?,
+        };
         let edge = view.edges.iter().find(|e| e.id == id)?;
         let (source, target) = (model.element(&edge.source)?, model.element(&edge.target)?);
         let rows = edge
