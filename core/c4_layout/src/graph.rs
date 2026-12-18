@@ -356,6 +356,13 @@ pub(crate) fn layouts(
     })
 }
 
+enum Order {
+    Average,
+    Leftmost,
+    ThroughLabels,
+    Fan,
+}
+
 /// Connections to one adjacent row. Anchor constraints pull on a node
 /// during a sweep, but only drawn lines count towards crossings.
 #[derive(Clone, Default)]
@@ -868,6 +875,29 @@ impl Graph {
         (up, down)
     }
 
+    fn order_fans(&mut self, down: &[Neighbours], crossings: usize) -> bool {
+        // A global restart can disturb the order of sibling containers.
+        if crossings < 2
+            || self.clusters.len() > 2
+            || self.edges.len() > quality::MAX_EDGES
+            || !self.edges.iter().any(|e| e.placeholders().len() > 1 && down[e.from].lines.len() > 1)
+        {
+            return false;
+        }
+        // Restart with the widest downstream fans first. Sort the
+        // entire approach with its target, including label rows.
+        let mut fan: Vec<_> = down.iter().map(|n| n.lines.len()).collect();
+        for edge in &self.edges {
+            for &m in edge.placeholders() {
+                fan[m] = fan[edge.to];
+            }
+        }
+        for row in &mut self.ranks {
+            row.sort_by_key(|&i| std::cmp::Reverse((fan[i], i)));
+        }
+        true
+    }
+
     /// Puts each row in the order that crosses fewest lines.
     fn order(&mut self, automatic_ranks: bool) {
         let n = self.nodes.len();
@@ -888,24 +918,27 @@ impl Graph {
         // long links from boxes. Temporary same-row detours make these
         // estimates unreliable, so only retry between-row graphs.
         let between_rows = self.edges.iter().all(|e| !matches!(e.chain, Chain::Along(_)));
-        enum Order {
-            Average,
-            Leftmost,
-            ThroughLabels,
-        }
-        for pass in [Order::Average, Order::Leftmost, Order::ThroughLabels] {
-            if best.0 == 0 || (!automatic_ranks && matches!(pass, Order::ThroughLabels)) {
+        for pass in [Order::Average, Order::Leftmost, Order::ThroughLabels, Order::Fan] {
+            if best.0 == 0 {
                 break;
             }
-            let retry = !matches!(pass, Order::Average);
-            if retry {
-                if !between_rows {
-                    break;
+            let retry = matches!(pass, Order::Leftmost | Order::ThroughLabels);
+            match pass {
+                Order::Average => {}
+                _ if !between_rows => break,
+                Order::ThroughLabels | Order::Fan if !automatic_ranks => break,
+                Order::Fan => {
+                    if !self.order_fans(&down, best.0) {
+                        break;
+                    }
+                    number(&self.ranks, &mut pos);
                 }
-                self.ranks = best.1;
-                number(&self.ranks, &mut pos);
-                self.swap_neighbours(&up, &down, &mut pos);
-                best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
+                _ => {
+                    self.ranks = best.1;
+                    number(&self.ranks, &mut pos);
+                    self.swap_neighbours(&up, &down, &mut pos);
+                    best = (self.crossings(&down, &pos, &mut left), self.ranks.clone());
+                }
             }
             let mut stable = 0;
             // Same-row links use the full averaging budget without restarting.

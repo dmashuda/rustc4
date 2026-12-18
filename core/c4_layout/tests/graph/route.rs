@@ -688,3 +688,31 @@ fn a_clipped_caption_uses_the_visible_gap_or_one_clear_turn() {
         }
     }
 }
+
+#[test]
+fn a_long_route_can_take_an_earlier_bend_without_cutting_through_a_box() {
+    let (mut g, _) = Graph::build(&[], &[], Direction::TopBottom, None, None);
+    let a = g.add(Kind::Real, 0, 50., 50., 60.);
+    let b = g.add(Kind::Real, 0, 50., 50., 60.);
+    g.nodes[b].x = 200.;
+    g.nodes[b].y = 300.;
+    let obstacle = g.add(Kind::Real, 0, 10., 10., 20.);
+    g.nodes[obstacle].x = 100.;
+    g.nodes[obstacle].y = 150.;
+    let d = Draft {
+        a,
+        b,
+        input: 0,
+        flat: false,
+        reversed: false,
+        pts: vec![(0., 30.), (0., 44.), (55., 178.), (60., 230.), (200., 256.), (200., 270.)],
+        kept: vec![0, 1, 4, 5],
+        words: None,
+    };
+    let mut router = Router::new(&g, vec![], vec![d.pts.clone()], vec![0.; 3], vec![(0, 1)]);
+    let route = router.straighten(0, &d, None);
+    assert_eq!(route, [d.pts[0], d.pts[1], d.pts[2], d.pts[4], d.pts[5]]);
+    // A crossing on the shortcut makes the farther corner preferable.
+    router.lines.push(vec![(105., 190.), (105., 220.)]);
+    assert!(router.straighten(0, &d, None).contains(&d.pts[3]));
+}

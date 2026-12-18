@@ -607,3 +607,50 @@ fn banking_services_can_exchange_events_across_two_columns() {
     assert_eq!(d.edges.len(), 4);
     assert!(d.edges.iter().any(|e| e.source == "apps.accounts" && e.target == "bus.events"));
 }
+
+#[test]
+fn boutique_checkout_and_cart_keep_their_fans_together() {
+    let text = "specification { element service }
+    model {
+        user = service
+        shop = service {
+            mail = service
+            checkout = service
+            cart = service
+            log = service
+            pay = service
+            ship = service
+            catalog = service
+            web = service
+            db = service
+        }
+        user -> shop.web 'Visit'
+        shop.checkout -> shop.pay 'Pay'
+        shop.checkout -> shop.ship 'Ship'
+        shop.checkout -> shop.mail 'Confirm'
+        shop.checkout -> shop.log 'Record'
+        shop.cart -> shop.catalog 'Browse'
+        shop.cart -> shop.log 'Record'
+        shop.pay -> shop.db 'Update'
+        shop.ship -> shop.db 'Save'
+        shop.catalog -> shop.db 'Read'
+        shop.web -> shop.cart 'Add'
+        shop.web -> shop.catalog 'Search'
+        shop.web -> shop.pay 'Rates'
+        shop.web -> shop.checkout 'Order'
+        shop.web -> shop.ship 'Quote'
+    }
+    views { view index { include *, shop.*; autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "store.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let v = ws.model.compute_view("index").unwrap();
+    let d = crate::layout(&v, &ws.model.colors);
+    check_clearance(&d);
+    let lines: Vec<_> = d.edges.iter().map(samples).collect();
+    let pairs: usize = lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| lines[..i].iter().filter(|other| crossing(l, other)).count())
+        .sum();
+    assert!(pairs <= 1, "{pairs} crossing pairs");
+}
