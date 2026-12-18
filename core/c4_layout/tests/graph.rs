@@ -1251,3 +1251,31 @@ fn banking_infrastructure_pairs_workers_inside_nested_boundaries() {
     let (_, mut retry) = layouts(&nodes, &pipeline, Direction::TopBottom, None, None, &[]);
     assert!(retry(Retry::Balance, f64::INFINITY).is_none());
 }
+
+#[test]
+fn balanced_rows_keep_linked_pairs_in_reading_order() {
+    let mut nodes = vec![container(None, 120., 90.)];
+    nodes.extend(boxes(5));
+    for n in &mut nodes[1..5] {
+        n.parent = Some(0);
+    }
+    let pipeline = [line(1, 2), line(1, 3), line(1, 4), line(2, 3), line(3, 4), line(4, 5)];
+    let detour = [line(1, 2), line(1, 4), line(2, 5), line(5, 3), line(3, 4)];
+    for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
+        for (edges, pairs) in [(&pipeline[..], [(1, 2), (3, 4)]), (&detour[..], [(1, 2), (2, 5)])] {
+            let (_, mut retry) = layouts(&nodes, edges, dir, None, None, &[]);
+            let packed = retry(Retry::Balance, f64::INFINITY).unwrap();
+            for (a, b) in pairs {
+                let (a, b) = (packed.nodes[a], packed.nodes[b]);
+                if dir.is_horizontal() {
+                    assert_eq!(a.x, b.x);
+                    assert!(a.y < b.y);
+                } else {
+                    assert_eq!(a.y, b.y);
+                    assert!(a.x < b.x);
+                }
+            }
+            assert!(!overlap(&packed.nodes[0], &packed.nodes[5]));
+        }
+    }
+}

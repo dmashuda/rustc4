@@ -667,7 +667,7 @@ fn boutique_checkout_and_cart_keep_their_fans_together() {
 }
 
 #[test]
-fn banking_observability_uses_two_rows_with_the_application_outside() {
+fn banking_observability_keeps_the_application_outside_and_reads_forward() {
     let text = "specification { element service }
     model {
         app = service
@@ -694,6 +694,8 @@ fn banking_observability_uses_two_rows_with_the_application_outside() {
     let app = node("app");
     assert!(app.x + app.width <= group.x || group.x + group.width <= app.x);
     assert_eq!(node("monitoring.dashboard").y, node("monitoring.metrics").y);
-    assert_eq!(node("monitoring.collector").y, node("monitoring.traces").y);
-    assert!(node("monitoring.metrics").y < node("monitoring.traces").y);
+    assert!(node("monitoring.dashboard").x < node("monitoring.metrics").x);
+    assert!(node("monitoring.metrics").x < app.x);
+    assert!(node("monitoring.metrics").y < node("monitoring.collector").y);
+    assert!(node("monitoring.collector").y < node("monitoring.traces").y);
 }

@@ -295,7 +295,7 @@ pub(crate) fn layouts(
         graph.place_x();
         graph.place_y(None)
     };
-    let prepare = move |graph: &mut Graph| {
+    let prepare = move |graph: &mut Graph, balance: bool| {
         if nodes.is_empty() {
             return Vec::new();
         }
@@ -307,6 +307,9 @@ pub(crate) fn layouts(
             graph.rank_sep = NODE_SEP;
         }
         graph.order(ranks.is_empty());
+        if balance {
+            graph.order_pairs();
+        }
         position(graph)
     };
     let route = move |graph: &Graph, bands: &[Interval], limit: f64| {
@@ -329,7 +332,7 @@ pub(crate) fn layouts(
         }
         Some(graph.output(edges.len(), &inputs, bands))
     };
-    let mut bands = prepare(&mut g);
+    let mut bands = prepare(&mut g, false);
     let first = route(&g, &bands, f64::INFINITY).unwrap();
     (first, move |retry, limit| {
         let alternative = match retry {
@@ -346,7 +349,7 @@ pub(crate) fn layouts(
         };
         if let Some(other) = alternative {
             g = other;
-            bands = prepare(&mut g);
+            bands = prepare(&mut g, matches!(retry, Retry::Balance));
         }
         if matches!(retry, Retry::Local | Retry::Columns) {
             bands = g.place_y(Some(&bands));
