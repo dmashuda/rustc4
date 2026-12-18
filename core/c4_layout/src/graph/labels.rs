@@ -17,6 +17,10 @@ fn near(edge: &Edge, r: Bounds, gap: f64) -> bool {
     path_hits(&edge.path, [b.left, b.top, b.right, b.bottom])
 }
 
+pub(super) fn obscured(d: &Diagram) -> bool {
+    d.edges.iter().filter_map(ink).any(|r| d.edges.iter().any(|e| near(e, r, 0.0)))
+}
+
 pub(super) fn crowding(d: &Diagram) -> usize {
     d.edges
         .iter()

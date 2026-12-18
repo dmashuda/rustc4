@@ -447,7 +447,7 @@ fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
 }
 
 #[test]
-fn retry_alignment_only_for_crossings_and_packing_only_for_space() {
+fn retries_trade_space_for_fewer_crossings_only_on_a_shorter_diagonal() {
     use crate::graph::quality::choose;
     let source = include_str!("../../../examples/shop.c4");
     let model = c4_model::load(&[c4_model::Source { name: "shop.c4".into(), text: source.into() }]).model;
@@ -472,6 +472,14 @@ fn retry_alignment_only_for_crossings_and_packing_only_for_space() {
     assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), clear);
     clear.width += 1.0;
     assert_eq!(choose(crossed.clone(), |_, _| Some(clear.clone())), crossed);
+
+    // Like the banking overview, a taller arrangement can be easier to fit.
+    (crossed.width, crossed.height) = (200., 100.);
+    (clear.width, clear.height) = (180., 120.);
+    let columns = |kind, _| matches!(kind, crate::graph::Retry::Columns).then(|| clear.clone());
+    assert_eq!(choose(crossed.clone(), columns), clear);
+    crossed.edges.clone_from(&clear.edges);
+    assert_eq!(choose(crossed.clone(), columns), crossed);
 }
 
 #[test]
@@ -574,4 +582,28 @@ fn a_tight_caption_clears_its_diagonal_without_losing_the_line() {
     let [l, t, r, b] = owner.label_bounds().unwrap();
     let near = |gap: f64| crate::graph::stroke::path_hits(&owner.path, [l - gap, t - gap, r + gap, b + gap]);
     assert!(!near(3.0) && near(11.0));
+}
+
+#[test]
+fn banking_services_can_exchange_events_across_two_columns() {
+    let text = "specification { element service }
+    model {
+        bus = service { requests = service; events = service }
+        apps = service { accounts = service; alerts = service }
+        bus.requests -> apps.accounts
+        apps.accounts -> bus.events
+        bus.events -> apps.alerts
+        bus.requests -> apps.alerts
+    }
+    views { view index { include *, bus.**, apps.**; autoLayout LeftRight } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "services.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    let d = crate::layout(&view, &ws.model.colors);
+    check_clearance(&d);
+    let x = |id: &str| d.nodes.iter().find(|n| n.id == id).unwrap().x;
+    assert_eq!(x("bus.requests"), x("bus.events"));
+    assert_eq!(x("apps.accounts"), x("apps.alerts"));
+    assert_eq!(d.edges.len(), 4);
+    assert!(d.edges.iter().any(|e| e.source == "apps.accounts" && e.target == "bus.events"));
 }

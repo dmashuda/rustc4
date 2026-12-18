@@ -1063,6 +1063,7 @@ fn empty_layout_has_only_the_margins_and_no_retry() {
     assert!(retry(Retry::Align, f64::INFINITY).is_none());
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
     assert!(retry(Retry::Local, f64::INFINITY).is_none());
+    assert!(retry(Retry::Columns, f64::INFINITY).is_none());
 }
 
 #[test]
@@ -1091,6 +1092,7 @@ fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
     assert_eq!(fixed.nodes[4].x, fixed.nodes[6].x);
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
     assert!(retry(Retry::Local, f64::INFINITY).is_none());
+    assert!(retry(Retry::Columns, f64::INFINITY).is_none());
 }
 
 #[test]
@@ -1165,4 +1167,39 @@ fn parallel_targets_can_move_together() {
         assert_eq!(local.nodes[3].y, local.nodes[i].y);
         assert!(local.nodes[i].y < local.nodes[i + 1].y);
     }
+}
+
+#[test]
+fn banking_platform_packs_independent_services_beside_the_audit_pipeline() {
+    let mut nodes: Vec<_> = (0..5).map(|_| container(None, 120., 90.)).collect();
+    nodes.extend(boxes(13));
+    for (node, parent) in nodes[5..].iter_mut().zip([0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4]) {
+        node.parent = Some(parent);
+    }
+    let edges = [(10, 12), (6, 5), (5, 7), (6, 7), (6, 14), (14, 15), (15, 16), (16, 17), (10, 16)]
+        .map(|(a, b)| line(a, b));
+    let (first, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[]);
+    let packed = retry(Retry::Columns, f64::INFINITY).unwrap();
+    assert!(packed.nodes[1].w < first.nodes[1].w);
+    assert_eq!(packed.nodes[7].x, packed.nodes[8].x);
+    assert_eq!(packed.nodes[11].x, packed.nodes[12].x);
+    assert!(packed.nodes[14..].windows(2).all(|w| w[0].x < w[1].x));
+    for (i, n) in nodes.iter().enumerate().skip(5) {
+        assert!(inside(&packed.nodes[i], &packed.nodes[n.parent.unwrap()]));
+    }
+}
+
+#[test]
+fn joining_a_pipeline_input_and_output_keeps_the_pipeline_forward() {
+    let mut nodes = vec![container(None, 120., 90.), container(None, 120., 90.)];
+    nodes.extend(boxes(4));
+    for (node, parent) in nodes[2..].iter_mut().zip([0, 0, 1, 1]) {
+        node.parent = Some(parent);
+    }
+    // The pipeline's last step is declared first. Joining 4 and 5 closes
+    // a loop in which the depth-first walk reaches the internal edge last.
+    let edges = [line(5, 3), line(3, 2), line(2, 4)];
+    let (first, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[]);
+    let packed = retry(Retry::Columns, f64::INFINITY).unwrap_or(first);
+    assert!(packed.nodes[3].y < packed.nodes[2].y);
 }
