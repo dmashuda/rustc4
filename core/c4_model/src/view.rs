@@ -15,7 +15,7 @@ use crate::ast::{
 };
 use crate::model::{Model, Relation, Tree, View};
 use crate::style::words;
-use crate::style::{ElementPatch, ElementStyle, Line, RelationPatch, RelationStyle};
+use crate::style::{Arrow, ElementPatch, ElementStyle, Line, RelationPatch, RelationStyle};
 
 /// One box of a view. The default is a plain one that says nothing.
 #[derive(Debug, Clone, Default)]
@@ -314,8 +314,8 @@ struct Computing<'a> {
     deployment: bool,
     scope: Option<usize>,
     visible: Vec<bool>,
-    /// In a deployment view, nodes named only for what is inside them
-    /// (`prod.**`): shown if that makes a box around more than one thing.
+    /// Deployment containers named for their contents and candidates from
+    /// recursive selectors. Explicit includes and connected endpoints win.
     implicit: Vec<bool>,
     /// The view's `group`s, outer before inner, and for each element the
     /// group it was included in.
@@ -771,25 +771,42 @@ impl<'a> Computing<'a> {
                 }
             }
         }
+        let mut links: Vec<ViewEdge> = Vec::with_capacity(by_ends.len());
+        let mut forward = BTreeMap::<_, usize>::new();
+        for ((a, b), relations) in by_ends {
+            let source = tree.elements[a].fqn.clone();
+            let target = tree.elements[b].fqn.clone();
+            let mut edge = ViewEdge {
+                id: format!("{source}->{target}"),
+                source,
+                target,
+                relations,
+                ..ViewEdge::default()
+            };
+            self.draw(&mut edge);
+            // LikeC4 draws reciprocal deployment links with the same caption
+            // as one two-headed arrow. Keep both declarations for inspection.
+            if self.deployment {
+                if let Some(&i) = forward.get(&(b, a))
+                    && links[i].label == edge.label
+                {
+                    let other = &mut links[i];
+                    if other.style.tail == Arrow::None {
+                        other.style.tail = other.style.head;
+                    }
+                    other.relations.extend(edge.relations);
+                    other.relations.sort_unstable();
+                    continue;
+                }
+                if a < b {
+                    forward.insert((a, b), links.len());
+                }
+            }
+            links.push(edge);
+        }
         // Keep the order of the first declaration behind each arrow.
-        let mut links: Vec<_> = by_ends.into_iter().collect();
-        links.sort_unstable_by_key(|(_, rels)| rels[0]);
+        links.sort_unstable_by_key(|e| e.relations[0]);
         links
-            .into_iter()
-            .map(|((a, b), relations)| {
-                let source = tree.elements[a].fqn.clone();
-                let target = tree.elements[b].fqn.clone();
-                let mut edge = ViewEdge {
-                    id: format!("{source}->{target}"),
-                    source,
-                    target,
-                    relations,
-                    ..ViewEdge::default()
-                };
-                self.draw(&mut edge);
-                edge
-            })
-            .collect()
     }
 
     /// What a line says and how it looks, from the relationships it draws
@@ -867,6 +884,23 @@ impl<'a> Computing<'a> {
     /// single outer wrapper unless the view asks for all ancestors.
     fn show_implicit(&mut self, ancestors: bool) {
         let model = self.model;
+        // Resolve endpoints while every recursive match is still available.
+        // An earlier rule may have selected a link through a collapsed parent.
+        let mut connected = vec![false; self.visible.len()];
+        for (rel, selected) in model.relations.iter().zip(&self.selected) {
+            if *selected != Selection::None {
+                for end in [rel.source, rel.target] {
+                    if let Some(i) = self.endpoint(end) {
+                        connected[i] = true;
+                    }
+                }
+            }
+        }
+        for (i, &implicit) in self.implicit.iter().enumerate() {
+            if implicit {
+                self.visible[i] = connected[i];
+            }
+        }
         // Parents precede children, so one reverse pass counts each
         // subtree's visible elements without repeated descendant searches.
         let mut inside = vec![0; self.visible.len()];
@@ -875,6 +909,7 @@ impl<'a> Computing<'a> {
             let shown = inside[i] + usize::from(self.visible[i]);
             if let Some(p) = el.parent {
                 inside[p] += shown;
+                connected[p] |= connected[i];
             } else {
                 total += shown;
             }
@@ -888,7 +923,9 @@ impl<'a> Computing<'a> {
             } else if self.implicit[i] && inside[i] < total {
                 let beside = el.parent.is_none_or(|p| inside[p] > inside[i]);
                 let branches = el.children.iter().filter(|&&c| self.visible[c] || inside[c] > 0).count();
-                self.visible[i] = beside || branches > 1;
+                // A lone explicitly named, disconnected instance stands on
+                // its own without an extra implicit deployment boundary.
+                self.visible[i] = branches > 1 || (beside && connected[i]);
             }
         }
     }
@@ -1033,23 +1070,28 @@ impl<'a> Computing<'a> {
         match predicate {
             Predicate::Element { expr, cond, with } => {
                 let mut added = vec![false; self.visible.len()];
+                let recursive = self.deployment && matches!(expr, ElementExpr::Descendants(_));
                 for i in self.elements(expr) {
                     if cond.as_ref().is_some_and(|cond| !self.element_holds(cond, i)) {
                         continue;
                     }
-                    // The node named for what is in it may be drawn around
-                    // them: see `show_implicit`.
-                    if self.deployment
-                        && let ElementExpr::Children(r) | ElementExpr::Descendants(r) = expr
-                        && let Some(named) = self.find(r)
-                    {
-                        self.implicit[named] = true;
+                    // A recursive match must not downgrade an earlier explicit include.
+                    if !recursive || !self.visible[i] {
+                        self.mark(i, group);
+                        self.implicit[i] = recursive;
                     }
-                    self.mark(i, group);
                     added[i] = true;
                     if let Some(with) = with {
                         self.overrides.entry(i).or_default().push(with);
                     }
+                }
+                if self.deployment
+                    && let ElementExpr::Children(r) | ElementExpr::Descendants(r) = expr
+                    && let Some(named) = self.find(r)
+                    && !self.visible[named]
+                    && added.contains(&true)
+                {
+                    self.implicit[named] = true;
                 }
                 if !self.view.kind.is_dynamic() {
                     let scope = self.scope.filter(|_| matches!(expr, ElementExpr::Wildcard));
@@ -1132,6 +1174,7 @@ impl<'a> Computing<'a> {
     }
 
     fn mark(&mut self, i: usize, group: Option<usize>) {
+        self.implicit[i] = false;
         if !self.visible[i] {
             self.group_of[i] = group;
             self.visible[i] = true;
@@ -1151,6 +1194,7 @@ impl<'a> Computing<'a> {
                         && cond.as_ref().is_none_or(|cond| self.element_holds(cond, i))
                     {
                         self.visible[i] = false;
+                        self.implicit[i] = false;
                         self.group_of[i] = None;
                         self.hidden[i] = true;
                     }
