@@ -1223,3 +1223,31 @@ fn banking_observability_keeps_short_links_straight_beside_a_long_link() {
         assert!(points.iter().all(|p| p.0 == points[0].0), "{points:?}");
     }
 }
+
+#[test]
+fn banking_infrastructure_pairs_workers_inside_nested_boundaries() {
+    let mut nodes = vec![container(None, 120., 90.), container(Some(0), 120., 90.)];
+    nodes.extend(boxes(5));
+    for n in &mut nodes[2..] {
+        n.parent = Some(1);
+    }
+    // Policy, controller, two workers and a gateway, each linked to all later boxes.
+    let edges = (2..7).flat_map(|i| (i + 1..7).map(move |j| line(i, j))).collect::<Vec<_>>();
+    for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
+        let (first, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let packed = retry(Retry::Balance, f64::INFINITY).unwrap();
+        let rank = |n: &Rect| if dir.is_horizontal() { n.x } else { n.y };
+        assert_ne!(rank(&first.nodes[4]), rank(&first.nodes[5]));
+        assert_eq!(rank(&packed.nodes[4]), rank(&packed.nodes[5]));
+        assert!(inside(&packed.nodes[1], &packed.nodes[0]));
+        assert!(packed.nodes[2..].iter().all(|n| inside(n, &packed.nodes[1])));
+        assert!(!overlap(&packed.nodes[4], &packed.nodes[5]));
+    }
+    let ranks = [InRank { rank: Rank::Same, nodes: vec![3, 4] }];
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &ranks);
+    assert!(retry(Retry::Balance, f64::INFINITY).is_none());
+    // A single bypass over a pipeline does not make its steps peers.
+    let pipeline = [line(2, 3), line(3, 4), line(4, 5), line(5, 6), line(2, 6)];
+    let (_, mut retry) = layouts(&nodes, &pipeline, Direction::TopBottom, None, None, &[]);
+    assert!(retry(Retry::Balance, f64::INFINITY).is_none());
+}

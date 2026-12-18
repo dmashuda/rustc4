@@ -113,4 +113,51 @@ impl Graph {
         }
         Some(g)
     }
+
+    /// Try two siblings per row when a long connection spans a single
+    /// file of boxes. Only combine adjacent ranks, never reverse an edge.
+    pub(super) fn balanced(&self) -> Option<Self> {
+        if self.clusters.len() == 1
+            || self.nodes.len() < 4
+            || self.nodes.iter().any(|n| n.kind != Kind::Real)
+            // Box ranks are two steps apart, with a label rank in between.
+            || !self.edges.iter().any(|e| self.nodes[e.to].rank - self.nodes[e.from].rank >= 6)
+        {
+            return None;
+        }
+        let mut order: Vec<_> = (0..self.nodes.len()).collect();
+        order.sort_by_key(|&i| self.nodes[i].rank);
+        if order.windows(2).any(|p| self.nodes[p[0]].rank == self.nodes[p[1]].rank) {
+            return None;
+        }
+        let cluster = |i: usize| self.nodes[i].cluster;
+        let (up, down) = self.neighbours();
+        // Siblings can share a source or destination. A fork can also
+        // send a branch outside the group and a join can bring it back.
+        let branch = |a: usize, b: usize, links: &[super::Neighbours]| {
+            let from = &links[a].lines;
+            links[b].lines.iter().any(|&n| from.contains(&n) || (from.len() > 1 && cluster(n) != cluster(a)))
+        };
+        let mut g = self.clone();
+        let mut row = 0;
+        let mut paired = false;
+        for (i, pair) in order.windows(2).enumerate() {
+            let (a, b) = (pair[0], pair[1]);
+            // An external box between two members can sit beside their
+            // container instead of opening an empty row through its middle.
+            let beside = paired
+                && cluster(b) == ROOT
+                && cluster(a) != ROOT
+                && order.get(i + 2).is_some_and(|&c| cluster(c) == cluster(a));
+            paired = !paired
+                && cluster(a) != ROOT
+                && cluster(a) == cluster(b)
+                && (branch(a, b, &down) || branch(b, a, &up));
+            if !paired && !beside {
+                row += 2;
+            }
+            g.nodes[b].rank = row;
+        }
+        (row < self.nodes[*order.last()?].rank).then_some(g)
+    }
 }
