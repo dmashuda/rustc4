@@ -1,6 +1,6 @@
 //! Placement within fixed borders. Align long routes across rows, then
 //! measure rows on the shared grid or each container's independent grid.
-use super::{GROUP_PAD, Graph, Interval, Kind, LABEL_GAP, RANK_SEP, ROOT, Separations};
+use super::{GROUP_PAD, Graph, Interval, Kind, ROOT, Separations};
 
 #[derive(Clone, Default)]
 struct Row {
@@ -72,11 +72,11 @@ impl Graph {
             let row = &mut rows[c][r];
             row.height = row.height.max(n.h);
             // Leave turning room on both sides of a busy caption row.
-            // Larger gaps requested by the view or diagonal hops still win.
-            if n.kind == Kind::Label {
+            // Explicit spacing takes precedence over automatic padding.
+            if self.spread && self.caption_pad > 0.0 && n.kind == Kind::Label {
                 row.labels += 1;
                 if row.labels == 3 && r > 0 {
-                    let gap = RANK_SEP / 2.0 + 2.0 * LABEL_GAP;
+                    let gap = self.rank_sep / 2.0 + self.caption_pad;
                     row.gap = row.gap.max(gap);
                     let previous = &mut rows[c][r - 1];
                     previous.gap = previous.gap.max(gap);

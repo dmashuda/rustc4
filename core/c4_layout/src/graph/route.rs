@@ -1339,7 +1339,9 @@ impl Graph {
                 } else if let Some((port, outer)) = &fan {
                     (port(k), Some(*outer))
                 } else {
-                    (aim(k, node.x + (next - node.x) * 0.35), None)
+                    let target = node.x + (next - node.x) * 0.35;
+                    let x = if self.spread { aim(k, target) } else { target.clamp(span.lo, span.hi) };
+                    (x, None)
                 };
                 let returning = side == Side::Bottom && end == 1;
                 let stubbed = real || returning;

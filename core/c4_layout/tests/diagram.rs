@@ -4,6 +4,10 @@ use c4_model::{ComputedView, Direction};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+fn choose(best: Diagram, retry: impl FnMut(crate::graph::Retry, f64) -> Option<Diagram>) -> Diagram {
+    crate::graph::quality::choose(best, retry).0
+}
+
 fn edge(path: &[(f64, f64)]) -> Edge {
     Edge {
         id: "a->b".into(),
@@ -448,7 +452,6 @@ fn clear_labels_on_the_mobile_app_fan_stay_aligned() {
 
 #[test]
 fn retries_trade_space_for_fewer_crossings_only_on_a_shorter_diagonal() {
-    use crate::graph::quality::choose;
     let source = include_str!("../../../examples/shop.c4");
     let model = c4_model::load(&[c4_model::Source { name: "shop.c4".into(), text: source.into() }]).model;
     let view = model.compute_view("index").unwrap();
@@ -559,7 +562,6 @@ fn shared_entry_stays_above_both_regions_and_replication_takes_the_short_route()
 
 #[test]
 fn a_crossing_must_remove_a_substantial_detour() {
-    use crate::graph::quality::choose;
     let model = c4_model::load(&[c4_model::Source {
         name: "shop.c4".into(),
         text: include_str!("../../../examples/shop.c4").into(),
@@ -738,4 +740,28 @@ fn banking_pods_keep_database_arrivals_apart() {
         assert_eq!(tips.len(), 4);
         assert!(tips.windows(2).all(|p| p[1] - p[0] >= 11.99), "{tips:?}");
     }
+}
+
+#[test]
+fn routes_leaving_a_container_do_not_cross_their_internal_siblings() {
+    let text = "specification { element sys; element box }
+        model {
+            o0 = box; o1 = box
+            c = sys 'C' {
+                n0 = box 'c.n0'; n1 = box 'c.n1'; n2 = box 'c.n2'
+            }
+            c.n0 -> o1
+            c.n2 -> c.n0
+            c.n2 -> c.n1
+            c.n2 -> o0
+            c.n2 -> o1
+            o0 -> c.n1
+        }
+        views { view index { include *, c.* } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "fan.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let d = crate::layout(&ws.model.compute_view("index").unwrap(), &ws.model.colors);
+    let path = |id| samples(d.edges.iter().find(|edge| edge.id == id).unwrap());
+    assert!(!crossing(&path("c.n2->c.n1"), &path("c.n2->o1")));
+    check_clearance(&d);
 }

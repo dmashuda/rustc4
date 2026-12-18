@@ -33,6 +33,7 @@ mod route;
 pub(crate) mod stroke;
 
 use geometry::{Bounds, Interval, Turn};
+pub(crate) use quality::Retry;
 
 /// Gap between two boxes in a row, and between a box and a line passing it.
 const NODE_SEP: f64 = 46.0;
@@ -253,6 +254,9 @@ struct Graph {
     ranks: Vec<Vec<usize>>,
     /// Between two rows of boxes, and between two boxes in a row.
     rank_sep: f64,
+    /// Additional room for busy captions, only with automatic spacing.
+    caption_pad: f64,
+    spread: bool,
     node_sep: f64,
     /// For each node, the one it shares a row with because a `rank` says
     /// so: all of a set name the same node. Itself, for most.
@@ -263,15 +267,6 @@ struct Graph {
     last: Option<(usize, bool)>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Retry {
-    Align,
-    Compact,
-    Local,
-    Columns,
-    Balance,
-}
-
 /// Place the usual order first. Only route an alternative on demand.
 pub(crate) fn layouts(
     nodes: &[InNode],
@@ -280,8 +275,12 @@ pub(crate) fn layouts(
     rank_gap: Option<f64>,
     node_gap: Option<f64>,
     ranks: &[InRank],
+    spread: bool,
 ) -> (Output, impl FnMut(Retry, f64) -> Option<Output>) {
     let (mut g, inputs) = Graph::build(nodes, edges, direction, rank_gap, node_gap);
+    // Above the comparison budget use the direct routes, since there
+    // is no finished-curve check to catch a reversed port order.
+    g.spread = spread && edges.len() <= quality::MAX_EDGES;
     g.rank_together(ranks, &inputs.placed);
     g.break_cycles();
     g.rank();
@@ -1184,7 +1183,9 @@ impl Graph {
             project(&cons, &topo, &mut x, &weight);
         }
         self.settle_within(&cons, &pulls, &mut x);
-        self.align_lanes(&cons, &mut x);
+        if self.spread {
+            self.align_lanes(&cons, &mut x);
+        }
         for (i, node) in self.nodes.iter_mut().enumerate() {
             node.x = x[i];
         }

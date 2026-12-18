@@ -91,15 +91,40 @@ fn compact(edge: &Edge) -> Vec<Point> {
     points
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Retry {
+    Align,
+    Compact,
+    Local,
+    Columns,
+    Balance,
+}
+
 pub(super) const MAX_EDGES: usize = 64;
+
+/// Port order follows intermediate lanes, but obstacle avoidance can
+/// change the order of the finished curves. Only retry a crossed drawing.
+pub(crate) fn route(mut layout: impl FnMut(bool) -> (Diagram, Routes)) -> Diagram {
+    let (spread, score) = layout(true);
+    if score.crossings == 0 {
+        return spread;
+    }
+    let (direct, other) = layout(false);
+    // For equal totals, prefer paths that do not cross their own fan.
+    if (other.crossings, other.shared) < (score.crossings, score.shared) && !super::labels::obscured(&direct)
+    {
+        direct
+    } else {
+        spread
+    }
+}
 
 pub(crate) fn choose(
     mut best: Diagram,
-    mut retry: impl FnMut(super::Retry, f64) -> Option<Diagram>,
-) -> Diagram {
-    use super::Retry;
+    mut retry: impl FnMut(Retry, f64) -> Option<Diagram>,
+) -> (Diagram, Routes) {
     if !(2..=MAX_EDGES).contains(&best.edges.len()) {
-        return best;
+        return (best, Routes::default());
     }
     let mut current = Routes::measure(&best);
     // All packing attempts share a single crossing allowance.
@@ -145,11 +170,12 @@ pub(crate) fn choose(
             current = candidate;
         }
     }
-    best
+    (best, current)
 }
 
 #[derive(Default)]
-struct Routes {
+pub(crate) struct Routes {
+    shared: usize,
     crossings: usize,
     cost: f64,
     detour: f64,
@@ -163,7 +189,19 @@ impl Routes {
         for (i, line) in lines.iter().enumerate() {
             let [start, .., end] = line.as_slice() else { continue };
             let length = line.windows(2).map(|p| distance(p[0], p[1])).sum::<f64>();
-            result.crossings += lines[..i].iter().filter(|b| crossing(line, b)).count();
+            let edge = &d.edges[i];
+            for (other, path) in d.edges.iter().zip(&lines[..i]) {
+                if crossing(line, path) {
+                    result.crossings += 1;
+                    if other.source == edge.source
+                        || other.target == edge.target
+                        || other.source == edge.target
+                        || other.target == edge.source
+                    {
+                        result.shared += 1;
+                    }
+                }
+            }
             result.cost += length + super::CORNER * turns(line);
             result.detour = result.detour.max(length - distance(*start, *end));
         }

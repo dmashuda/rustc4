@@ -272,6 +272,17 @@ pub(crate) fn measure(node: &ViewNode) -> Measured {
     }
 }
 
+/// Translate rank constraints to the same indices as the measured boxes.
+pub(crate) fn ranks(view: &ComputedView, index: &BTreeMap<&str, usize>) -> Vec<graph::InRank> {
+    view.ranks
+        .iter()
+        .map(|r| graph::InRank {
+            rank: r.rank,
+            nodes: r.nodes.iter().filter_map(|id| index.get(id.as_str()).copied()).collect(),
+        })
+        .collect()
+}
+
 /// What the layout is told of each node: how big a box is, with room for
 /// the ones behind it if it is a stack, and how wide a group is at least.
 pub(crate) fn boxes(

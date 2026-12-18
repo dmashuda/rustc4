@@ -10,7 +10,7 @@ fn layout_spaced(
     node_gap: Option<f64>,
     ranks: &[InRank],
 ) -> Output {
-    layouts(nodes, edges, direction, rank_gap, node_gap, ranks).0
+    layouts(nodes, edges, direction, rank_gap, node_gap, ranks, true).0
 }
 
 fn layout(nodes: &[InNode], edges: &[InEdge], direction: Direction) -> Output {
@@ -1058,7 +1058,7 @@ fn sibling_groups_follow_their_external_neighbours_in_every_row() {
 
 #[test]
 fn empty_layout_has_only_the_margins_and_no_retry() {
-    let (first, mut retry) = layouts(&[], &[], Direction::TopBottom, None, None, &[]);
+    let (first, mut retry) = layouts(&[], &[], Direction::TopBottom, None, None, &[], true);
     assert_eq!((first.width, first.height), (2.0 * MARGIN, 2.0 * MARGIN));
     assert!(retry(Retry::Align, f64::INFINITY).is_none());
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
@@ -1077,7 +1077,7 @@ fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
     let mut edges = vec![line(3, 4), line(5, 6), line(3, 2), line(4, 6)];
     edges[2].label_w = 50.0;
     edges[2].label_h = 14.0;
-    let (_, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[]);
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[], true);
     let packed = retry(Retry::Compact, f64::INFINITY).unwrap();
     assert!(inside(&packed.nodes[2], &packed.nodes[1]));
     assert!(inside(&packed.nodes[5], &packed.nodes[2]));
@@ -1088,7 +1088,7 @@ fn packing_preserves_nested_group_arrows_and_defers_to_explicit_ranks() {
     assert!(x >= target.x - 0.01 && x <= target.x + target.w + 0.01);
     assert!((y - target.y).abs() < 0.01 || (y - target.y - target.h).abs() < 0.01);
     let rules = [InRank { rank: Rank::Same, nodes: vec![4, 6] }];
-    let (fixed, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &rules);
+    let (fixed, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &rules, true);
     assert_eq!(fixed.nodes[4].x, fixed.nodes[6].x);
     assert!(retry(Retry::Compact, f64::INFINITY).is_none());
     assert!(retry(Retry::Local, f64::INFINITY).is_none());
@@ -1109,7 +1109,7 @@ fn packing_keeps_the_exit_to_a_nested_group_opposite_the_arrival() {
     edges[5].label_w = 70.0;
     edges[5].label_h = 14.0;
     for dir in [Direction::LeftRight, Direction::RightLeft, Direction::TopBottom, Direction::BottomTop] {
-        let (_, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let (_, mut retry) = layouts(&nodes, &edges, dir, None, None, &[], true);
         let packed = retry(Retry::Compact, f64::INFINITY).unwrap();
         let source = packed.nodes[4];
         let forward = |(x, y): (f64, f64)| match dir {
@@ -1139,7 +1139,7 @@ fn local_rows_do_not_charge_both_containers_for_each_large_box() {
     }
     let edges = [line(3, 4), line(5, 6)];
     for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
-        let (shared, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let (shared, mut retry) = layouts(&nodes, &edges, dir, None, None, &[], true);
         let local = retry(Retry::Local, f64::INFINITY).unwrap();
         assert!(local.width * local.height < shared.width * shared.height, "{dir:?}");
         assert!(!overlap(&local.nodes[0], &local.nodes[1]));
@@ -1159,7 +1159,7 @@ fn parallel_targets_can_move_together() {
         n.parent = Some(c);
     }
     let edges = [line(3, 4), line(5, 6), line(7, 8), line(3, 5), line(3, 7)];
-    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[]);
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[], true);
     let pair = retry(Retry::Compact, f64::INFINITY).unwrap();
     assert_ne!(pair.nodes[5].y, pair.nodes[7].y);
     let local = retry(Retry::Local, f64::INFINITY).unwrap();
@@ -1178,7 +1178,7 @@ fn banking_platform_packs_independent_services_beside_the_audit_pipeline() {
     }
     let edges = [(10, 12), (6, 5), (5, 7), (6, 7), (6, 14), (14, 15), (15, 16), (16, 17), (10, 16)]
         .map(|(a, b)| line(a, b));
-    let (first, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[]);
+    let (first, mut retry) = layouts(&nodes, &edges, Direction::LeftRight, None, None, &[], true);
     let packed = retry(Retry::Columns, f64::INFINITY).unwrap();
     assert!(packed.nodes[1].w < first.nodes[1].w);
     assert_eq!(packed.nodes[7].x, packed.nodes[8].x);
@@ -1199,7 +1199,7 @@ fn joining_a_pipeline_input_and_output_keeps_the_pipeline_forward() {
     // The pipeline's last step is declared first. Joining 4 and 5 closes
     // a loop in which the depth-first walk reaches the internal edge last.
     let edges = [line(5, 3), line(3, 2), line(2, 4)];
-    let (first, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[]);
+    let (first, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &[], true);
     let packed = retry(Retry::Columns, f64::INFINITY).unwrap_or(first);
     assert!(packed.nodes[3].y < packed.nodes[2].y);
 }
@@ -1234,7 +1234,7 @@ fn banking_infrastructure_pairs_workers_inside_nested_boundaries() {
     // Policy, controller, two workers and a gateway, each linked to all later boxes.
     let edges = (2..7).flat_map(|i| (i + 1..7).map(move |j| line(i, j))).collect::<Vec<_>>();
     for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
-        let (first, mut retry) = layouts(&nodes, &edges, dir, None, None, &[]);
+        let (first, mut retry) = layouts(&nodes, &edges, dir, None, None, &[], true);
         let packed = retry(Retry::Balance, f64::INFINITY).unwrap();
         let rank = |n: &Rect| if dir.is_horizontal() { n.x } else { n.y };
         assert_ne!(rank(&first.nodes[4]), rank(&first.nodes[5]));
@@ -1244,11 +1244,11 @@ fn banking_infrastructure_pairs_workers_inside_nested_boundaries() {
         assert!(!overlap(&packed.nodes[4], &packed.nodes[5]));
     }
     let ranks = [InRank { rank: Rank::Same, nodes: vec![3, 4] }];
-    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &ranks);
+    let (_, mut retry) = layouts(&nodes, &edges, Direction::TopBottom, None, None, &ranks, true);
     assert!(retry(Retry::Balance, f64::INFINITY).is_none());
     // A single bypass over a pipeline does not make its steps peers.
     let pipeline = [line(2, 3), line(3, 4), line(4, 5), line(5, 6), line(2, 6)];
-    let (_, mut retry) = layouts(&nodes, &pipeline, Direction::TopBottom, None, None, &[]);
+    let (_, mut retry) = layouts(&nodes, &pipeline, Direction::TopBottom, None, None, &[], true);
     assert!(retry(Retry::Balance, f64::INFINITY).is_none());
 }
 
@@ -1263,7 +1263,7 @@ fn balanced_rows_keep_linked_pairs_in_reading_order() {
     let detour = [line(1, 2), line(1, 4), line(2, 5), line(5, 3), line(3, 4)];
     for dir in [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft] {
         for (edges, pairs) in [(&pipeline[..], [(1, 2), (3, 4)]), (&detour[..], [(1, 2), (2, 5)])] {
-            let (_, mut retry) = layouts(&nodes, edges, dir, None, None, &[]);
+            let (_, mut retry) = layouts(&nodes, edges, dir, None, None, &[], true);
             let packed = retry(Retry::Balance, f64::INFINITY).unwrap();
             for (a, b) in pairs {
                 let (a, b) = (packed.nodes[a], packed.nodes[b]);
@@ -1304,5 +1304,7 @@ fn busy_caption_rows_use_existing_space_before_adding_more() {
         out.nodes[3].y - out.nodes[0].y - out.nodes[0].h - edges[0].label_h
     };
     assert!(gap(None) > RANK_SEP);
+    assert_eq!(gap(Some(30.)), 30.);
+    assert_eq!(gap(Some(RANK_SEP)), RANK_SEP);
     assert_eq!(gap(Some(140.)), 140.);
 }
