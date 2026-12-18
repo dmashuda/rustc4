@@ -67,18 +67,14 @@ impl Graph {
 
     /// A service connected to a distant neighbour can stretch an otherwise
     /// independent group across many rows. Try ranking its members together.
-    /// Keep pipelines intact and leave nested borders and anchors alone.
+    /// Only join real boxes in leaf groups. Invisible links holding a
+    /// container boundary in place are not a pipeline through its members.
     pub(super) fn columns(&self) -> Option<Self> {
-        if self.clusters.len() != self.clusters[ROOT].children.len() + 1
-            || self.nodes.iter().any(|n| n.kind != Kind::Real)
-        {
-            return None;
-        }
-        let mut independent = vec![true; self.clusters.len()];
+        let mut independent: Vec<_> = self.clusters.iter().map(|c| c.children.is_empty()).collect();
         independent[ROOT] = false;
         for edge in &self.edges {
             let c = self.nodes[edge.from].cluster;
-            if c == self.nodes[edge.to].cluster {
+            if edge.input.is_some() && c == self.nodes[edge.to].cluster {
                 independent[c] = false;
             }
         }
@@ -86,7 +82,7 @@ impl Graph {
         let mut set = self.set.clone();
         let mut changed = false;
         for (i, n) in self.nodes.iter().enumerate() {
-            if independent[n.cluster] {
+            if n.kind == Kind::Real && independent[n.cluster] {
                 set[i] = *first[n.cluster].get_or_insert(i);
                 changed |= self.nodes[set[i]].rank != n.rank;
             }

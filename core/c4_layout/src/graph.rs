@@ -288,7 +288,7 @@ pub(crate) fn layouts(
     let automatic = ranks.is_empty() && edges.len() <= quality::MAX_EDGES;
     let parallel = automatic && g.clusters[ROOT].children.len() >= 2;
     let (mut compact, mut multiple) = if parallel { g.compact() } else { (None, None) };
-    let mut columns = if parallel { g.columns() } else { None };
+    let mut columns = if automatic && g.clusters.len() > 1 { g.columns() } else { None };
     let mut balanced = if automatic && !parallel { g.balanced() } else { None };
     let position = |graph: &mut Graph| {
         graph.place_x();

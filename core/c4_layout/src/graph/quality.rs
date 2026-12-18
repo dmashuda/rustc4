@@ -139,7 +139,7 @@ pub(crate) fn choose(
         let diagonal = |d: &Diagram| d.width * d.width + d.height * d.height;
         let limit = match kind {
             Retry::Align => area,
-            Retry::Columns if current.crossings > 0 => diagonal(&best) / 2.0,
+            Retry::Columns => diagonal(&best) / 2.0,
             _ => area - 1.0,
         };
         let Some(next) = retry(kind, limit) else { continue };
@@ -149,7 +149,9 @@ pub(crate) fn choose(
         }
         // Height needed to display the whole diagram on a 16:9 canvas.
         let fit = |d: &Diagram| d.height.max(d.width * 9.0 / 16.0);
-        if matches!(kind, Retry::Balance) && fit(&next) >= fit(&best) {
+        let packing = matches!(kind, Retry::Columns | Retry::Balance);
+        let fits_better = fit(&next) < fit(&best);
+        if matches!(kind, Retry::Balance) && !fits_better {
             continue;
         }
         let candidate = Routes::measure(&next);
@@ -157,13 +159,13 @@ pub(crate) fn choose(
             Retry::Align => candidate.crossings < current.crossings,
             Retry::Columns | Retry::Balance => {
                 candidate.crossings < current.crossings
-                    || (new_area < area && candidate.crossings == current.crossings)
+                    || (fits_better && candidate.crossings == current.crossings)
             }
             _ => candidate.crossings <= limit_crossings,
         };
         if crossings_ok
             && candidate.improves(&current)
-            && (!matches!(kind, Retry::Columns | Retry::Balance) || !super::labels::obscured(&next))
+            && (!packing || !super::labels::obscured(&next))
             && super::labels::crowding(&next) <= super::labels::crowding(&best)
         {
             best = next;
