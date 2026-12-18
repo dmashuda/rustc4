@@ -14,18 +14,18 @@ use crate::{draw, theme};
 /// From the edge of the drawing to the legend's frame.
 pub(crate) const LEGEND_MARGIN: f64 = 24.0;
 /// Inside the frame.
-pub(crate) const LEGEND_PAD: f64 = 14.0;
-pub(crate) const LEGEND_TITLE: f64 = 26.0;
+pub(crate) const LEGEND_PAD: f64 = 10.0;
+pub(crate) const LEGEND_TITLE: f64 = 20.0;
 /// A sample: big enough for every shape to be itself.
-pub(crate) const SAMPLE_W: f64 = 76.0;
-pub(crate) const SAMPLE_H: f64 = 56.0;
-pub(crate) const SAMPLE_GAP: f64 = 10.0;
+pub(crate) const SAMPLE_W: f64 = 48.0;
+pub(crate) const SAMPLE_H: f64 = 32.0;
+pub(crate) const SAMPLE_GAP: f64 = 8.0;
 const TEXT_MAX: f64 = 170.0;
 const TEXT_SIZE: f64 = 12.5;
 const TEXT_LINE: f64 = 16.5;
 /// Between one entry and the next, across and down.
-pub(crate) const ENTRY_GAP_X: f64 = 24.0;
-pub(crate) const ENTRY_GAP_Y: f64 = 12.0;
+pub(crate) const ENTRY_GAP_X: f64 = 16.0;
+pub(crate) const ENTRY_GAP_Y: f64 = 8.0;
 /// The most entries in a row, however wide the drawing.
 pub(crate) const LEGEND_COLUMNS: usize = 5;
 
@@ -125,13 +125,23 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
         return None;
     }
 
-    let words: Vec<_> = entries
-        .iter()
-        .map(|(_, notation)| TextBlock::wrapped(notation, TextRole::Legend, TEXT_MAX, TEXT_SIZE, TEXT_LINE))
-        .collect();
+    let room = width - 2.0 * LEGEND_MARGIN - 2.0 * LEGEND_PAD;
+    let wrap = |limit| {
+        entries
+            .iter()
+            .map(|(_, notation)| TextBlock::wrapped(notation, TextRole::Legend, limit, TEXT_SIZE, TEXT_LINE))
+            .collect::<Vec<_>>()
+    };
+    // Two lines already fit beside a sample. Use that space to keep
+    // a short legend in one row, without truncating longer descriptions.
+    let available =
+        ((room + ENTRY_GAP_X) / entries.len() as f64 - ENTRY_GAP_X - SAMPLE_W - SAMPLE_GAP).floor();
+    let words = (entries.len() <= LEGEND_COLUMNS && (TEXT_MAX / 2.0..TEXT_MAX).contains(&available))
+        .then(|| wrap(available))
+        .filter(|blocks| blocks.iter().all(|b| b.lines.len() <= 2))
+        .unwrap_or_else(|| wrap(TEXT_MAX));
     let text_w = words.iter().map(|block| block.w).fold(0.0, f64::max).ceil();
     let cell_w = SAMPLE_W + SAMPLE_GAP + text_w;
-    let room = width - 2.0 * LEGEND_MARGIN - 2.0 * LEGEND_PAD;
     let fit = (((room + ENTRY_GAP_X) / (cell_w + ENTRY_GAP_X)).floor() as usize).clamp(1, entries.len());
     // Rows of about the same length rather than a full one and a remainder,
     // and never one long thin row.
@@ -143,9 +153,6 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
     let pitch = (inner + ENTRY_GAP_X) / columns as f64;
     let (x, y) = (LEGEND_MARGIN, LEGEND_MARGIN);
     let legend_w = 2.0 * LEGEND_PAD + inner;
-    let legend_h =
-        LEGEND_PAD + LEGEND_TITLE + rows as f64 * SAMPLE_H + (rows - 1) as f64 * ENTRY_GAP_Y + LEGEND_PAD;
-
     let title = draw::caption(
         x + LEGEND_PAD,
         y + LEGEND_PAD + 11.0,
@@ -156,26 +163,32 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
     );
     let mut labels = vec![title];
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
-    for (i, ((sample, notation), lines)) in entries.iter().zip(&words).enumerate() {
-        let left = x + LEGEND_PAD + (i % columns) as f64 * pitch;
-        let top = y + LEGEND_PAD + LEGEND_TITLE + (i / columns) as f64 * (SAMPLE_H + ENTRY_GAP_Y);
-        match sample {
-            Sample::Node(node) => nodes.push(sample_node(node, notation, left, top, colors)),
-            Sample::Edge(edge) => edges.push(sample_edge(edge, notation, left, top, colors)),
+    // Only the row containing a wrapped caption needs to grow.
+    let mut top = y + LEGEND_PAD + LEGEND_TITLE;
+    for (samples, blocks) in entries.chunks(columns).zip(words.chunks(columns)) {
+        let height = blocks.iter().map(|b| b.h).fold(SAMPLE_H, f64::max);
+        for (i, ((sample, notation), lines)) in samples.iter().zip(blocks).enumerate() {
+            let left = x + LEGEND_PAD + i as f64 * pitch;
+            let sample_y = top + (height - SAMPLE_H) / 2.0;
+            match sample {
+                Sample::Node(node) => nodes.push(sample_node(node, notation, left, sample_y, colors)),
+                Sample::Edge(edge) => edges.push(sample_edge(edge, notation, left, sample_y, colors)),
+            }
+            labels.extend(draw::labels(
+                lines,
+                left + SAMPLE_W + SAMPLE_GAP,
+                top + (height - lines.h) / 2.0,
+                Anchor::Start,
+                |_| theme::LABEL_GRAY,
+            ));
         }
-        labels.extend(draw::labels(
-            lines,
-            left + SAMPLE_W + SAMPLE_GAP,
-            top + (SAMPLE_H - lines.h) / 2.0,
-            Anchor::Start,
-            |_| theme::LABEL_GRAY,
-        ));
+        top += height + ENTRY_GAP_Y;
     }
     Some(Legend {
         x,
         y,
         width: legend_w,
-        height: legend_h,
+        height: top - ENTRY_GAP_Y + LEGEND_PAD - y,
         stroke: theme::LINE_GRAY.to_string(),
         nodes,
         edges,

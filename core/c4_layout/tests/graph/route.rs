@@ -476,6 +476,13 @@ fn a_cluster_uses_space_inward_from_either_corner() {
     spread(&mut tight, side, |_, dx| Some(dx));
     assert_eq!(tight.map(|e| e.x), [-36.0, -24.0, -12.0]);
 
+    // A tip just beyond the arrow width still occupies the next port.
+    assert!(crowded_arrivals(&[-36.0, -25.0].map(end)));
+    assert!(!crowded_arrivals(&[-36.0, -24.0].map(end)));
+    let mut crowded = [-36.0, -36.0, -25.0].map(end);
+    spread(&mut crowded, side, |_, dx| Some(dx));
+    assert_eq!(crowded.map(|e| e.x), [-36.0, -24.0, -12.0]);
+
     // A blocked outer end can make just one slot available.
     let mut blocked = [-36.0, -36.0, -36.0].map(end);
     spread(&mut blocked, side, |_, dx| (dx.abs() <= APART).then_some(dx));

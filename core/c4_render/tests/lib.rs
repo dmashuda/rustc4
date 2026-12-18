@@ -277,8 +277,31 @@ fn neutral_relationships_contrast_with_the_page_and_preserve_custom_colours() {
         views { view index { include * } }";
     for (background, ink) in [("#fff", "#414e63"), ("#14171c", "#d1d9e6"), ("black", "#d1d9e6")] {
         let svg = render(source, &SvgOptions { background: Some(background.into()) });
+        assert_eq!(svg.matches(r#"<rect class="caption""#).count(), 2);
+        assert_eq!(svg.matches(&format!(r#"fill="{background}" fill-opacity="0.94""#)).count(), 2);
         assert!(svg.contains(&format!(r#"fill="{ink}" data-neutral="true">neutral</text>"#)), "{svg}");
         assert!(svg.contains(r##"fill="#414e63">custom</text>"##));
         assert!(svg.contains(r##"stroke="#626f83" stroke-width="2""##));
     }
+}
+
+#[test]
+fn legend_scales_fixed_shape_details_with_the_sample() {
+    let svg = render(
+        "specification {
+        element part { notation 'A component' style { shape component } }
+        element user { notation 'A user' style { shape person } }
+    }
+    model { a = part; b = user }
+    views { view index { include * } }",
+        &SvgOptions::default(),
+    );
+    let (_, legend) = svg.split_once(r#"<g class="legend">"#).unwrap();
+    let (_, scaled) = legend.split_once(r#"<g transform="scale(0.5)">"#).unwrap();
+    let (samples, captions) = scaled.split_once("</g>").unwrap();
+    // At double size the 42px lower tab and the 38px head fit inside the sample.
+    assert_eq!(samples.matches(r#"height="64""#).count(), 1);
+    assert_eq!(samples.matches(r#"width="20" height="10""#).count(), 2);
+    assert!(samples.contains(r#"r="19""#));
+    assert!(!samples.contains("<text") && captions.contains(">A component</text>"));
 }

@@ -872,3 +872,21 @@ fn a_fitted_frame_heading_and_wrapped_legend_keep_their_measured_room() {
     assert!(lines[2].text.ends_with('…'));
     assert_eq!(lines[1].y - lines[0].y, lines[2].y - lines[1].y);
 }
+
+#[test]
+fn two_lines_of_legend_text_fit_beside_the_sample() {
+    let ws = load(&[Source {
+        name: "delivery.c4".into(),
+        text: include_str!("../../../examples/delivery/delivery.c4").into(),
+    }]);
+    let view = ws.model.compute_view("operations").unwrap();
+    let d = layout(&view, &ws.model.colors);
+    let legend = d.legend.unwrap();
+    assert_eq!(legend.nodes.len() + legend.edges.len(), 5);
+    assert!(legend.height < 80.0);
+    assert!(legend.labels.len() > 6);
+    assert!(
+        legend.labels.iter().all(|l| !l.text.ends_with('…')
+            && l.x + text::width(&l.text, l.size, l.bold) <= legend.x + legend.width)
+    );
+}

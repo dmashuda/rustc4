@@ -8,18 +8,8 @@ fn bounds(r: Rect) -> Bounds {
 }
 
 fn ink(edge: &Edge) -> Option<Bounds> {
-    edge.labels
-        .iter()
-        .map(|l| {
-            let [left, top, right, bottom] = l.ink(crate::text::width(&l.text, l.size, l.bold));
-            Bounds { left, top, right, bottom }
-        })
-        .reduce(|a, b| Bounds {
-            left: a.left.min(b.left),
-            top: a.top.min(b.top),
-            right: a.right.max(b.right),
-            bottom: a.bottom.max(b.bottom),
-        })
+    let [left, top, right, bottom] = edge.label_bounds()?;
+    Some(Bounds { left, top, right, bottom })
 }
 
 fn near(edge: &Edge, r: Bounds, gap: f64) -> bool {
@@ -63,8 +53,25 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
         // Keep clear rows of captions aligned. Reconsider words that
         // lost their line or could plausibly belong to a neighboring one.
         let detached = !near(edge, old, 2.0 * LABEL_GAP);
-        let crowded = if near(edge, old, TEXT_CLEARANCE) { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
-        if !detached && !rival(old, crowded) {
+        let overlaps = |r: Bounds| {
+            labels
+                .iter()
+                .enumerate()
+                .any(|(j, l)| i != j && l.is_some_and(|b| b.grown(LABEL_GAP).overlaps(r)))
+        };
+        let tight = near(edge, old, TEXT_CLEARANCE);
+        let aligned = || {
+            d.edges.iter().enumerate().any(|(j, other)| {
+                i != j
+                    && (edge.source == other.source || edge.target == other.target)
+                    && labels[j].is_some_and(|b| {
+                        round(b.top) == round(old.top)
+                            || round((b.left + b.right) / 2.0) == round((old.left + old.right) / 2.0)
+                    })
+            })
+        };
+        let gap = if tight { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
+        if !detached && !rival(old, gap) && !overlaps(old) && (!tight || aligned()) {
             continue;
         }
         // Clipping can leave a caption inside a group its line never
@@ -76,20 +83,17 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 && groups.iter().all(|&g| {
                     if inside(g) { r.within(g.grown(-LABEL_GAP)) } else { !r.overlaps(g.grown(LABEL_GAP)) }
                 })
-                && !labels
-                    .iter()
-                    .enumerate()
-                    .any(|(j, l)| i != j && l.is_some_and(|b| b.grown(LABEL_GAP).overlaps(r)))
+                && !overlaps(r)
                 && !near(edge, r, TEXT_CLEARANCE)
                 && near(edge, r, LABEL_GAP + TEXT_CLEARANCE)
                 && !rival(r, 2.0 * LABEL_GAP)
         };
         if let Some(r) = closest(edge, old, detached, clear) {
-            labels[i] = Some(r);
             for l in &mut d.edges[i].labels {
                 l.x = round(l.x + (r.left - old.left));
                 l.y = round(l.y + (r.top - old.top));
             }
+            labels[i] = ink(&d.edges[i]);
         }
     }
 }
@@ -98,22 +102,29 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
 /// stretches to recover a detached caption.
 fn closest(edge: &Edge, old: Bounds, detached: bool, clear: impl Fn(Bounds) -> bool) -> Option<Bounds> {
     let (hw, hh) = ((old.right - old.left) / 2.0, (old.bottom - old.top) / 2.0);
-    // Prefer the usual normal offset on long legs. If there is no
-    // room, try a horizontal or vertical offset, even on short stubs.
+    // Prefer the centre of the visible route. A short stub or a
+    // cluster of rounded corners should not pull the label off centre.
+    let legs = || {
+        edge.path.windows(4).step_by(3).map(|w| {
+            let (dx, dy) = (w[3].x - w[0].x, w[3].y - w[0].y);
+            (w, dx, dy, dx.hypot(dy))
+        })
+    };
+    let mut offset = -0.5 * legs().map(|(_, _, _, len)| len).sum::<f64>();
     let mut best = None;
     let mut score = (true, f64::INFINITY);
-    let mut consider = |x: f64, y: f64, fallback: bool| {
+    let mut consider = |x: f64, y: f64, fallback: bool, distance: f64| {
         let r = Bounds { left: x - hw, top: y - hh, right: x + hw, bottom: y + hh };
-        let cost = (fallback, (r.left - old.left).hypot(r.top - old.top));
+        let cost = (fallback, distance + 0.25 * (r.left - old.left).hypot(r.top - old.top));
         if cost < score && clear(r) {
             best = Some(r);
             score = cost;
         }
     };
-    for w in edge.path.windows(4).step_by(3) {
-        let (a, b) = (w[0], w[3]);
-        let (dx, dy) = (b.x - a.x, b.y - a.y);
-        let len = dx.hypot(dy);
+    for (w, dx, dy, len) in legs() {
+        let a = w[0];
+        let start = offset;
+        offset += len;
         if len < STUB || (!detached && len < 2.0 * STUB) {
             continue;
         }
@@ -125,11 +136,12 @@ fn closest(edge: &Edge, old: Bounds, detached: bool, clear: impl Fn(Bounds) -> b
         // corner of a wide label clears a diagonal line.
         let gap = hw * nx.abs() + hh * ny.abs() + LABEL_GAP;
         for t in [0.5, 0.25, 0.75] {
+            let distance = (start + t * len).abs();
             for sign in [-1.0, 1.0] {
                 let (x, y) = (a.x + t * dx, a.y + t * dy);
-                consider(x + sign * gap * nx, y + sign * gap * ny, len < 2.0 * STUB);
-                consider(x + sign * (hw + LABEL_GAP), y, true);
-                consider(x, y + sign * (hh + LABEL_GAP), true);
+                consider(x + sign * gap * nx, y + sign * gap * ny, len < 2.0 * STUB, distance);
+                consider(x + sign * (hw + LABEL_GAP), y, true, distance);
+                consider(x, y + sign * (hh + LABEL_GAP), true, distance);
             }
         }
     }

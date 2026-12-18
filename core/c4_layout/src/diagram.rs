@@ -332,6 +332,14 @@ impl Edge {
     /// Stroke shared by the line and its markers.
     pub const STROKE_WIDTH: f64 = 2.0;
 
+    /// Combined text bounds (left, top, right, bottom) for placement and rendering.
+    pub fn label_bounds(&self) -> Option<[f64; 4]> {
+        self.labels
+            .iter()
+            .map(|l| l.ink(crate::text::width(&l.text, l.size, l.bold)))
+            .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    }
+
     /// The point half way along the line, for something to be put on it.
     pub fn middle(&self) -> Point {
         let segments = self.path.len().saturating_sub(1) / 3;

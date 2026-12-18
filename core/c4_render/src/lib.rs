@@ -87,12 +87,11 @@ struct Outline<'a> {
 
 /// The outline of a node's shape, with its top left at `x`, `y`; `behind`
 /// for one of a stack that another is drawn over.
-fn shape(out: &mut String, node: &Node, x: f64, y: f64, behind: bool) {
+fn shape(out: &mut String, node: &Node, [x, y, w, h]: [f64; 4], behind: bool) {
     let (fill, stroke) = (esc(&node.fill), esc(&node.stroke));
     let border = dash(node.border);
     let paint = format!(r#"fill="{fill}" stroke="{stroke}" stroke-width="1.5"{border}"#);
-    let at =
-        Outline { x, y, w: node.width, h: node.height, fill: &fill, stroke: &stroke, border, paint: &paint };
+    let at = Outline { x, y, w, h, fill: &fill, stroke: &stroke, border, paint: &paint };
     match node.shape {
         Shape::Rectangle => rectangle(out, &at),
         Shape::Person => person(out, &at),
@@ -356,9 +355,9 @@ fn node(out: &mut String, node: &Node) {
     } else {
         // A stack: the ones behind first.
         for corner in &node.behind {
-            shape(out, node, corner.x, corner.y, true);
+            shape(out, node, [corner.x, corner.y, node.width, node.height], true);
         }
-        shape(out, node, node.x, node.y, false);
+        shape(out, node, [node.x, node.y, node.width, node.height], false);
     }
     if let Some(icon) = &node.icon {
         let _ = write!(
@@ -424,8 +423,15 @@ fn legend(out: &mut String, legend: &Legend, gray: &str) {
         n(legend.height),
         esc(&legend.stroke),
     );
-    for node in &legend.nodes {
-        shape(out, node, node.x, node.y, false);
+    // Draw at twice the sample size so fixed details such as heads,
+    // tabs and bezels shrink with the outline. Leave text and arrows at 1:1.
+    if !legend.nodes.is_empty() {
+        out.push_str(r#"<g transform="scale(0.5)">"#);
+        for node in &legend.nodes {
+            let rect = [node.x, node.y, node.width, node.height];
+            shape(out, node, rect.map(|v| v * 2.0), false);
+        }
+        out.push_str("</g>");
     }
     for edge in &legend.edges {
         line(out, edge, false);
@@ -568,11 +574,22 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
         node(&mut out, item);
         outline(&mut out, item);
     }
+    let paper = esc(options.background.as_deref().unwrap_or("#fff"));
     for item in &diagram.edges {
-        if !item.labels.is_empty() {
+        if let Some([left, top, right, bottom]) = item.label_bounds() {
             let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
             marked(&mut out, item.mark.as_ref());
             out.push('>');
+            // Mask the stroke beneath the words without hiding the rest of the route.
+            let _ = write!(
+                out,
+                r#"<rect class="caption" x="{}" y="{}" width="{}" height="{}" rx="3" fill="{paper}" fill-opacity="0.94" stroke="{}" stroke-opacity="0.28"/>"#,
+                n(left - 3.0),
+                n(top - 1.0),
+                n(right - left + 6.0),
+                n(bottom - top + 2.0),
+                esc(&item.color)
+            );
             let ink = (item.color == c4_layout::theme::LINE_GRAY).then_some(gray);
             for label in &item.labels {
                 text(&mut out, label, ink);

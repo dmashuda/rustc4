@@ -78,6 +78,14 @@ struct End<'a> {
 }
 
 impl End<'_> {
+    // Switching between graph and port coordinates is its own inverse.
+    fn orient(&self, line: &mut [Point]) {
+        self.side.1.orient(line);
+        if self.back {
+            line.reverse();
+        }
+    }
+
     // A reversed graph edge arrives at the start of the stored line.
     fn arrives(&self) -> bool {
         self.back != self.edge.reversed
@@ -87,7 +95,7 @@ impl End<'_> {
 fn crowded_arrivals(fan: &[End<'_>]) -> bool {
     let mut last = f64::NEG_INFINITY;
     for end in fan.iter().filter(|e| e.arrives()) {
-        if end.x - last < stroke::TIP_WIDTH {
+        if end.x - last < APART {
             return true;
         }
         last = end.x;
@@ -95,11 +103,11 @@ fn crowded_arrivals(fan: &[End<'_>]) -> bool {
     false
 }
 
-/// Adjacent tips closer than a stroked normal arrow form one cluster.
+/// Adjacent ports closer than the minimum spacing form one cluster.
 /// Try to make room for the whole cluster, then just the next neighbor.
 /// Only accepted moves free space for the following ends.
 fn spread(fan: &mut [End<'_>], side: Interval, mut try_move: impl FnMut(End<'_>, f64) -> Option<f64>) {
-    let mut groups = fan.chunk_by_mut(|a, b| b.x - a.x < stroke::TIP_WIDTH).peekable();
+    let mut groups = fan.chunk_by_mut(|a, b| b.x - a.x < APART).peekable();
     let mut left = side.lo;
     while let Some(group) = groups.next() {
         let right = groups.peek().map_or(side.hi, |next| side.hi.min(next[0].x - APART));
@@ -849,18 +857,12 @@ impl<'a> Router<'a> {
                     if inset == APART && !end.arrives() {
                         return None;
                     }
-                    let End { at, back, edge, input, .. } = end;
+                    let End { at, edge, input, .. } = end;
                     let route = routes[input].as_mut()?;
                     let mut pts = self.lines[at].clone();
-                    axis.orient(&mut pts);
-                    if back {
-                        pts.reverse();
-                    }
+                    end.orient(&mut pts);
                     let dx = self.adjust(at, edge, labels, &mut pts, Adjustment::Separate(axis, shift))?;
-                    if back {
-                        pts.reverse();
-                    }
-                    axis.orient(&mut pts);
+                    end.orient(&mut pts);
                     route.points = self.drawing_points(&pts, edge.reversed);
                     self.lines[at] = pts;
                     Some(dx)

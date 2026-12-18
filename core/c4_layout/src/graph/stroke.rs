@@ -6,7 +6,6 @@ use crate::{Anchor, Label, Marker, Point, draw::round};
 use c4_model::{Arrow, RelationStyle};
 
 const HALF_TIP: f64 = 4.5;
-pub(super) const TIP_WIDTH: f64 = 2.0 * HALF_TIP + crate::Edge::STROKE_WIDTH;
 
 /// Clip at the last exit from the source and the first entry into the target.
 /// A detour can cross a group border more than once.
