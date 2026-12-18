@@ -91,33 +91,7 @@ fn compact(edge: &Edge) -> Vec<Point> {
     points
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum Retry {
-    Align,
-    Compact,
-    Local,
-    Columns,
-    Balance,
-}
-
 pub(super) const MAX_EDGES: usize = 64;
-
-/// Port order follows intermediate lanes, but obstacle avoidance can
-/// change the order of the finished curves. Only retry a crossed drawing.
-pub(crate) fn route(mut layout: impl FnMut(bool) -> (Diagram, Routes)) -> (Diagram, Routes) {
-    let (spread, score) = layout(true);
-    if score.crossings == 0 {
-        return (spread, score);
-    }
-    let (direct, other) = layout(false);
-    // For equal totals, prefer paths that do not cross their own fan.
-    if (other.crossings, other.shared) < (score.crossings, score.shared) && !super::labels::obscured(&direct)
-    {
-        (direct, other)
-    } else {
-        (spread, score)
-    }
-}
 
 /// Height needed to display the diagram in a 16:9 viewport.
 pub(super) fn fit(width: f64, height: f64) -> f64 {
@@ -128,29 +102,36 @@ fn viewport(d: &Diagram) -> f64 {
     fit(d.width, d.height)
 }
 
-pub(crate) fn widescreen(
-    (best, score): (Diagram, Routes),
+/// Minimum improvement worth another layout.
+pub(super) fn fit_limit(height: f64) -> f64 {
+    height / 1.1
+}
+
+pub(super) fn widescreen(
+    (best, score): (Diagram, Quality),
+    crossed_fit: Option<f64>,
     trial: impl FnOnce(f64) -> Option<Diagram>,
 ) -> Diagram {
-    // Leave a clean landscape layout alone. A small scale change is
-    // rarely worth disturbing aligned labels or parallel branches.
-    if (best.width >= best.height && score.crossings == 0)
+    // Preserve a clean landscape layout unless removing crossings cost
+    // substantial screen space. A horizontal flow may recover that space.
+    let oversized = crossed_fit.is_some_and(|size| size < fit_limit(viewport(&best)));
+    if (best.width >= best.height && score.crossings == 0 && !oversized)
         || viewport(&best) > best.height
         || !(2..=MAX_EDGES).contains(&best.edges.len())
     {
         return best;
     }
     // Require at least 10% more readable scale to change direction.
-    let limit = viewport(&best) / 1.1;
+    let limit = fit_limit(viewport(&best));
     let Some(next) = trial(limit) else { return best };
-    let candidate = Routes::measure(&next);
+    let candidate = Quality::measure(&next);
     if viewport(&next) < limit
         && candidate.crossings <= score.crossings
         // A longer route must earn at least the same proportional gain in scale.
         && candidate.cost * viewport(&next) <= score.cost * viewport(&best)
         && candidate.shared <= score.shared
-        && !super::labels::obscured(&next)
-        && super::labels::crowding(&next) <= super::labels::crowding(&best)
+        && !candidate.obscured
+        && candidate.crowded <= score.crowded
     {
         next
     } else {
@@ -158,75 +139,28 @@ pub(crate) fn widescreen(
     }
 }
 
-pub(crate) fn choose(
-    mut best: Diagram,
-    mut retry: impl FnMut(Retry, f64) -> Option<Diagram>,
-) -> (Diagram, Routes) {
-    if !(2..=MAX_EDGES).contains(&best.edges.len()) {
-        return (best, Routes::default());
-    }
-    let mut current = Routes::measure(&best);
-    // All packing attempts share a single crossing allowance.
-    let limit_crossings = current.crossings + 1;
-    for kind in [Retry::Align, Retry::Compact, Retry::Local, Retry::Columns, Retry::Balance] {
-        if matches!(kind, Retry::Align) && current.crossings == 0 {
-            continue;
-        }
-        let area = best.width * best.height;
-        // A narrower, taller arrangement can fit a smaller diagonal. Its
-        // area is at most half the squared diagonal, attained by a square.
-        let diagonal = |d: &Diagram| d.width * d.width + d.height * d.height;
-        let limit = match kind {
-            Retry::Align => area,
-            Retry::Columns => diagonal(&best) / 2.0,
-            _ => area - 1.0,
-        };
-        let Some(next) = retry(kind, limit) else { continue };
-        let new_area = next.width * next.height;
-        if new_area > limit || (new_area > area && diagonal(&next) >= diagonal(&best)) {
-            continue;
-        }
-        let packing = matches!(kind, Retry::Columns | Retry::Balance);
-        let fits_better = viewport(&next) < viewport(&best);
-        if matches!(kind, Retry::Balance) && !fits_better {
-            continue;
-        }
-        let candidate = Routes::measure(&next);
-        let crossings_ok = match kind {
-            Retry::Align => candidate.crossings < current.crossings,
-            Retry::Columns | Retry::Balance => {
-                candidate.crossings < current.crossings
-                    || (fits_better && candidate.crossings == current.crossings)
-            }
-            _ => candidate.crossings <= limit_crossings,
-        };
-        if crossings_ok
-            && candidate.improves(&current)
-            && (!packing || !super::labels::obscured(&next))
-            && super::labels::crowding(&next) <= super::labels::crowding(&best)
-        {
-            best = next;
-            current = candidate;
-        }
-    }
-    (best, current)
-}
-
 #[derive(Default)]
-pub(crate) struct Routes {
-    shared: usize,
-    crossings: usize,
+pub(super) struct Quality {
+    pub(super) shared: usize,
+    pub(super) crossings: usize,
+    pub(super) crowded: usize,
+    pub(super) obscured: bool,
     cost: f64,
-    detour: f64,
 }
 
-impl Routes {
-    fn measure(d: &Diagram) -> Self {
+impl Quality {
+    pub(super) fn measure(d: &Diagram) -> Self {
         let lines: Vec<_> = d.edges.iter().map(compact).collect();
         let distance = |a: Point, b: Point| (a.x - b.x).hypot(a.y - b.y);
-        let mut result = Self::default();
+        let mut result = Self {
+            crowded: super::labels::crowding(d),
+            obscured: super::labels::obscured(d) || hits_navigation(d),
+            ..Self::default()
+        };
         for (i, line) in lines.iter().enumerate() {
-            let [start, .., end] = line.as_slice() else { continue };
+            if line.len() < 2 {
+                continue;
+            }
             let length = line.windows(2).map(|p| distance(p[0], p[1])).sum::<f64>();
             let edge = &d.edges[i];
             for (other, path) in d.edges.iter().zip(&lines[..i]) {
@@ -242,19 +176,14 @@ impl Routes {
                 }
             }
             result.cost += length + super::CORNER * turns(line);
-            result.detour = result.detour.max(length - distance(*start, *end));
         }
         result
     }
+}
 
-    /// Allow one extra crossing only when both overall travel and the
-    /// worst detour drop by at least two rank gaps.
-    fn improves(&self, old: &Self) -> bool {
-        let saving = 2.0 * super::RANK_SEP;
-        match self.crossings.saturating_sub(old.crossings) {
-            0 => self.cost <= old.cost,
-            1 => self.cost + saving <= old.cost && self.detour + saving <= old.detour,
-            _ => false,
-        }
-    }
+fn hits_navigation(d: &Diagram) -> bool {
+    d.nodes.iter().filter_map(|n| n.navigation_center()).any(|p| {
+        let h = crate::Node::NAVIGATION_SIZE * 0.5;
+        d.edges.iter().any(|e| super::stroke::path_hits(&e.path, [p.x - h, p.y - h, p.x + h, p.y + h]))
+    })
 }

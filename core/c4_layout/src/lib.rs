@@ -126,7 +126,12 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         d
     } else {
         let ranks = measure::ranks(view, &index);
-        arrange(view, &in_nodes, &in_edges, &ranks, draw)
+        let render = |placed, horizontal| {
+            let mut d = draw(placed, horizontal);
+            graph::labels::associate(&mut d, &in_nodes);
+            d
+        };
+        graph::planning::plan(view, &in_nodes, &in_edges, &ranks, render)
     };
     if options.legend
         && let Some(legend) = legend::legend(view, colors, diagram.width)
@@ -134,37 +139,6 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         legend::put_over(&mut diagram, legend);
     }
     diagram
-}
-
-fn arrange(
-    view: &ComputedView,
-    nodes: &[graph::InNode],
-    edges: &[graph::InEdge],
-    ranks: &[graph::InRank],
-    draw: impl Fn(graph::Output, bool) -> Diagram,
-) -> Diagram {
-    let render = |placed, horizontal| {
-        let mut d = draw(placed, horizontal);
-        graph::labels::associate(&mut d, nodes);
-        d
-    };
-    let best = graph::quality::route(|spread| {
-        let render = |placed| render(placed, view.direction.is_horizontal());
-        let (first, mut retry) =
-            graph::layouts(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks, spread);
-        graph::quality::choose(render(first), |kind, limit| retry(kind, limit).map(render))
-    });
-    if view.explicit_direction
-        || view.direction != c4_model::Direction::TopBottom
-        || !ranks.is_empty()
-        || view.kind.is_dynamic()
-    {
-        best.0
-    } else {
-        graph::quality::widescreen(best, |limit| {
-            graph::wide(nodes, edges, limit).map(|placed| render(placed, true))
-        })
-    }
 }
 
 /// Lays out a view beside what it was: every box and line of either, and
