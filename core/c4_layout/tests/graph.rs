@@ -1279,3 +1279,30 @@ fn balanced_rows_keep_linked_pairs_in_reading_order() {
         }
     }
 }
+
+#[test]
+fn a_lane_must_fit_every_row_between_its_endpoints() {
+    let mut cons = Separations::new(6);
+    for i in 0..3 {
+        cons.push((3, i, 10.));
+        cons.push((i, 4, 10.));
+    }
+    cons.push((0, 5, EDGE_SEP));
+    let mut x = [20., 30., 40., 0., 100., 60.];
+    let lane = cons.lane(&[0, 1, 2], &x).unwrap();
+    assert_eq!((lane.lo, lane.hi), (10., 60. - EDGE_SEP));
+    x[5] = 30.;
+    assert!(cons.lane(&[0, 1, 2], &x).is_none());
+}
+
+#[test]
+fn busy_caption_rows_use_existing_space_before_adding_more() {
+    let nodes = boxes(6);
+    let edges = [0, 1, 2].map(|i| InEdge { label_w: 32., label_h: 16., ..line(i, i + 3) });
+    let gap = |requested| {
+        let out = layout_spaced(&nodes, &edges, Direction::TopBottom, requested, None, &[]);
+        out.nodes[3].y - out.nodes[0].y - out.nodes[0].h - edges[0].label_h
+    };
+    assert!(gap(None) > RANK_SEP);
+    assert_eq!(gap(Some(140.)), 140.);
+}

@@ -1184,7 +1184,7 @@ impl Graph {
             project(&cons, &topo, &mut x, &weight);
         }
         self.settle_within(&cons, &pulls, &mut x);
-
+        self.align_lanes(&cons, &mut x);
         for (i, node) in self.nodes.iter_mut().enumerate() {
             node.x = x[i];
         }

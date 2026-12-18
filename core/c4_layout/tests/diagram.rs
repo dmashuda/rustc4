@@ -699,3 +699,43 @@ fn banking_observability_keeps_the_application_outside_and_reads_forward() {
     assert!(node("monitoring.metrics").y < node("monitoring.collector").y);
     assert!(node("monitoring.collector").y < node("monitoring.traces").y);
 }
+
+#[test]
+fn banking_pods_keep_database_arrivals_apart() {
+    let text = "specification { element service }
+    model {
+        bus = service
+        worker = service {
+            auth = service
+            accounts = service
+            transfers = service
+            alerts = service
+            db = service
+            cache = service
+        }
+        bus -> worker.auth 'Auth'
+        bus -> worker.accounts 'Account'
+        bus -> worker.transfers 'Transfer'
+        bus -> worker.alerts 'Notify'
+        worker.auth -> worker.db 'Users'
+        worker.accounts -> worker.db 'Balances'
+        worker.transfers -> worker.db 'Transactions'
+        worker.alerts -> worker.db 'Notifications'
+        worker.auth -> worker.cache 'Sessions'
+        worker.accounts -> worker.cache 'Lookup'
+        worker.transfers -> worker.cache 'Send'
+        worker.alerts -> worker.cache 'Subscribe'
+    }
+    views { view index { include *, worker.*; autoLayout TopBottom } }";
+    let ws = c4_model::load(&[c4_model::Source { name: "pods.c4".into(), text: text.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let d = crate::layout(&ws.model.compute_view("index").unwrap(), &ws.model.colors);
+    check_clearance(&d);
+    for target in ["worker.db", "worker.cache"] {
+        let mut tips: Vec<_> =
+            d.edges.iter().filter(|e| e.target == target).map(|e| e.path.last().unwrap().x).collect();
+        tips.sort_by(f64::total_cmp);
+        assert_eq!(tips.len(), 4);
+        assert!(tips.windows(2).all(|p| p[1] - p[0] >= 11.99), "{tips:?}");
+    }
+}
