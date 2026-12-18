@@ -28,7 +28,8 @@
     --dot: #2a2f38;
   }
 
-  .world text[data-neutral] {
+  .world text[data-neutral],
+  .world .group .GroupTitle {
     fill: var(--text);
   }
 }
@@ -382,10 +383,6 @@ button {
   filter: brightness(1.08);
 }
 
-.world .edge-label .caption {
-  fill: var(--panel);
-}
-
 .world .edge:hover > path:not(.hit) {
   stroke-width: 2.6;
 }
@@ -410,8 +407,9 @@ button {
   fill: var(--accent);
 }
 
-.world .edge-label[data-selected="true"] text {
-  fill: var(--accent);
+.world .edge-label[data-selected="true"] .caption {
+  stroke: var(--accent);
+  stroke-width: 2;
 }
 
 .world [data-faded="true"] {

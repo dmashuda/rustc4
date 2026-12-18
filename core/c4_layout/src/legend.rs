@@ -9,7 +9,7 @@ use crate::diagram::{Anchor, Diagram, Edge, Legend, Node, TextRole};
 use crate::draw::{line_of, round};
 use crate::graph::stroke::finish;
 use crate::measure::{GROUP_TITLE_SIZE, TextBlock};
-use crate::{draw, theme};
+use crate::{draw, text, theme};
 
 /// From the edge of the drawing to the legend's frame.
 pub(crate) const LEGEND_MARGIN: f64 = 24.0;
@@ -118,7 +118,7 @@ fn sample_edge(
 
 /// The legend for a view, over a drawing this wide: one entry for each
 /// different look that has a `notation`, boxes first, in the order they
-/// first appear. As wide as the drawing, in rows of about the same length.
+/// first appear. Rows are balanced across the available width.
 pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, width: f64) -> Option<Legend> {
     let entries = entries(view);
     if entries.is_empty() {
@@ -147,10 +147,14 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
     // and never one long thin row.
     let rows = entries.len().div_ceil(fit.min(LEGEND_COLUMNS));
     let columns = entries.len().div_ceil(rows);
-    // The frame is as wide as the drawing over it, the columns spread
-    // evenly across it.
-    let inner = (columns as f64 * cell_w + (columns - 1) as f64 * ENTRY_GAP_X).max(room);
-    let pitch = (inner + ENTRY_GAP_X) / columns as f64;
+    // Keep short keys together. Put the heading beside a single row
+    // only when it fits without rewrapping any entries.
+    let needed = columns as f64 * cell_w + (columns - 1) as f64 * ENTRY_GAP_X;
+    let heading = text::width("Legend", GROUP_TITLE_SIZE, true).ceil() + ENTRY_GAP_X;
+    let inline = rows == 1 && needed + heading <= room;
+    let offset = if inline { heading } else { 0.0 };
+    let inner = if inline { needed + offset } else { needed.max(room) };
+    let pitch = (inner - offset + ENTRY_GAP_X) / columns as f64;
     let (x, y) = (LEGEND_MARGIN, LEGEND_MARGIN);
     let legend_w = 2.0 * LEGEND_PAD + inner;
     let title = draw::caption(
@@ -164,11 +168,14 @@ pub(crate) fn legend(view: &ComputedView, colors: &BTreeMap<String, String>, wid
     let mut labels = vec![title];
     let (mut nodes, mut edges) = (Vec::new(), Vec::new());
     // Only the row containing a wrapped caption needs to grow.
-    let mut top = y + LEGEND_PAD + LEGEND_TITLE;
+    let mut top = y + LEGEND_PAD + if inline { 0.0 } else { LEGEND_TITLE };
     for (samples, blocks) in entries.chunks(columns).zip(words.chunks(columns)) {
         let height = blocks.iter().map(|b| b.h).fold(SAMPLE_H, f64::max);
+        if inline {
+            labels[0].y = round(crate::measure::baseline(top, height, GROUP_TITLE_SIZE));
+        }
         for (i, ((sample, notation), lines)) in samples.iter().zip(blocks).enumerate() {
-            let left = x + LEGEND_PAD + i as f64 * pitch;
+            let left = x + LEGEND_PAD + offset + i as f64 * pitch;
             let sample_y = top + (height - SAMPLE_H) / 2.0;
             match sample {
                 Sample::Node(node) => nodes.push(sample_node(node, notation, left, sample_y, colors)),

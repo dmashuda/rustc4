@@ -297,6 +297,10 @@ pub(crate) fn layouts(
         graph.across(edges);
         graph.spans();
         graph.fill_in(edges);
+        // A single file of boxes and labels needs no room for branching.
+        if rank_gap.is_none() && graph.ranks.iter().all(|row| row.len() <= 1) {
+            graph.rank_sep = NODE_SEP;
+        }
         graph.order(ranks.is_empty());
         position(graph)
     };

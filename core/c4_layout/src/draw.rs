@@ -43,7 +43,7 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
         text: text::fit(&node.title, header.room, GROUP_TITLE_SIZE, true),
         size: GROUP_TITLE_SIZE,
         bold: true,
-        color: swatch.fill.clone(),
+        color: swatch.stroke.clone(),
         anchor: Anchor::Start,
         role: TextRole::GroupTitle,
     };
@@ -84,7 +84,13 @@ pub(crate) fn node(
         Measured::Group(header) => {
             let (labels, icon) = group_title(node, header.place(rect), &swatch);
             // A tint, so what is inside stays the subject.
-            let tint = if node.style.opacity < 1.0 { node.style.opacity } else { 0.07 };
+            let tint = if node.style.opacity < 1.0 {
+                node.style.opacity
+            } else if depth == 0 {
+                0.10
+            } else {
+                0.06
+            };
             (labels, icon, tint, swatch.fill.clone())
         }
         Measured::Box(s) => {
@@ -93,7 +99,7 @@ pub(crate) fn node(
                 behind.push(Point { x: round(rect.x + s.stack), y: round(rect.y + s.stack) });
             }
             let words = labels(&s.words, rect.x + s.centre, rect.y + s.top, Anchor::Middle, |role| {
-                if role == TextRole::Title { &swatch.text } else { &swatch.text_soft }
+                if role == TextRole::Technology { &swatch.text_soft } else { &swatch.text }
             });
             let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
             (words.collect(), icon, 1.0, swatch.stroke)

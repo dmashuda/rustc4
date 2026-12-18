@@ -391,7 +391,8 @@ fn size_padding_and_text_size_change_the_box() {
     // The same words, the same lines, more room around them.
     assert_eq!(roomy.labels.len(), plain.labels.len());
     assert!(roomy.width > plain.width && roomy.height > plain.height);
-    assert_eq!(plain.labels[0].size, TITLE_SIZE);
+    assert!(plain.labels[0].size > TITLE_SIZE);
+    assert_eq!(roomy.labels[0].size, TITLE_SIZE);
     assert_eq!(loud.labels[0].size, 21.75);
     assert!(loud.height > plain.height);
     // Text stays inside its box, whatever its size.
@@ -870,7 +871,7 @@ fn a_fitted_frame_heading_and_wrapped_legend_keep_their_measured_room() {
     let lines = &legend.labels[1..];
     assert_eq!(lines.len(), 3);
     assert!(lines[2].text.ends_with('…'));
-    assert_eq!(lines[1].y - lines[0].y, lines[2].y - lines[1].y);
+    assert!(lines.windows(2).all(|pair| (pair[1].y - pair[0].y - 16.5).abs() < 0.01));
 }
 
 #[test]
@@ -889,4 +890,20 @@ fn two_lines_of_legend_text_fit_beside_the_sample() {
         legend.labels.iter().all(|l| !l.text.ends_with('…')
             && l.x + text::width(&l.text, l.size, l.bold) <= legend.x + legend.width)
     );
+}
+
+#[test]
+fn a_short_legend_shares_one_line_with_its_heading() {
+    let d = drawn(
+        "specification { element box { notation 'Service' } }
+        model { a = box; b = box; c = box }
+        views { view index { include * } }",
+    );
+    let legend = d.legend.unwrap();
+    let title = &legend.labels[0];
+    let sample = &legend.nodes[0];
+    assert!(title.x + text::width(&title.text, title.size, true) < sample.x);
+    assert!(title.y > sample.y && title.y < sample.y + sample.height);
+    assert!(legend.width < d.width - 2.0 * LEGEND_MARGIN);
+    assert_eq!(legend.height, sample.height + 2.0 * crate::legend::LEGEND_PAD);
 }
