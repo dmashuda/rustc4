@@ -67,9 +67,9 @@ root.
 Inside the image `serve` listens on every interface (the image sets
 `RUSTC4_HOST=0.0.0.0`), which is what lets `-p 8080:8080` reach it.
 
-The `latest` tag follows the newest release. A version tag such as
-`ghcr.io/dmashuda/rustc4:v0.7.0` never changes. Images are attested in the
-same way as the archives:
+Stable releases also update `latest`. For reproducible deployments, pin the
+verified image by digest (`ghcr.io/dmashuda/rustc4@sha256:…`). GitHub release
+immutability does not apply to container tags. Verify the image with:
 
 ```bash
 gh attestation verify oci://ghcr.io/dmashuda/rustc4:v0.7.0 --repo dmashuda/rustc4

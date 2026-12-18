@@ -32,6 +32,7 @@ concurrency:
 jobs:
   check:
     name: tag is on main
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -44,7 +45,7 @@ jobs:
       # A tag can be pushed from any branch, or from none. Only what has
       # been merged is released.
       - name: The tag names a version, and its commit is on main
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -54,6 +55,7 @@ jobs:
           fi
           git fetch --no-tags origin main
           commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          test "$commit" = "$(git rev-parse HEAD)"
           if ! git merge-base --is-ancestor "$commit" origin/main; then
             echo "::error::$TAG is at $commit, which is not on main. Merge it first, then tag the commit on main."
             exit 1
@@ -62,10 +64,10 @@ jobs:
       - name: Version
         id: version
         env:
-          REF_TYPE: ${{ github.ref_type }}
+          EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "$REF_TYPE" = tag ]; then
+          if [ "$EVENT" = push ]; then
             echo "version=$REF_NAME" >> "$GITHUB_OUTPUT"
           else
             echo "version=rehearsal-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
@@ -115,7 +117,7 @@ jobs:
         env:
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          bazel build --config=release \
+          bazel build --lockfile_mode=error --config=release \
             "--//tools/docker:source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             "--//tools/docker:version=$VERSION" \
             "--//tools/docker:revision=$GITHUB_SHA" \
@@ -325,7 +327,7 @@ jobs:
   publish:
     name: attest and publish
     needs: [check, build, macos, linux, windows]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     # Only this job can sign or publish, and it runs none of the
     # repository's code: it takes the archives and the image the builds
@@ -363,40 +365,51 @@ jobs:
           name: image
           path: image
 
-      # The image the build made, file for file: one name over both
-      # architectures, from which Docker takes whichever the machine is.
-      # Its digest is the one the build reported.
-      - name: Push the image
+      # Upload by digest. No version or latest tag moves if signing or
+      # verification fails. Both architectures share the signed index.
+      - name: Stage the image by digest
         id: image
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           name="ghcr.io/${GITHUB_REPOSITORY,,}"
           tar -xf image/image-index.tar -C image
-          # To Docker's file as well as skopeo's own: it is where the
-          # attestation below looks for who may write beside the image.
+          digest=$(jq -er '.manifests[0].digest' image/index/index.json)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           echo "$GH_TOKEN" | skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          # v1.2.3-rc.1 is a pre-release: `latest` stays where it was.
-          tags=("$TAG")
-          case "$TAG" in *-*) ;; *) tags+=(latest) ;; esac
-          for tag in "${tags[@]}"; do
-            skopeo copy --all --preserve-digests --digestfile digest \
-              oci:image/index "docker://$name:$tag"
-          done
-          digest=$(cat digest)
+          skopeo copy --all --preserve-digests --digestfile digest \
+            oci:image/index "docker://$name@$digest"
+          test "$(cat digest)" = "$digest"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "$name:$TAG@$digest"
 
-      # The same for the image, kept beside it in the registry. Verify with
-      #   gh attestation verify oci://ghcr.io/<owner>/rustc4:<version> --repo <owner>/rustc4
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: provenance
         with:
           subject-name: ${{ steps.image.outputs.name }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
+
+      - name: Verify the staged index and promote it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: |
+          gh attestation verify "oci://$NAME@$DIGEST" --bundle "$BUNDLE" \
+            --repo "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --deny-self-hosted-runners
+
+          tags=("$GITHUB_REF_NAME")
+          case "$GITHUB_REF_NAME" in *-*) ;; *) tags+=(latest) ;; esac
+          for tag in "${tags[@]}"; do
+            skopeo copy --all --preserve-digests --digestfile promoted \
+              "docker://$NAME@$DIGEST" "docker://$NAME:$tag"
+            test "$(cat promoted)" = "$DIGEST"
+          done
 
       - name: Publish the release
         env:
