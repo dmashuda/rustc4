@@ -54,3 +54,30 @@ fn empty_views_have_a_finite_canvas() {
         draw("specification { element box } model { a = box } views { view index { include *; exclude * } }");
     assert!(d.nodes.is_empty() && d.width.is_finite() && d.height.is_finite());
 }
+
+#[test]
+fn a_dense_pipeline_competes_with_the_routed_flow() {
+    // Every service calls every later one except 1 -> 3 and 1 -> 5.
+    // Centre chords underestimate the crossings after folding this column.
+    let mut model = String::from(
+        "specification { element sys; element box }
+        model { o0 = box 'o0'; c = sys 'C' {\n",
+    );
+    for i in 0..7 {
+        model.push_str(&format!("n{i} = box 'Service {i}'\n"));
+    }
+    model.push_str("}\n");
+    for i in 0..7 {
+        for j in i + 1..7 {
+            if i != 1 || !matches!(j, 3 | 5) {
+                model.push_str(&format!("c.n{i} -> c.n{j} 'uses'\n"));
+            }
+        }
+    }
+    model.push_str("o0 -> c.n0 'uses'\n} views { view index { include *, c.* } }");
+    let diagram = draw(&model);
+    assert_eq!(diagram.edges.len(), 20);
+    let quality = planning::measure(&diagram);
+    assert!(!quality.obscured);
+    assert!(quality.crossings() <= 5, "{} crossings", quality.crossings());
+}

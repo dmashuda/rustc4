@@ -29,6 +29,7 @@ pub enum Ports {
     Direct,
 }
 
+#[derive(Clone)]
 pub struct Draft<'a> {
     graph: Graph,
     inputs: Rc<Inputs>,
@@ -48,29 +49,26 @@ impl Problem<'_> {
     }
 
     pub fn rank(&self) -> Ranked<'_> {
-        self.orient(self.view.direction)
-    }
-
-    fn orient(&self, direction: Direction) -> Ranked<'_> {
         let v = self.view;
         let (graph, inputs) =
-            Graph::ranked(self.nodes, self.edges, direction, v.rank_gap, v.node_gap, self.ranks);
+            Graph::ranked(self.nodes, self.edges, v.direction, v.rank_gap, v.node_gap, self.ranks);
         Ranked { graph, inputs: Rc::new(inputs), problem: self }
     }
 
-    pub fn horizontal(&self) -> Option<Draft<'_>> {
+    /// Judge a change of direction against the finished original-axis routes.
+    pub fn widescreen(&self, diagram: Diagram, score: Quality) -> Diagram {
         let v = self.view;
         if v.direction != Direction::TopBottom
             || v.explicit_direction
             || v.kind.is_dynamic()
             || !self.ranks.is_empty()
-            || !super::pack::branching(self.nodes.len(), self.edges)
         {
-            return None;
+            return diagram;
         }
-        let mut ranked = self.orient(Direction::LeftRight);
-        ranked.graph = ranked.graph.boundary();
-        Some(ranked.flow(Ports::Direct))
+        quality::widescreen((diagram, score.routes), |limit| {
+            let wide = (self.render)(super::wide(self.nodes, self.edges, limit)?, true);
+            (!hits_navigation(&wide)).then_some(wide)
+        })
     }
 }
 
@@ -92,17 +90,16 @@ impl<'a> Ranked<'a> {
             return None;
         }
         let g = &self.graph;
+        let parallel = g.clusters[super::ROOT].children.len() >= 2;
         let graph = match kind {
             Packing::Columns => g.columns()?,
-            Packing::Compact => g.compact().0?,
-            Packing::Balance => g.balanced()?,
-            Packing::Local => {
-                if g.clusters[super::ROOT].children.len() < 2 {
-                    return None;
-                }
+            Packing::Compact if parallel => g.compact().0?,
+            Packing::Balance if !parallel => g.balanced()?,
+            Packing::Local if parallel => {
                 let (one, all) = g.compact();
                 all.or(one).unwrap_or_else(|| g.clone())
             }
+            _ => return None,
         };
         Some(Self { graph, inputs: self.inputs.clone(), problem: self.problem }.prepare(Some(kind)))
     }
@@ -147,13 +144,14 @@ impl Draft<'_> {
     }
 
     /// Reuse ranks and placeholder order when only port policy changes.
-    pub fn direct(&mut self) -> bool {
+    pub fn direct(&self) -> Option<Self> {
         if !self.graph.spread {
-            return false;
+            return None;
         }
-        self.graph.spread = false;
-        self.reposition();
-        true
+        let mut next = self.clone();
+        next.graph.spread = false;
+        next.reposition();
+        Some(next)
     }
 
     pub fn align(&mut self) -> bool {
@@ -175,24 +173,28 @@ impl Draft<'_> {
 }
 
 pub struct Quality {
-    pub crossings: usize,
-    pub shared: usize,
+    routes: quality::Routes,
     pub crowded: usize,
     pub obscured: bool,
 }
 
+impl Quality {
+    pub fn crossings(&self) -> usize {
+        self.routes.crossings
+    }
+    pub fn shared(&self) -> usize {
+        self.routes.shared
+    }
+}
+
 pub fn measure(d: &Diagram) -> Quality {
     let r = quality::Routes::measure(d);
-    Quality {
-        crossings: r.crossings,
-        shared: r.shared,
-        crowded: labels::crowding(d),
-        obscured: labels::obscured(d)
-            || d.nodes.iter().filter_map(|n| n.navigation_center()).any(|p| {
-                let h = crate::Node::NAVIGATION_SIZE * 0.5;
-                d.edges
-                    .iter()
-                    .any(|e| super::stroke::path_hits(&e.path, [p.x - h, p.y - h, p.x + h, p.y + h]))
-            }),
-    }
+    Quality { routes: r, crowded: labels::crowding(d), obscured: labels::obscured(d) || hits_navigation(d) }
+}
+
+fn hits_navigation(d: &Diagram) -> bool {
+    d.nodes.iter().filter_map(|n| n.navigation_center()).any(|p| {
+        let h = crate::Node::NAVIGATION_SIZE * 0.5;
+        d.edges.iter().any(|e| super::stroke::path_hits(&e.path, [p.x - h, p.y - h, p.x + h, p.y + h]))
+    })
 }

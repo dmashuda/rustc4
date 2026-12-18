@@ -30,45 +30,38 @@ fn plan(problem: Problem<'_>) -> Diagram {
             }
         }
     }
-    let base = Candidate::new(ranked.flow(Ports::Spread));
-    let flow_score = base.score;
-    let base_fit = fit(base.draft.size());
-    choices.push(base);
-    if groups > 1
-        && let Some(wide) = problem.horizontal()
-        && fit(wide.size()) * 1.10 < base_fit
-    {
-        choices.push(Candidate::new(wide));
-    }
+    let flow = Candidate::new(ranked.flow(Ports::Spread));
     choices.sort_by(|a, b| a.score.total_cmp(&b.score));
-    let mut drafts = choices.into_iter();
-    let mut first = drafts.next().expect("the flow draft is always available");
-    let mut result = Drawing::new(&first.draft);
-    // Stop when the predicted improvement over plain flow is decisive.
-    if result.clear() || (first.score * 1.25 < flow_score && !result.quality.obscured) {
-        return result.diagram;
-    }
-    // Compare different geometry before changing the port order.
-    for (i, next) in drafts.enumerate() {
-        if result.clear() {
-            return result.diagram;
-        }
-        if i > 0 && !result.quality.obscured && result.quality.crossings < 2 {
+    // Straight chords miss detours through dense pipelines. Always compare
+    // a crossed packing against the routed flow, even if it ranked last.
+    let better_estimate = choices.first().is_some_and(|p| p.score < flow.score);
+    choices.insert(usize::from(better_estimate), flow);
+    let mut alternatives = choices.into_iter();
+    let mut best = alternatives.next().expect("flow is always available").draft;
+    let mut result = Drawing::new(&best);
+    for (i, next) in alternatives.enumerate() {
+        if result.clear() || (i > 0 && !result.quality.obscured && result.quality.crossings() < 2) {
             break;
         }
         let other = Drawing::new(&next.draft);
         if result.prefers(&other) {
-            first = next;
+            best = next.draft;
             result = other;
         }
     }
-    if !result.clear() && first.draft.direct() {
-        result = result.better(Drawing::new(&first.draft));
+    if !result.clear()
+        && let Some(direct) = best.direct()
+    {
+        let other = Drawing::new(&direct);
+        if result.prefers(&other) {
+            best = direct;
+            result = other;
+        }
     }
-    if !result.clear() && first.draft.align() {
-        result = result.better(Drawing::new(&first.draft));
+    if !result.clear() && best.align() {
+        result = result.better(Drawing::new(&best));
     }
-    result.diagram
+    problem.widescreen(result.diagram, result.quality)
 }
 
 struct Candidate<'a> {
@@ -119,12 +112,13 @@ impl Drawing {
     }
 
     fn clear(&self) -> bool {
-        self.quality.crossings == 0 && !self.quality.obscured
+        self.quality.crossings() == 0 && !self.quality.obscured
     }
 
     fn prefers(&self, other: &Self) -> bool {
         let (a, b) = (&self.quality, &other.quality);
-        !b.obscured && (a.obscured || (b.crossings, b.shared, b.crowded) < (a.crossings, a.shared, a.crowded))
+        !b.obscured
+            && (a.obscured || (b.crossings(), b.shared(), b.crowded) < (a.crossings(), a.shared(), a.crowded))
     }
 
     fn better(self, other: Self) -> Self {
