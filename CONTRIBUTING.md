@@ -37,17 +37,25 @@ bazel build --config=release --platforms=//bazel:macos_aarch64 //cli    # bazel-
 
 ## Before sending a pull request
 
-Check the Rust changes with the same tools as CI.
+Run the same Rust checks as CI. To apply formatting changes locally,
+run `bazel run @rules_rust//tools/rustfmt`.
 
 ```bash
-bazel test //...                       # every test
-bazel run @rules_rust//tools/rustfmt   # format the Rust
-bazel build --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
+bazel test --lockfile_mode=error //...
+bazel build --lockfile_mode=error \
+    --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
     --output_groups=clippy_checks //core/... //bindings/... //cli/...
+bazel build --lockfile_mode=error \
+    --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect \
+    --output_groups=rustfmt_checks //core/... //bindings/... //cli/...
 ```
 
 `bazel test //core/...` runs only the Rust tests and is the fastest loop
 while you work.
+
+CI and Release use `--lockfile_mode=error`. For dependency updates,
+regenerate `MODULE.bazel.lock` locally with Bazel and commit the reviewed
+changes.
 
 ### Security checks
 
@@ -76,16 +84,23 @@ IDs in `tools/security/dependencies.py`.
 Remove the entries when the PNG renderer moves off those dependencies.
 Other findings fail the build.
 
-Tests cannot tell you whether a layout change looks right. Export the
-examples as PNG and look at them:
+### Checking diagrams
+
+Export each example model separately so duplicate names in unrelated
+models cannot hide a failure. Inspect the PNGs after a layout change.
 
 ```bash
-bazel run //cli -- export png examples -o /tmp/out --background '#fff'
+bazel build //cli
+for model in examples/shop.c4 examples/bigbank.c4 examples/delivery examples/library; do
+  bazel-bin/cli/cli export png "$model" -o "out/$(basename "$model")" --background '#fff'
+done
 ```
 
-That command exits with status 1, because `examples` holds separate models
-and reading them together reports the names they share. Every view is
-still written.
+To refresh the README illustration, regenerate just the `shop` view.
+
+```bash
+bazel-bin/cli/cli export svg examples/shop.c4 --view shop --background '#ffffff' -o docs
+```
 
 [CLAUDE.md](CLAUDE.md) lists the rules the code follows: what belongs in
 Rust and what in a renderer, why layout must be deterministic, which files
@@ -162,12 +177,11 @@ that family. The CLI and the wasm build in a browser therefore break lines
 in the same places and produce the same picture. The web app displays the
 SVG that Rust renders, which is the same SVG the CLI exports.
 
-The layout (`graph.rs`) is a layered algorithm written for this project,
-because Graphviz does not compile to wasm. It assigns ranks, orders each
-rank to reduce crossings, positions boxes by solving separation
-constraints, and routes lines through the rows. Groups are handled at every
-step, so a box inside a system and a box outside it can share a row without
-either overlapping the system's border.
+The graph planner (`core/c4_layout/src/graph/planning.rs`) assigns ranks
+and compares ways to arrange boxes and groups. It uses box geometry to
+estimate fit before routing lines, then checks the finished drawings for
+crossings and obscured labels. Large graphs skip the expensive pairwise
+comparisons. Sequence diagrams have their own layout in `sequence.rs`.
 
 ### One screen, any renderer
 
@@ -186,34 +200,58 @@ run through every renderer.
 
 ## Releasing
 
-A release is a version tag on a commit that is on `main`:
+A push of a new version tag publishes a release. For a rehearsal, run
+**Release** from the Actions tab. Even if you select a tag, a manual
+run only builds and tests the artifacts. PRs that change the release
+workflow or `tools/docker`, `tools/release` or `tools/security` also run
+a rehearsal.
+
+### Publishing a version
+
+Only repository admins can create `v*` tags. These tags cannot be moved
+or deleted, even if the workflow fails. Check the commit and its CI
+results on `main` before tagging. Use a fresh version in the form
+`vMAJOR.MINOR.PATCH`. A suffix such as `-rc.1` creates a prerelease
+and leaves the container's `latest` tag alone.
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git fetch origin main --tags
+commit=$(git rev-parse origin/main)
+git log -1 --oneline "$commit"
+gh run list --workflow ci.yml --commit "$commit" --event push
 ```
 
-`.github/workflows/release.yml` then:
+After confirming that CI passed, use the same shell to tag that exact
+commit. Pushing the tag starts [Release](.github/workflows/release.yml).
 
-1. Checks that the tag is on `main`.
-2. Builds the CLI for every platform (`//tools/release`) on a fresh Linux
-   runner without restoring CI's Bazel cache. The same build packages
-   each Linux binary and a font into a container image (`//tools/docker`).
-3. Runs each binary on a machine of its own platform, and the image on
-   each architecture.
-4. Attests the archives and the CycloneDX dependency inventory, then
-   uploads the image by digest to
-   `ghcr.io/dmashuda/rustc4`. It signs and verifies that digest against the
-   workflow, tag and commit before assigning the version and `latest` tags.
-5. Publishes the archives, inventory and checksums as a GitHub release.
+```bash
+read -r -p 'New version tag (including v) ' version
+git tag -a "$version" -m "$version" "$commit" &&
+  git push origin "refs/tags/$version"
+```
 
-CI and Release use `--lockfile_mode=error`. When changing dependencies, run
-Bazel locally and commit the reviewed changes to `MODULE.bazel.lock`.
+1. The workflow checks that the tag points to the checked-out commit
+   and that the commit is on `main`.
+2. A fresh Linux runner builds all four archives and the two-architecture
+   container image without restoring CI caches. It also generates the
+   CycloneDX SBOM from the Rust and npm lockfiles.
+3. Runners test each archive on its target platform. They test each
+   Linux image with networking disabled for rendering and a loopback
+   port for `serve`.
+4. The publish job attests the archives and SBOM. It stages the image
+   by digest on GHCR and verifies its signed provenance against the
+   workflow, tag and commit before assigning the container tags.
+5. The workflow creates an immutable GitHub release with the archives,
+   SBOM and `SHA256SUMS`. [Verify the published artifacts](docs/install.md#verifying-a-download)
+   and check the [container digest](docs/install.md#container-image).
 
-A tag with a suffix, such as `v0.2.0-rc.1`, is published as a pre-release
-and does not move `latest`.
+If publishing fails, check which steps completed before retrying.
+Container tags can already be live if GitHub release creation fails.
 
-To try a change to the workflow, run it from the Actions tab. It builds the
-same archives and images and publishes nothing, even when run on a tag.
+After publication, update the versioned commands, source commit, archive
+checksum and image digest in the README and install guide.
+
+### Building a local image
 
 To build the image by hand and load it into Docker as `rustc4:arm64` (use
 `load_amd64` for the other architecture):

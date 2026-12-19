@@ -36,8 +36,14 @@ What it gives you:
 The model is every `.c4` and `.likec4` file under the folder the editor has
 open (its *workspace folder* or *root*), with unsaved text in place of what
 is on disk, plus any open file outside it. If the editor names no folder,
-only the open files are read. To read other folders instead, give them:
-`rustc4 lsp ../other-repo ./here`.
+only the open files are read. To read other folders instead, pass them
+explicitly, as in `rustc4 lsp ../other-repo ./here`.
+
+Use source files or directories for the language server. It does not
+unpack JSON bundles. Scans skip hidden directories, `node_modules` and
+symbolic links. Icons and descriptions must be under a
+[model root](cli.md#paths). Include shared asset directories in the
+workspace or pass them on the command line.
 
 To see the diagrams while you edit, run `rustc4 serve <folder>` and open
 http://127.0.0.1:8080 beside the editor. It redraws whenever a file is

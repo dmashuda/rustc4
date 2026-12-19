@@ -7,10 +7,10 @@ describe a system once, as a model written in the
 [LikeC4](https://likec4.dev) language, and every diagram is a view of that
 model. Change the model and the diagrams that show the change are redrawn.
 
-rustc4 is a single binary with nothing else to install. It checks a model,
-exports its views as SVG or PNG, builds a static site with an interactive
-viewer, and serves that viewer locally while you edit. The same binary is
-a language server for editors and an MCP server for AI assistants.
+One binary checks your model, exports SVG, PNG and JSON, and builds an
+interactive site. Rendering works offline. The `serve` command starts a
+local web server for live previews. The same binary speaks LSP to editors
+and MCP to AI assistants over standard input and output.
 
 ![The example shop, from the inside](docs/shop.svg)
 
@@ -52,25 +52,32 @@ this model, [`examples/shop.c4`](examples/shop.c4).
 
 ## Install
 
-Download the archive for your platform from the
-[releases page](https://github.com/dmashuda/rustc4/releases) and put the
-`rustc4` binary on your `PATH`. On Linux x86_64:
+The [v0.9.0 release](https://github.com/dmashuda/rustc4/releases/tag/v0.9.0)
+includes Linux x86_64 and aarch64, macOS arm64 and Windows x86_64 builds.
+On Linux x86_64, run these commands in an empty directory to check the
+archive against the v0.9.0 checksum before installing.
 
 ```bash
-curl -LO https://github.com/dmashuda/rustc4/releases/download/v0.7.0/rustc4-v0.7.0-linux-x86_64.tar.gz
-tar -xzf rustc4-v0.7.0-linux-x86_64.tar.gz
-cp rustc4-v0.7.0-linux-x86_64/rustc4 ~/.local/bin/
+version=v0.9.0
+archive="rustc4-$version-linux-x86_64.tar.gz"
+sha256=f233268535e8418069dd67fb78a9d9d948f1ba05158e4faf60608f31302f894a
+curl -fLO "https://github.com/dmashuda/rustc4/releases/download/$version/$archive" &&
+  printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check - &&
+  tar -xzf "$archive" &&
+  install -Dm755 "rustc4-$version-linux-x86_64/rustc4" "$HOME/.local/bin/rustc4"
 ```
 
-There are also builds for Linux aarch64, macOS arm64 and Windows x86_64,
-and a container image:
+Make sure `$HOME/.local/bin` is on your `PATH`. To try Docker instead,
+run this from a directory containing one model.
 
 ```bash
-docker run --rm -v "$PWD:/work" ghcr.io/dmashuda/rustc4 check .
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+  -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4:v0.9.0 check .
 ```
 
-[docs/install.md](docs/install.md) covers verifying a download, running in
-a container and building from source.
+See the [install guide](docs/install.md) for signed build attestations,
+the software bill of materials (SBOM), a pinned Docker image and
+instructions for building from source.
 
 ## Try it
 
@@ -79,10 +86,11 @@ Clone this repository for the example models, or point the commands at a
 
 ```bash
 rustc4 check examples/shop.c4                 # report problems in the model
-rustc4 serve examples/shop.c4                 # viewer on http://127.0.0.1:8080, redrawn when you save
 rustc4 export svg examples/shop.c4 -o out     # one SVG per view
+rustc4 export json examples/shop.c4 -o out --view shop
 rustc4 export png examples/shop.c4 -o out --view shop
-rustc4 build examples/shop.c4 -o dist         # a static site you can host anywhere
+rustc4 build examples/shop.c4 -o dist         # a static site including the model source
+rustc4 serve examples/shop.c4                 # preview on http://127.0.0.1:8080 until Ctrl-C
 ```
 
 In the viewer, click a box or a line to see what it is and what it connects
@@ -92,9 +100,18 @@ what is inside it.
 [`examples/`](examples) has four models: `shop.c4`, `bigbank.c4` (LikeC4's
 own example), `delivery/` (icons, sizes, `where`, legends) and `library/`
 (relationship styles, Markdown descriptions). Run a command on one of them
-at a time. Given a directory, rustc4 reads every file under it as a single
-model, so `rustc4 check examples` reports the names that more than one of
-them defines.
+at a time. rustc4 combines the `.c4` and `.likec4` files it finds into
+one model, so `rustc4 check examples` reports duplicate names.
+
+## Upgrading to v0.9.0
+
+- **Remote icons** now produce a warning and are omitted. Save the image
+  alongside the model and use `icon ./icons/db.svg` or a quoted
+  `data:image/…` URL. Links still open when you click them.
+- **Shared files** must be inside the [input roots](docs/cli.md#paths).
+  Scans skip symbolic links. Pass the target directory explicitly, for
+  example `rustc4 check app shared`. If a bundle is missing assets,
+  rebuild it with the directories that contain them.
 
 ## Documentation
 
@@ -127,10 +144,8 @@ rustc4 is a separate implementation of the same language, not a fork.
   viewer marks what was added, changed or removed since the design you
   last accepted, so you review the change and not the whole model again.
   See [docs/review.md](docs/review.md).
-- **A smaller language.** Some LikeC4 features are missing. Each one
-  produces a "not supported yet" warning and the rest of the model is still
-  drawn. The list is in
-  [docs/language.md](docs/language.md#not-supported-yet).
+- **Language support.** See the [unsupported LikeC4 features](docs/language.md#not-supported-yet)
+  for warnings and fallback behavior.
 
 ## Contributing
 

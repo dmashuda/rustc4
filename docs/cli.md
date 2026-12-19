@@ -10,30 +10,50 @@ rustc4 bundle <path>... -o <file.json>
 rustc4 query  <path>... -- <question>
 rustc4 accept <path>...
 rustc4 mcp    <path>...
-rustc4 lsp    [<path>...]
+rustc4 lsp    [--stdio] [<path>...]
 ```
 
-`rustc4 --help` prints the same list with a line about each.
+Run `rustc4 --help` for a summary of the commands and options.
+
+Checking, bundling and rendering work offline. Only [`serve`](#serve)
+opens a network listener. The language server and MCP use standard input
+and output. An editor or AI client can still send data to its own services.
 
 ## Paths
 
-Every command takes one or more paths. A path is one of:
+Give one or more local paths to combine their sources into one model.
+The language server can also use the editor's workspace folders when
+you omit the paths.
 
-- a `.c4` or `.likec4` file;
-- a directory, which is searched for those files. Hidden directories and
-  `node_modules` are skipped;
-- a bundle, the `.json` file that [`rustc4 bundle`](#bundle) writes.
+| Input | What rustc4 reads |
+| --- | --- |
+| A `.c4` or `.likec4` file | That model file. Its parent directory is a root for icons and descriptions. |
+| A directory | Model files in that directory and its subdirectories. The directory is also an asset root. |
+| A [bundle](#bundle) | The sources and assets inside the JSON file. Use source files or directories for `lsp`. |
 
-All the files found are read as a single model. Passing several paths is
-how you combine models that are kept in separate repositories. See
-[multi-repo.md](multi-repo.md).
+Directory scans skip hidden directories, `node_modules` and symbolic
+links. During the initial scan the CLI lists skipped links in one
+warning. To include a linked directory, pass its target as another path.
+Network paths beginning with `//` or `\\` are rejected.
+
+An icon or description can refer to a file under any supplied root. For
+example, if `app/model.c4` uses `icon ../shared/db.svg`, run the following
+from the parent directory.
+
+```bash
+rustc4 check app shared
+```
+
+Only supply [roots you trust](multi-repo.md). Asset lookups skip links
+under those roots. Use a local filesystem and avoid changing links during
+a render. A mounted network drive can look like a local directory.
 
 ## Exit status
 
 | Status | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | The model has errors. Diagnostics are on stderr. `export`, `build` and `bundle` still write everything they could |
+| 1 | The model has errors or a query could not be answered. Diagnostics are on stderr. `export`, `build` and `bundle` still write everything they could |
 | 2 | The command itself was wrong: an unknown option, a missing path, a view that does not exist |
 
 A problem in the model never stops the rest from being drawn. The parser
@@ -74,7 +94,7 @@ Writes one file per view, named `<view id>.<format>`, and prints each path.
 | --- | --- |
 | `-o`, `--out <dir>` | Where to write. Default: the current directory |
 | `--view <id>` | Export only this view. Repeat it for several. An element that has children but no written view gets a generated one, which is exported only when asked for. Its id is the element's name with `_` in place of `.` (`--view shop_api`) |
-| `--background <color>` | Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
+| `--background <color>` | SVG and PNG only. Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
 | `--scale <n>` | PNG only. Pixels per diagram unit, up to 8. Default: 2 |
 | `--no-legend` | Leave out the [legend](#legends) |
 
@@ -98,8 +118,14 @@ Writes a static site: the viewer (`index.html`, `style.css`, `main.js`,
 and any static file server can host the result. Default output directory:
 `./dist`.
 
-`--review` adds the last accepted design to the site so the viewer can mark
-what has changed. See [review.md](review.md#in-the-claude-app).
+Serve the directory over HTTP so the viewer can load `model.json` and
+WebAssembly from the same origin. Anyone who can access `model.json` can
+read the model source and its assets. To share just a diagram, use
+[`export`](#export) and inspect the resulting file before sending it.
+
+`--review` adds the last accepted design to `model.json` as a baseline.
+On the first run it also saves a baseline beside the model. See
+[design review](review.md#in-the-claude-app).
 
 ## serve
 
@@ -111,6 +137,10 @@ Serves the same site on `http://127.0.0.1:8080` without writing it to disk,
 and watches the files. When you save a change, the page redraws and stays
 on the view it was showing. Problems in the saved file are printed in the
 terminal.
+
+This command opens a listening socket. Anyone who can reach the port
+can read the model, and [review mode](review.md#who-can-post-comments)
+also accepts writes. Keep the default loopback binding for local use.
 
 | Option | Meaning |
 | --- | --- |
@@ -125,9 +155,11 @@ terminal.
 rustc4 bundle repos/*/architecture -o org.json
 ```
 
-Gathers all the sources, along with the icons and description files they
-refer to, into one JSON file. Every command accepts a bundle wherever it
-accepts a directory.
+Gathers the model source, icons and description files into one JSON file.
+Use it as input to `check`, `views`, `export`, `build`, `serve`, `bundle`,
+`query`, `mcp` or `accept`. A bundle cannot request additional assets
+from disk. If an asset is missing, rebuild the bundle from the original
+sources with all the required directories.
 
 ## query, mcp
 
@@ -185,24 +217,15 @@ includes the legend only when it is showing.
 ## Icons and description files
 
 An element's `icon` can be an image file (SVG, PNG, JPEG, GIF or WebP) or a
-quoted `data:image/…` URL. Its description can come from a `.md` or `.txt` file through
-`descriptionFile`. Paths are written relative to the source file that
-contains them.
+quoted `data:image/…` URL. Use `descriptionFile` for Markdown (`.md`,
+`.markdown`, `.mdx`) or plain text (`.txt`). Write paths relative to
+the source file that contains them, within the [input roots](#paths).
 
 A named icon such as `tech:rust` looks for `./icons/tech/rust.svg` beside
 the file that declares it. Both parts accept ASCII letters, digits, hyphens
 and underscores. Supply SVGs you have permission to use and redistribute.
 RustC4 ships no icon packs and never downloads named icons. A missing named
 icon gives a warning. Use an explicit path to require the file.
-
-Supply a directory to allow icons and descriptions under it. A single
-model file allows its parent directory. A reference may cross between
-explicitly supplied roots. Directory scans and asset lookups skip symlinks
-beneath those roots. The CLI lists links skipped during the initial scan
-in one warning. To include a linked model directory, pass its target as
-another input path. Use trusted input paths on a local filesystem and
-avoid changing links while rendering. Bundles use their embedded files
-and cannot request more from disk.
 
 HTTP and HTTPS icons produce a warning and are omitted from diagrams.
 For example, save the image as `./icons/db.svg` and use

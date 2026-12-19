@@ -123,7 +123,7 @@ Inside the braces:
 | --- | --- |
 | `title`, `description`, `technology` | The same as the three strings |
 | `summary` | The text shown in the box, when it should differ from the description. The viewer's panel still shows the description |
-| `descriptionFile ./docs/api.md` | Read the description from a `.md` or `.txt` file, relative to this source file |
+| `descriptionFile ./docs/api.md` | Read Markdown (`.md`, `.markdown` or `.mdx`) or plain text (`.txt`) relative to this source file |
 | `#tag` | A tag declared in the specification |
 | `link <url> 'label'` | A link shown in the viewer's panel |
 | `metadata { key 'value' }` | Free-form keys. A value can be a list: `regions ['us', 'eu']` |
@@ -613,9 +613,8 @@ Limitations:
 
 ## Not supported yet
 
-Each of these is valid LikeC4. rustc4 reports a "not supported yet" warning
-where it is used, skips it, and draws the rest of the model. Nothing is
-dropped silently.
+These LikeC4 features have limited support in rustc4. The renderer
+warns and continues with the rest of the model.
 
 Views:
 
@@ -630,6 +629,9 @@ Styles:
 - colors with transparency (drawn solid)
 - `sizing fixed` (a box grows to fit its text)
 - `iconColor`
+- HTTP and HTTPS icons. Save the image locally or use a
+  [data URL](cli.md#icons-and-description-files). Ordinary links still
+  open when clicked.
 - Automatic access to LikeC4's icon packs and `@/` image aliases
 
 Model:

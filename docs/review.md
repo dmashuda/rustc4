@@ -89,7 +89,10 @@ becomes the new baseline.
 
 ## Files
 
-A review is stored next to the model.
+A review and its baseline are stored beside the first input path.
+Use the same paths in the same order for `serve`, `mcp` and `accept`.
+These files must be regular files. Keep their directory writable when
+posting comments or accepting a design.
 
 | Model | Review | Baseline |
 | --- | --- | --- |
@@ -115,9 +118,10 @@ comment in your name.
 That check is not authentication. Anything else that can reach the port,
 such as a script or `curl`, can post as the reviewer, and the assistant
 will act on what it reads. By default `serve` listens on `127.0.0.1` only.
-Widen that with `--host`, or by running the container image (which listens
-on every interface), only on a network where you trust everyone who can
-reach the port.
+Use `--host` only on a network where you trust everyone who can reach
+the port. In [Docker](install.md#container-image), publish the port on
+host loopback with `-p 127.0.0.1:8080:8080`. The container listens on
+all interfaces internally.
 
 ## In the Claude app
 
