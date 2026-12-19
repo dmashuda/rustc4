@@ -308,9 +308,14 @@ Both paths build from the same two sources without restoring CI’s build cache.
 - <https://rustc4.com/> builds GitHub's latest stable release. Drafts and
   prereleases do not replace it. For v0.9.0, which predates the site, the
   workflow supplies the missing website integration from the first commit
-  that configured Hugo for rustc4.com. Shared guides, examples and the Rust
-  implementation come from the tag.
+  that configured Hugo for rustc4.com. Examples, Rust code and all shared
+  guides except installation come from the tag.
 - <https://rustc4.com/dev/> builds the most recent successful CI push to main.
+
+Both sites use the install guide from the last green main build. Pages
+fills in GitHub's latest stable tag, its source commit and the verified
+image index digest before Hugo generates the pages and search indexes.
+Keep the examples in `docs/install.md` current for readers on GitHub.
 
 The workflow assembles one artifact and deploys only after both builds
 and link checks pass. A failed build leaves the previous deployment intact.
