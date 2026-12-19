@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 570 418" fill="#fffdf7" stroke="#21272b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<defs>
+  <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r="1.1" stroke="none" fill="#9b9b95"/></pattern>
+  <pattern id="shade" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><path d="M0 0V5" stroke-width="1"/></pattern>
+  <g id="server">
+    <path d="M-79 0 0-41 79 0V25L0 67-79 25Z" fill="#ff682b"/>
+    <path d="M0 42 79 0V25L0 67Z" fill="#d64311"/>
+    <path d="M-79 0 0-41 79 0 0 42Z" fill="#ff9359"/>
+    <path d="M-68 18l24 13" stroke-width="4"/>
+    <path d="M13 47 67 18" stroke="#ff915f" stroke-width="4" stroke-dasharray="1 5"/>
+    <circle cx="-14" cy="47" r="3.7"/>
+  </g>
+  <g id="disk">
+    <path d="M-51 0v22a51 23 0 0 0 102 0V0" fill="#a9c8ff"/>
+    <path d="M18 20v23q20-3 28-13V9Z" stroke="none" fill="url(#shade)"/>
+    <ellipse rx="51" ry="23" fill="#dbe8ff"/>
+    <circle cx="-34" cy="26" r="2" fill="#222"/>
+  </g>
+  <g id="box">
+    <path d="M0 0 32-17 64 0V35L32 52 0 35Z" fill="#b4dcca"/>
+    <path d="M0 0 32-17 64 0 32 17Z" fill="#e2f8ec"/>
+    <path d="M32 17 64 0V35L32 52Z" fill="url(#shade)"/>
+  </g>
+  <path id="link" d="M96 115 180 159 142 179 289 256 455 168 414 146 485 109M112 316 208 266 248 287 363 227 471 284"/>
+</defs>
+<rect width="100%" height="100%" fill="url(#dots)" opacity=".52" stroke="none"/>
+<use href="#link" fill="none" stroke-width="3" stroke-dasharray="6 6"/>
+<g fill="#ff692d"><circle cx="180" cy="159" r="5"/><circle cx="142" cy="179" r="5"/><circle cx="455" cy="168" r="5"/><circle cx="208" cy="266" r="5"/><circle cx="414" cy="146" r="5"/></g>
+<g transform="translate(42 31) skewY(27)">
+  <rect x="7" y="-7" width="116" height="85" rx="5" fill="#8b939a"/>
+  <rect width="116" height="85" rx="5"/>
+  <path d="M0 17H116M10 9h1m7 0h1m7 0h1" stroke-width="3"/>
+  <rect x="12" y="29" width="36" height="43" fill="#ffd776"/>
+  <path d="M61 32h40M61 44h29M61 56h35M61 68h15" stroke-width="4"/>
+</g>
+<g transform="translate(281 163)">
+  <path d="M-89 83 0 36 89 83 0 130Z" stroke="none" fill="url(#shade)"/>
+  <use href="#server" y="64"/><use href="#server" y="32"/><use href="#server"/>
+  <path d="m-14-9-21 9 21 11M14-9 35 0 14 11M7-14-7 15" stroke-width="5" fill="none"/>
+</g>
+<g transform="translate(470 55)"><use href="#disk" y="52"/><use href="#disk" y="26"/><use href="#disk"/></g>
+<g transform="translate(401 290)"><use href="#box" x="70" y="-34"/><use href="#box"/><use href="#box" x="70" y="4"/></g>
+<g transform="translate(48 303) skewY(-27)">
+  <rect x="16" y="14" width="100" height="70" rx="5" fill="#aaa"/>
+  <rect x="8" y="7" width="100" height="70" rx="5" fill="#eee"/>
+  <rect width="100" height="70" rx="5" fill="#ffe19b"/>
+  <path d="m1 2 49 43L99 2M2 68l33-35m63 35L65 33" fill="none"/>
+</g>
+<g font-family="monospace" font-weight="bold" font-size="14" letter-spacing="1.2" text-anchor="middle" stroke="none" fill="#242827">
+<text x="92" y="202">WEB APP</text><text x="480" y="190">DATABASE</text><text x="281" y="325">API</text><text x="108" y="394">QUEUE</text><text x="470" y="378">WORKERS</text>
+</g></svg>

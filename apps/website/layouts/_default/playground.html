@@ -1,0 +1,6 @@
+{{ define "main" }}
+<div class="actions"><select aria-label="Example model">{{ range site.Params.examples }}<option data-bundle="{{ printf "models/%s.json" .id | relURL }}" value="{{ .id }}">{{ .name }}</option>{{ end }}</select>
+<button disabled id="reset">Reset example</button><button disabled id="download">Download bundle ↓</button></div>
+<p role="alert" hidden>Could not load the example. Reload the page to try again.</p>
+<iframe data-channel="{{ if hasSuffix site.BaseURL "/dev/" }}dev{{ else }}stable{{ end }}" title="Editable rustc4 model and diagram" data-viewer="{{ "viewer/" | relURL }}"></iframe>
+{{ end }}

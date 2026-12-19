@@ -15,3 +15,14 @@ js_library(
     srcs = glob(["*.c4"]),
     visibility = ["//visibility:public"],
 )
+
+[
+    filegroup(
+        name = model,
+        srcs = glob([model + "/**"], exclude = ["**/*.c4"]),
+        visibility = ["//apps/website:__pkg__"],
+    )
+    for model in ["delivery", "library"]
+]
+
+exports_files(["LICENSE.likec4"])

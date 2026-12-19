@@ -1,0 +1,24 @@
+load(":defs.bzl", "hugo_toolchain")
+
+toolchain_type(name = "type", visibility = ["//visibility:public"])
+
+[
+    (
+        hugo_toolchain(
+            name = os + "_" + cpu + "_impl",
+            binary = "@hugo_{}_{}//:hugo".format(os, cpu),
+            tags = ["manual"],
+        ),
+        toolchain(
+            name = os + "_" + cpu,
+            exec_compatible_with = ["@platforms//os:" + os, "@platforms//cpu:" + cpu],
+            toolchain = os + "_" + cpu + "_impl",
+            toolchain_type = ":type",
+        ),
+    )
+    for os, cpu in [
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("macos", "aarch64"),
+    ]
+]

@@ -105,6 +105,15 @@ type Source = { name: string; text: string };
 // show what has changed since. Without a model this is the playground:
 // the source is edited here and kept in the browser.
 
+// A same-origin embedding page can provide editable sources and own their
+// persistence. Let it flush pending input before reading the saved files.
+type EditorHost = {
+  sources: Source[];
+  save(sources: Source[]): void;
+  ready(flush: () => void): void;
+};
+const editorHost = (window.frameElement as (Element & { editorHost?: EditorHost }) | null)?.editorHost;
+
 const STORE_KEY = "rustc4.playground.v1";
 
 function stored(): Source[] | null {
@@ -120,6 +129,7 @@ function stored(): Source[] | null {
 }
 
 function store(sources: Source[]) {
+  if (editorHost) return editorHost.save(sources);
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(sources));
   } catch {
@@ -148,6 +158,7 @@ async function published(): Promise<Published | null> {
 }
 
 async function loadSources(): Promise<Published & { editable: boolean }> {
+  if (editorHost) return { sources: editorHost.sources, baseline: null, editable: true, changes: null, review: null };
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
@@ -924,6 +935,11 @@ window.addEventListener("hashchange", () => {
 
 if (fromAddress()) tap(`view.${fromAddress()}`);
 else draw(JSON.parse(ui.screen()));
+
+if (editorHost) {
+  window.addEventListener("pagehide", flushEdit);
+  editorHost.ready(flushEdit);
+}
 
 // Nowhere to comment is nothing to report: the page is as it is without.
 hostComments().catch(() => {});

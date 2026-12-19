@@ -1,0 +1,72 @@
+name: Pages
+
+# Releases created with GITHUB_TOKEN do not trigger a release event.
+# Wait for the publishing workflow itself, including its final gh release create.
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Keep the build and deployment together. Ignored PR/failed runs must not
+# displace a pending publish. Resolve both revisions after taking the lock.
+concurrency:
+  group: >-
+    pages-${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' ||
+    github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    && 'publish' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.name == 'Release' || github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve the latest stable release and last green main push
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          dev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          echo "Publishing $tag and main at $dev"
+
+      - name: Build and test both versions
+        env:
+          DEV: ${{ steps.refs.outputs.dev }}
+          TAG: ${{ steps.refs.outputs.tag }}
+        # Like Release, publish without restoring CI's build cache.
+        run: bash tools/pages/build.sh "$DEV" "$TAG" "$RUNNER_TEMP/pages"
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: ${{ runner.temp }}/pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

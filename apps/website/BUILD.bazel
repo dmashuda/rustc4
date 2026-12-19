@@ -1,0 +1,77 @@
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_test")
+load("@bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
+load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("//tools/hugo:defs.bzl", "hugo_site")
+load(":model.bzl", "model")
+
+MODELS = {
+    "shop": "shop.c4",
+    "bigbank": "bigbank.c4",
+    "delivery": "delivery/delivery.c4",
+    "library": "library/library.c4",
+}
+
+[
+    model(
+        name = name,
+        model = "//examples:" + path,
+        assets = ["//examples:" + name] if "/" in path else [],
+    )
+    for name, path in MODELS.items()
+]
+
+copy_to_directory(
+    name = "source",
+    srcs = glob(["content/**", "layouts/**", "static/**"]) + ["hugo.toml", "//docs:guides"],
+    root_paths = [""],
+    replace_prefixes = {"apps/website/": "", "docs/": "content/docs/"},
+)
+
+# The Pages workflow supplies the release tag for source links and the header.
+string_flag(
+    name = "revision",
+    build_setting_default = "main",
+)
+
+[
+    (
+        hugo_site(
+            name = prefix + "pages",
+            src = ":source",
+            base_url = "https://dmashuda.github.io/rustc4/dev/" if prefix else "",
+            revision = ":revision",
+        ),
+        copy_to_directory(
+            name = prefix + "site",
+            srcs = [":" + prefix + "pages", "//apps/web:site", "//examples:LICENSE.likec4"] + [":" + name for name in MODELS],
+            root_paths = [""],
+            replace_prefixes = {
+                "apps/website/" + prefix + "pages/": "",
+                "apps/website/": "models/",
+                "apps/web/site/": "viewer/",
+            },
+        ),
+        js_test(
+            name = prefix + "site_test",
+            size = "small",
+            args = ["$(rootpath :{}site)".format(prefix), "dev" if prefix else "stable"],
+            data = [":" + prefix + "site"],
+            entry_point = "site.test.mjs",
+        ),
+    )
+    for prefix in ["", "dev_"]
+]
+
+# Local previews exercise both URL prefixes using the current working tree.
+copy_to_directory(
+    name = "preview",
+    srcs = [":site", ":dev_site"],
+    replace_prefixes = {"site/": "rustc4/", "dev_site/": "rustc4/dev/"},
+)
+
+js_binary(
+    name = "serve",
+    args = ["$(rootpath :preview)"],
+    data = [":preview"],
+    entry_point = "//tools/serve",
+)

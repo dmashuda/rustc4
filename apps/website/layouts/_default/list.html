@@ -1,0 +1,4 @@
+{{ define "main" }}
+<h1>Documentation</h1>
+{{ range site.Params.guides }}<p><a href="{{ printf "docs/%s/" .slug | relURL }}">{{ .title }}</a></p>{{ end }}
+{{ end }}

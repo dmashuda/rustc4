@@ -1,5 +1,7 @@
 # rustc4
 
+[Website](https://dmashuda.github.io/rustc4/) · [Playground](https://dmashuda.github.io/rustc4/playground/) · [Documentation](https://dmashuda.github.io/rustc4/docs/start/) · [Development site](https://dmashuda.github.io/rustc4/dev/)
+
 [![CI](https://github.com/dmashuda/rustc4/actions/workflows/ci.yml/badge.svg)](https://github.com/dmashuda/rustc4/actions/workflows/ci.yml)
 
 Architecture diagrams as code, in the [C4](https://c4model.com) style. You

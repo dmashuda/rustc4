@@ -1,0 +1,5 @@
+filegroup(
+    name = "guides",
+    srcs = glob(["*.md"]),
+    visibility = ["//apps/website:__pkg__"],
+)
