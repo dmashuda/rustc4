@@ -65,6 +65,9 @@ jobs:
             bazel-v1-${{ hashFiles('MODULE.bazel.lock', 'pnpm-lock.yaml') }}-
             bazel-v1-
 
+      - name: Check the rustc4 example against the Bazel dependency graph
+        run: python3 tools/architecture.py --check
+
       - name: Test everything
         run: bazel test --lockfile_mode=error --keep_going //...
 
