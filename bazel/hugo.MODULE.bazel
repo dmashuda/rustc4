@@ -1,0 +1,20 @@
+"""Standard Hugo, pinned to the upstream release checksums."""
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+HUGO_VERSION = "0.145.0"
+
+[
+    http_archive(
+        name = "hugo_" + host,
+        build_file_content = """exports_files(["hugo"])""",
+        sha256 = digest,
+        url = "https://github.com/gohugoio/hugo/releases/download/v{0}/hugo_{0}_{1}.tar.gz".format(HUGO_VERSION, archive),
+    )
+    for host, archive, digest in [
+        ("linux_x86_64", "linux-amd64", "5be7b7d5026d01515685a8aad1ca015133c0569688819f139ae9fb21e33fd9aa"),
+        ("linux_aarch64", "linux-arm64", "545c473040ffbd7315e1e34a65e7713d8e225897769b3728b1a43e1b9f0c993a"),
+        ("macos_aarch64", "darwin-universal", "0889b22db96375b354a0cacc90eaa983110003b7cb0adffcf965a75b5fe555ef"),
+    ]
+]
+
+register_toolchains("//tools/hugo:all")

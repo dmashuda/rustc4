@@ -1,0 +1,12 @@
+{{ define "main" }}
+<section class="intro"><small>Example gallery</small><h1>Explore the models</h1>
+<p>Open a model in the editor or download its JSON bundle to use with the CLI.</p></section>
+<div class="gallery">{{ range site.Params.examples }}
+<section><a href="{{ printf "playground/?example=%s" .id | relURL }}"><img src="{{ printf "models/%s/index.svg" .id | relURL }}" alt="{{ .name }} landscape"></a>
+<h2>{{ .name }}</h2><p>{{ .detail }}</p>
+<div class="actions"><a class="btn" href="{{ printf "playground/?example=%s" .id | relURL }}">Open playground →</a>
+<a href="{{ site.Params.repo }}/blob/{{ site.Params.revision }}/examples/{{ .file }}">Source</a>
+<a download href="{{ printf "models/%s.json" .id | relURL }}">Download</a></div></section>
+{{ end }}</div>
+<p>Big Bank is adapted from LikeC4’s example. <a href="{{ "examples/LICENSE.likec4" | relURL }}">MIT license</a></p>
+{{ end }}

@@ -1,0 +1,12 @@
+{{ define "main" }}
+<div class="docs">
+<nav aria-label="Documentation">
+{{ range site.Params.guides }}
+{{ with .group }}<h3>{{ . }}</h3>{{ end }}
+<a {{ if eq .slug $.File.ContentBaseName }}aria-current="page"{{ end }} href="{{ printf "docs/%s/" .slug | relURL }}">{{ .title }}</a>
+{{ end }}
+</nav>
+<article>{{ .Content }}</article>
+<aside><h3>On this page</h3>{{ .TableOfContents }}</aside>
+</div>
+{{ end }}

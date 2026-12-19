@@ -11,6 +11,7 @@ const root = join(dir, "site");
 await mkdir(root);
 await writeFile(join(root, "index.html"), "PUBLIC");
 await writeFile(join(root, "app.wasm"), "WASMBYTES");
+await writeFile(join(root, "diagram.svg"), "<svg/>");
 // A sibling whose name starts with the root's name: a prefix check alone
 // would hand this out.
 await writeFile(join(dir, "site-secrets.txt"), "SECRET");
@@ -44,6 +45,7 @@ try {
   assert.deepEqual(await get("/"), { status: 200, body: "PUBLIC" });
   assert.deepEqual(await get("/index.html"), { status: 200, body: "PUBLIC" });
   assert.equal((await fetch(url + "/app.wasm")).headers.get("content-type"), "application/wasm");
+  assert.equal((await fetch(url + "/diagram.svg")).headers.get("content-type"), "image/svg+xml");
   assert.equal((await get("/nope.html")).status, 404);
 
   // Encoded dot-dot segments survive URL parsing, so they reach the file

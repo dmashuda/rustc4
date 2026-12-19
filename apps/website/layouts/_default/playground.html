@@ -1,0 +1,5 @@
+{{ define "main" }}
+<div class="actions"><select aria-label="Example model">{{ range site.Params.examples }}<option value="{{ .id }}">{{ .name }}</option>{{ end }}</select>
+<button id="reset">Reset example</button><button id="download">Download bundle ↓</button></div>
+<iframe title="Editable rustc4 model and diagram" data-viewer="{{ "viewer/" | relURL }}"></iframe>
+{{ end }}

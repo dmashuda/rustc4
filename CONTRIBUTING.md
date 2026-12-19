@@ -259,3 +259,38 @@ To build the image by hand and load it into Docker as `rustc4:arm64` (use
 ```bash
 bazel run --config=release //tools/docker:load_arm64
 ```
+
+## Website
+
+Run `bazel run //apps/website:serve` and open
+<http://127.0.0.1:8080/rustc4/>. Rerun after changing files. The preview
+uses the same project path as GitHub Pages. Bazel downloads the pinned
+Hugo release, builds the playground and runs the CLI on each example.
+
+Edit the shared Markdown guides in `docs/`. Site-only guides, templates
+and assets live under `apps/website/`. Register new guides in the ordered
+list in `hugo.toml` for navigation and search. Run
+`bazel test //apps/website/...` to check local links, anchors and assets.
+
+The preview also serves <http://127.0.0.1:8080/rustc4/dev/>. Both local
+versions use your checkout. The two Bazel targets are `//apps/website:site`
+and `//apps/website:dev_site`. Each has its own search index, viewer,
+diagram exports and playground drafts.
+
+### Publishing
+
+Select **GitHub Actions** in **Settings → Pages** once. The Pages workflow
+runs after a successful push build of CI or Release and when a stable
+release is published directly through GitHub. You can also run
+**Pages** manually on main. A manual run republishes the same two sources.
+
+- `/rustc4/` builds the tag GitHub designates as the latest stable release.
+  Drafts and prereleases do not replace it. For v0.9.0, which predates
+  the site, the workflow supplies the missing website integration from
+  the first versioned Pages commit. Shared guides, examples and the Rust
+  implementation come from the tag.
+- `/rustc4/dev/` builds the most recent successful CI push to main.
+
+The workflow assembles one artifact and deploys only after both builds
+and link checks pass. A failed build leaves the previous deployment intact.
+The assembly script switches revisions and is for disposable CI checkouts.

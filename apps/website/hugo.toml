@@ -1,0 +1,29 @@
+baseURL = "https://dmashuda.github.io/rustc4/"
+title = "rustc4"
+disableKinds = ["taxonomy", "term", "RSS"]
+[outputs]
+home = ["HTML", "JSON"]
+[markup.highlight]
+style = "github-dark"
+[params]
+revision = "main"
+repo = "https://github.com/dmashuda/rustc4"
+description = "Model software architecture in LikeC4, explore interactive diagrams and publish them from one Rust binary."
+guides = [
+  { group = "Getting started", slug = "start", title = "Your first diagram" },
+  { slug = "install", title = "Installation" },
+  { slug = "compatibility", title = "LikeC4 compatibility" },
+  { group = "Working with models", slug = "language", title = "Language reference" },
+  { slug = "cli", title = "CLI and viewer" },
+  { slug = "editors", title = "Editor setup" },
+  { slug = "multi-repo", title = "Multiple repositories" },
+  { slug = "publish", title = "GitHub Pages and CI" },
+  { group = "AI integration", slug = "mcp", title = "MCP and queries" },
+  { slug = "review", title = "Design review" }
+]
+examples = [
+  { id = "shop", name = "Shop", file = "shop.c4", detail = "Follow an order from the storefront to the warehouse across seven views." },
+  { id = "bigbank", name = "Big Bank", file = "bigbank.c4", detail = "Explore a banking system from the customer down to individual API components." },
+  { id = "delivery", name = "Delivery", file = "delivery/delivery.c4", detail = "Use icons, filters and layout rules to map a parcel delivery network." },
+  { id = "library", name = "Library", file = "library/library.c4", detail = "Document a catalogue with Markdown descriptions and styled relationships." }
+]

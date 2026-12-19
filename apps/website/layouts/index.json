@@ -1,0 +1,6 @@
+{{- $items := slice -}}
+{{- range site.Params.guides -}}
+  {{- $page := site.GetPage (printf "/docs/%s" .slug) -}}
+  {{- $items = $items | append (dict "title" .title "url" $page.RelPermalink "text" $page.Plain) -}}
+{{- end -}}
+{{- $items | jsonify -}}
