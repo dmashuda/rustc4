@@ -63,15 +63,64 @@ for (const block of document.querySelectorAll('article pre, .split pre')) {
   };
   block.append(copy);
 }
-const frame = one('iframe[data-viewer]');
-if (frame) {
+
+function readDraft(key) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (Array.isArray(saved) && saved.every(s => typeof s?.name === 'string' && typeof s?.text === 'string')) {
+      return saved;
+    }
+  } catch {
+    // Storage may be disabled or contain a damaged draft.
+  }
+}
+
+async function playground(frame) {
   const select = one('select');
   select.value = new URLSearchParams(location.search).get('example') || 'shop';
   if (!select.value) select.selectedIndex = 0;
-  frame.src = frame.dataset.viewer + '?example=' + select.value;
+  const example = select.value;
   select.onchange = () => location.search = '?example=' + select.value;
-  one('#reset').onclick = () => {
-    if (confirm('Discard your edits to this example?')) frame.contentWindow.dispatchEvent(new Event('reset-model'));
+  const channel = frame.dataset.channel === 'dev' ? '.dev.' : '.';
+  const key = 'rustc4.playground.v1' + channel + example;
+  const response = await fetch(select.selectedOptions[0].dataset.bundle);
+  if (!response.ok) throw new Error(response.statusText);
+  const bundle = await response.json();
+  bundle.sources = readDraft(key) ?? bundle.sources;
+
+  let resetting = false;
+  frame.editorHost = {
+    get sources() { return bundle.sources; },
+    save(sources) {
+      if (resetting) return;
+      bundle.sources = sources;
+      try { localStorage.setItem(key, JSON.stringify(sources)); } catch {}
+    },
+    ready(flush) {
+      const reset = one('#reset');
+      const download = one('#download');
+      reset.disabled = download.disabled = false;
+      reset.onclick = () => {
+        if (!confirm('Discard your edits to this example?')) return;
+        resetting = true;
+        try { localStorage.removeItem(key); } catch {}
+        location.reload();
+      };
+      download.onclick = () => {
+        flush();
+        const link = document.createElement('a');
+        link.download = example + '.json';
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(bundle)], { type: 'application/json' }));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      };
+    },
   };
-  one('#download').onclick = () => frame.contentWindow.dispatchEvent(new Event('download-model'));
+  frame.src = frame.dataset.viewer;
 }
+
+const frame = one('iframe[data-viewer]');
+if (frame) playground(frame).catch(() => {
+  one('[role="alert"]').hidden = false;
+  frame.hidden = true;
+});

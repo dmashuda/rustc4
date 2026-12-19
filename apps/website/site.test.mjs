@@ -29,10 +29,13 @@ function check(link, from = base) {
 for (const file of readdirSync(root, { recursive: true })) {
   if (!file.endsWith(".html")) continue;
   const from = new URL(file, base);
-  for (const match of read(file).matchAll(/\s(?:href|src|data-svg|data-viewer|data-index)=["']?([^"'\s>]+)/g)) {
+  for (const match of read(file).matchAll(/\s(?:href|src|data-svg|data-viewer|data-index|data-bundle)=["']?([^"'\s>]+)/g)) {
     check(match[1], from);
   }
 }
+const playground = read("playground/index.html");
+assert.match(playground, dev ? /data-channel="?dev/ : /data-channel="?stable/);
+assert.equal(playground.match(/data-bundle=/g).length, 4);
 const pages = json("index.json");
 assert.ok(pages.length >= 10);
 for (const page of pages) {

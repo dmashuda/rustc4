@@ -280,9 +280,9 @@ diagram exports and playground drafts.
 ### Publishing
 
 Select **GitHub Actions** in **Settings → Pages** once. The Pages workflow
-runs after a successful push build of CI or Release and when a stable
-release is published directly through GitHub. You can also run
-**Pages** manually on main. A manual run republishes the same two sources.
+runs on the default branch after a successful push build of CI or Release.
+If you publish directly through GitHub, run **Pages** manually on main.
+Both paths build from the same two sources without restoring CI’s build cache.
 
 - `/rustc4/` builds the tag GitHub designates as the latest stable release.
   Drafts and prereleases do not replace it. For v0.9.0, which predates

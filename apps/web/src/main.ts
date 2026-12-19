@@ -105,11 +105,16 @@ type Source = { name: string; text: string };
 // show what has changed since. Without a model this is the playground:
 // the source is edited here and kept in the browser.
 
-// The documentation gallery embeds the editor with a separate draft per example.
-const requested = new URLSearchParams(location.search).get("example");
-const example = requested && /^[a-z]+$/.test(requested) ? requested : null;
-const draft = location.pathname.includes("/dev/") ? ".dev." : ".";
-const STORE_KEY = "rustc4.playground.v1" + (example ? draft + example : "");
+// A same-origin embedding page can provide editable sources and own their
+// persistence. Let it flush pending input before reading the saved files.
+type EditorHost = {
+  sources: Source[];
+  save(sources: Source[]): void;
+  ready(flush: () => void): void;
+};
+const editorHost = (window.frameElement as (Element & { editorHost?: EditorHost }) | null)?.editorHost;
+
+const STORE_KEY = "rustc4.playground.v1";
 
 function stored(): Source[] | null {
   try {
@@ -124,6 +129,7 @@ function stored(): Source[] | null {
 }
 
 function store(sources: Source[]) {
+  if (editorHost) return editorHost.save(sources);
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify(sources));
   } catch {
@@ -152,21 +158,11 @@ async function published(): Promise<Published | null> {
 }
 
 async function loadSources(): Promise<Published & { editable: boolean }> {
+  if (editorHost) return { sources: editorHost.sources, baseline: null, editable: true, changes: null, review: null };
   const model = await published();
   if (model) return { ...model, editable: false };
   const saved = stored();
   if (saved) return { sources: saved, baseline: null, editable: true, changes: null, review: null };
-  if (example) {
-    try {
-      const response = await fetch(`../models/${example}.json`);
-      if (!response.ok) throw new Error(response.statusText);
-      const { sources } = await response.json();
-      return { sources, baseline: null, editable: true, changes: null, review: null };
-    } catch (error) {
-      document.body.textContent = "Could not load the example. Reload the page to try again.";
-      throw error;
-    }
-  }
   let text = "";
   try {
     const response = await fetch("example.c4");
@@ -913,31 +909,6 @@ function say(id: string, text: string) {
 
 // ----------------------------------------------------------------- wiring --
 
-if (editable && example) {
-  // Preserve the last keystrokes even if the user switches examples or
-  // downloads the bundle before the editor's debounce timer fires.
-  window.addEventListener("pagehide", flushEdit);
-  window.addEventListener("download-model", () => {
-    flushEdit();
-    const link = document.createElement("a");
-    link.download = example + ".json";
-    const bundle = JSON.stringify({ sources: JSON.parse(ui.sources()) });
-    link.href = URL.createObjectURL(new Blob([bundle], { type: "application/json" }));
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  });
-  window.addEventListener("reset-model", () => {
-    clearTimeout(pending);
-    pending = 0;
-    try {
-      localStorage.removeItem(STORE_KEY);
-    } catch {
-      // Nothing to clear when storage is unavailable.
-    }
-    location.reload();
-  });
-}
-
 source.addEventListener("input", () => {
   // Typing redraws once it pauses, not on every key.
   clearTimeout(pending);
@@ -964,6 +935,11 @@ window.addEventListener("hashchange", () => {
 
 if (fromAddress()) tap(`view.${fromAddress()}`);
 else draw(JSON.parse(ui.screen()));
+
+if (editorHost) {
+  window.addEventListener("pagehide", flushEdit);
+  editorHost.ready(flushEdit);
+}
 
 // Nowhere to comment is nothing to report: the page is as it is without.
 hostComments().catch(() => {});
