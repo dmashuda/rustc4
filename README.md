@@ -103,16 +103,6 @@ own example), `delivery/` (icons, sizes, `where`, legends) and `library/`
 at a time. rustc4 combines the `.c4` and `.likec4` files it finds into
 one model, so `rustc4 check examples` reports duplicate names.
 
-## Upgrading to v0.9.0
-
-- **Remote icons** now produce a warning and are omitted. Save the image
-  alongside the model and use `icon ./icons/db.svg` or a quoted
-  `data:image/…` URL. Links still open when you click them.
-- **Shared files** must be inside the [input roots](docs/cli.md#paths).
-  Scans skip symbolic links. Pass the target directory explicitly, for
-  example `rustc4 check app shared`. If a bundle is missing assets,
-  rebuild it with the directories that contain them.
-
 ## Documentation
 
 | Guide | What it covers |
