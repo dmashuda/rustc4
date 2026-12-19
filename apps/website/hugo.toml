@@ -1,4 +1,4 @@
-baseURL = "https://dmashuda.github.io/rustc4/"
+baseURL = "https://rustc4.com/"
 title = "rustc4"
 disableKinds = ["taxonomy", "term", "RSS"]
 [outputs]

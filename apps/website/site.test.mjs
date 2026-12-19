@@ -1,13 +1,12 @@
 // Exercise the assembled Pages artifact, including paths emitted by Hugo's minifier.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 
 const root = process.argv[2];
 const dev = process.argv[3] === "dev";
-const project = new URL("https://dmashuda.github.io/rustc4/");
-const base = new URL(dev ? "dev/" : "./", project);
-const other = dev ? project.pathname : project.pathname + "dev/";
+const base = new URL(dev ? "/dev/" : "/", "https://rustc4.com");
+const other = dev ? "/" : "/dev/";
 const home = readFileSync(join(root, "index.html"), "utf8");
 assert.ok(home.includes('href=' + other + '>') || home.includes('href="' + other + '"'));
 assert.equal(home.includes("noindex"), dev);
@@ -29,7 +28,12 @@ function check(link, from = base) {
 for (const file of readdirSync(root, { recursive: true })) {
   if (!file.endsWith(".html")) continue;
   const from = new URL(file, base);
-  for (const match of read(file).matchAll(/\s(?:href|src|data-svg|data-viewer|data-index|data-bundle)=["']?([^"'\s>]+)/g)) {
+  const html = read(file);
+  if (!file.startsWith("viewer" + sep)) {
+    const canonical = html.match(/<link rel="?canonical"? href="?([^"\s>]+)/);
+    assert.equal(canonical?.[1], new URL("./", from).href, file);
+  }
+  for (const match of html.matchAll(/\s(?:href|src|data-svg|data-viewer|data-index|data-bundle)=["']?([^"'\s>]+)/g)) {
     check(match[1], from);
   }
 }

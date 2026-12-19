@@ -21,7 +21,7 @@
 <a class="logo" href="{{ site.Home.RelPermalink }}"><img width="35" height="35" src="{{ "mark.svg" | relURL }}" alt="">rustc4</a>
 <details class="versions">
 <summary aria-label="Switch documentation version">{{ if $dev }}Dev{{ else if eq site.Params.revision "main" }}Stable{{ else }}{{ site.Params.revision }}{{ end }}</summary>
-<div>{{ if $dev }}<a href="/rustc4/">Stable release</a>{{ else }}<a href="/rustc4/dev/">Development (main)</a>{{ end }}</div>
+<div>{{ if $dev }}<a href="/">Stable release</a>{{ else }}<a href="/dev/">Development (main)</a>{{ end }}</div>
 </details>
 <nav aria-label="Main">
 <a href="{{ "docs/start/" | relURL }}">Docs</a>

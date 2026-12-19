@@ -38,7 +38,7 @@ string_flag(
         hugo_site(
             name = prefix + "pages",
             src = ":source",
-            base_url = "https://dmashuda.github.io/rustc4/dev/" if prefix else "",
+            base_url = "https://rustc4.com/dev/" if prefix else "",
             revision = ":revision",
         ),
         copy_to_directory(
@@ -66,7 +66,7 @@ string_flag(
 copy_to_directory(
     name = "preview",
     srcs = [":site", ":dev_site"],
-    replace_prefixes = {"site/": "rustc4/", "dev_site/": "rustc4/dev/"},
+    replace_prefixes = {"site/": "", "dev_site/": "dev/"},
 )
 
 js_binary(

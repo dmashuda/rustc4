@@ -1,6 +1,6 @@
 # rustc4
 
-[Website](https://dmashuda.github.io/rustc4/) · [Playground](https://dmashuda.github.io/rustc4/playground/) · [Documentation](https://dmashuda.github.io/rustc4/docs/start/) · [Development site](https://dmashuda.github.io/rustc4/dev/)
+[Website](https://rustc4.com/) · [Playground](https://rustc4.com/playground/) · [Documentation](https://rustc4.com/docs/start/) · [Development site](https://rustc4.com/dev/)
 
 [![CI](https://github.com/dmashuda/rustc4/actions/workflows/ci.yml/badge.svg)](https://github.com/dmashuda/rustc4/actions/workflows/ci.yml)
 
