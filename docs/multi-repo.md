@@ -3,8 +3,8 @@
 In an organisation with many teams, the description of each system belongs
 in that system's repository, next to the code, where the people who change
 the system will also change the model. rustc4 is built for that
-arrangement. Every command takes several paths and reads everything under
-them as one model.
+arrangement. Pass several paths to read their model files together.
+See [input paths](cli.md#paths) for how directory scans work.
 
 With the repositories checked out side by side:
 
@@ -19,9 +19,11 @@ include that directory too, for example `rustc4 check app/architecture shared`.
 Only pass roots whose contents you trust the combined model to read.
 
 A bundle holds all the sources, with their icons and description files, in
-a single JSON file. Every command accepts a bundle wherever it accepts a
-directory. A typical setup has a scheduled job that checks out each
-repository's model, bundles it, and publishes the site.
+a single JSON file. You can build the site from that file alone. Use
+the source directories for the [language server](editors.md). A typical
+scheduled job checks out each model, bundles the sources and publishes
+the site. Anyone who can download `model.json` can read the combined
+source, including descriptions and icons.
 
 ## How the pieces fit together
 
