@@ -6,6 +6,7 @@
 // review between Rust and the server that keeps it, and, shown inside
 // something with comments of its own, telling that where they belong.
 import init, { C4Ui } from "../../../bindings/wasm/rustc4_wasm_bindgen/rustc4.js";
+import { panZoom } from "./gestures";
 
 // The .wasm is copied next to main.js by //apps/web:site.
 await init({ module_or_path: new URL("./rustc4_bg.wasm", import.meta.url) });
@@ -351,56 +352,6 @@ function fit() {
   applyView();
 }
 
-function zoomAt(factor: number, cx: number, cy: number) {
-  const k = Math.min(4, Math.max(0.1, view.k * factor));
-  view.x = cx - ((cx - view.x) * k) / view.k;
-  view.y = cy - ((cy - view.y) * k) / view.k;
-  view.k = k;
-  applyView();
-}
-
-canvas.addEventListener(
-  "wheel",
-  (event) => {
-    event.preventDefault();
-    const box = canvas.getBoundingClientRect();
-    if (event.ctrlKey || event.metaKey) {
-      // A pinch arrives as a wheel with ctrl held.
-      zoomAt(Math.exp(-event.deltaY * 0.01), event.clientX - box.left, event.clientY - box.top);
-    } else {
-      view.x -= event.deltaX;
-      view.y -= event.deltaY;
-      applyView();
-    }
-  },
-  { passive: false },
-);
-
-// Dragging moves the drawing; a press that goes nowhere is a click on
-// whatever is under it.
-let drag: { id: number; x: number; y: number; moved: boolean } | null = null;
-
-canvas.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0) return;
-  drag = { id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
-});
-
-canvas.addEventListener("pointermove", (event) => {
-  if (!drag || drag.id !== event.pointerId) return;
-  const [dx, dy] = [event.clientX - drag.x, event.clientY - drag.y];
-  if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-  if (!drag.moved) {
-    drag.moved = true;
-    canvas.setPointerCapture(event.pointerId);
-    canvas.dataset.dragging = "true";
-  }
-  view.x += dx;
-  view.y += dy;
-  drag.x = event.clientX;
-  drag.y = event.clientY;
-  applyView();
-});
-
 /// The id to tap for what was clicked in the drawing.
 function targetId(target: EventTarget | null, opening: boolean): string {
   // A pin is what it is on.
@@ -416,22 +367,22 @@ function targetId(target: EventTarget | null, opening: boolean): string {
   return opening && hit.dataset.view ? `open.${id}` : `edge.${id}`;
 }
 
-function endDrag(event: PointerEvent) {
-  if (!drag || drag.id !== event.pointerId) return;
-  const moved = drag.moved;
-  drag = null;
-  delete canvas.dataset.dragging;
+function tapDrawing(event: PointerEvent) {
   // What lies over the drawing and is tapped as itself (a notice) is not
   // a click on the drawing: its own button says what was tapped.
   const over = event.target instanceof Element && event.target.closest(".notice") !== null;
-  if (moved || over || event.type !== "pointerup") return;
+  if (over) return;
   const id = targetId(event.target, false);
   // While the host is taking comments, a click is one on what was clicked.
   if (commenting) comment(id, event);
   else tap(id);
 }
-canvas.addEventListener("pointerup", endDrag);
-canvas.addEventListener("pointercancel", endDrag);
+
+let userMoved = false;
+const zoomAt = panZoom(canvas, view, () => {
+  userMoved = true;
+  applyView();
+}, tapDrawing);
 
 canvas.addEventListener("dblclick", (event) => {
   const id = targetId(event.target, true);
@@ -442,10 +393,6 @@ new ResizeObserver(() => {
   // Keep a diagram that was fitted fitted; leave one the user moved alone.
   if (!userMoved) fit();
 }).observe(canvas);
-let userMoved = false;
-for (const type of ["wheel", "pointermove"] as const) {
-  canvas.addEventListener(type, () => (userMoved = userMoved || type === "wheel" || !!drag?.moved), { passive: true });
-}
 
 // ---------------------------------------------------------- host comments --
 // Shown inside something with comments of its own (a Claude artifact has
@@ -850,21 +797,18 @@ function draw(screen: Screen) {
       return node;
     }),
   );
-  const center = () => [canvas.clientWidth / 2, canvas.clientHeight / 2] as const;
+  const center = () => ({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
   const zoom = (glyph: string, label: string, act: () => void) => {
     const node = el("button", { type: "button", textContent: glyph, title: label, ariaLabel: label });
-    node.addEventListener("click", () => {
-      userMoved = true;
-      act();
-    });
+    node.addEventListener("click", act);
     return node;
   };
   $("zoom").replaceChildren(
     ...(screen.exports.length === 0
       ? []
       : [
-          zoom("−", screen.controls.zoomOut, () => zoomAt(1 / 1.25, ...center())),
-          zoom("+", screen.controls.zoomIn, () => zoomAt(1.25, ...center())),
+          zoom("−", screen.controls.zoomOut, () => zoomAt(1 / 1.25, center())),
+          zoom("+", screen.controls.zoomIn, () => zoomAt(1.25, center())),
           zoom("⤢", screen.controls.fit, () => {
             userMoved = false;
             fit();
