@@ -91,7 +91,7 @@ models cannot hide a failure. Inspect the PNGs after a layout change.
 
 ```bash
 bazel build //cli
-for model in examples/shop.c4 examples/bigbank.c4 examples/delivery examples/library; do
+for model in examples/shop.c4 examples/rustc4.c4 examples/bigbank.c4 examples/delivery examples/library; do
   bazel-bin/cli/cli export png "$model" -o "out/$(basename "$model")" --background '#fff'
 done
 ```
@@ -106,6 +106,26 @@ bazel-bin/cli/cli export svg examples/shop.c4 --view shop --background '#ffffff'
 Rust and what in a renderer, why layout must be deterministic, which files
 a new field touches. It is written for coding assistants, and is just as
 useful to people.
+
+### Updating the rustc4 example
+
+After changing Rust dependencies, run these commands from the repository root.
+
+```bash
+python3 tools/architecture.py
+bazel run //cli -- check examples/rustc4.c4
+```
+
+The script queries Bazel for the Rust binaries and libraries in `cli/`,
+`bindings/` and `core/`. It writes the crates, their Bazel labels and
+direct in-repo `deps` between the generated markers in
+[rustc4.c4](examples/rustc4.c4).
+CI runs `python3 tools/architecture.py --check` to catch drift. The checked-in
+model works without Python or Bazel.
+
+Use `extend` outside the markers to describe new crates. Keep the views,
+runtime steps and external clients there too. For example, the CLI embeds
+the viewer as build data, so it has no Rust dependency on the Wasm binding.
 
 ### Measuring layout quality
 
@@ -288,9 +308,14 @@ Both paths build from the same two sources without restoring CI’s build cache.
 - <https://rustc4.com/> builds GitHub's latest stable release. Drafts and
   prereleases do not replace it. For v0.9.0, which predates the site, the
   workflow supplies the missing website integration from the first commit
-  that configured Hugo for rustc4.com. Shared guides, examples and the Rust
-  implementation come from the tag.
+  that configured Hugo for rustc4.com. Examples, Rust code and all shared
+  guides except installation come from the tag.
 - <https://rustc4.com/dev/> builds the most recent successful CI push to main.
+
+Both sites use the install guide from the last green main build. Pages
+fills in GitHub's latest stable tag, its source commit and the verified
+image index digest before Hugo generates the pages and search indexes.
+Keep the examples in `docs/install.md` current for readers on GitHub.
 
 The workflow assembles one artifact and deploys only after both builds
 and link checks pass. A failed build leaves the previous deployment intact.

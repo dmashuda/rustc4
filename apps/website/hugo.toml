@@ -23,6 +23,7 @@ guides = [
 ]
 examples = [
   { id = "shop", name = "Shop", file = "shop.c4", detail = "Follow an order from the storefront to the warehouse across seven views." },
+  { id = "rustc4", name = "How rustc4 works", file = "rustc4.c4", detail = "Trace an SVG export or a playground edit through the Rust crates that Bazel links together." },
   { id = "bigbank", name = "Big Bank", file = "bigbank.c4", detail = "Explore a banking system from the customer down to individual API components." },
   { id = "delivery", name = "Delivery", file = "delivery/delivery.c4", detail = "Use icons, filters and layout rules to map a parcel delivery network." },
   { id = "library", name = "Library", file = "library/library.c4", detail = "Document a catalogue with Markdown descriptions and styled relationships." }

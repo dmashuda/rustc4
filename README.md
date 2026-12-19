@@ -99,11 +99,16 @@ In the viewer, click a box or a line to see what it is and what it connects
 to. Double-click a box that has a magnifying glass to open the view of
 what is inside it.
 
-[`examples/`](examples) has four models: `shop.c4`, `bigbank.c4` (LikeC4's
-own example), `delivery/` (icons, sizes, `where`, legends) and `library/`
-(relationship styles, Markdown descriptions). Run a command on one of them
-at a time. rustc4 combines the `.c4` and `.likec4` files it finds into
-one model, so `rustc4 check examples` reports duplicate names.
+To see how rustc4 draws itself, run `rustc4 serve examples/rustc4.c4`.
+In [the model](examples/rustc4.c4), double-click either arrow from the model
+author to follow an SVG export or a playground edit. The crate dependencies
+[come from Bazel](CONTRIBUTING.md#updating-the-rustc4-example).
+
+The other [examples](examples) are `shop.c4`, `bigbank.c4` (LikeC4's own
+example), `delivery/` (icons, sizes, `where`, legends) and `library/`
+(relationship styles, Markdown descriptions). Run one model at a time.
+rustc4 combines the `.c4` and `.likec4` files it finds into one model, so
+`rustc4 check examples` reports duplicate names.
 
 ## Documentation
 

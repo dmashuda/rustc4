@@ -39,7 +39,8 @@ for (const file of readdirSync(root, { recursive: true })) {
 }
 const playground = read("playground/index.html");
 assert.match(playground, dev ? /data-channel="?dev/ : /data-channel="?stable/);
-assert.equal(playground.match(/data-bundle=/g).length, 4);
+const examples = ["shop", "rustc4", "library", "delivery", "bigbank"];
+assert.equal(playground.match(/data-bundle=/g).length, examples.length);
 const pages = json("index.json");
 assert.ok(pages.length >= 10);
 for (const page of pages) {
@@ -47,7 +48,8 @@ for (const page of pages) {
   assert.ok(page.text.length > 100 && page.title);
 }
 assert.equal(read("index.html").match(/data-svg=/g).length, 7);
-for (const id of ["shop", "library", "delivery", "bigbank"]) {
+for (const id of examples) {
+  assert.ok(playground.includes("models/" + id + ".json"), id);
   const { sources } = json("models/" + id + ".json");
   assert.ok(sources.some(s => s.name.endsWith(".c4") && s.text.includes("model")));
   check("models/" + id + "/index.svg");
