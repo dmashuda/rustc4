@@ -54,15 +54,15 @@ this model, [`examples/shop.c4`](examples/shop.c4).
 
 ## Install
 
-The [v0.9.0 release](https://github.com/dmashuda/rustc4/releases/tag/v0.9.0)
+The [v0.10.0 release](https://github.com/dmashuda/rustc4/releases/tag/v0.10.0)
 includes Linux x86_64 and aarch64, macOS arm64 and Windows x86_64 builds.
 On Linux x86_64, run these commands in an empty directory to check the
-archive against the v0.9.0 checksum before installing.
+archive against the v0.10.0 checksum before installing.
 
 ```bash
-version=v0.9.0
+version=v0.10.0
 archive="rustc4-$version-linux-x86_64.tar.gz"
-sha256=f233268535e8418069dd67fb78a9d9d948f1ba05158e4faf60608f31302f894a
+sha256=b6d1ce970ecbbdba8860cab774b3d57917fce2688e9767d2e0b910611135ab0d
 curl -fLO "https://github.com/dmashuda/rustc4/releases/download/$version/$archive" &&
   printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check - &&
   tar -xzf "$archive" &&
@@ -74,7 +74,7 @@ run this from a directory containing one model.
 
 ```bash
 docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4:v0.9.0 check .
+  -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4:v0.10.0 check .
 ```
 
 See the [install guide](docs/install.md) for signed build attestations,

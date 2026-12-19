@@ -7,18 +7,18 @@ image, or build it from source.
 
 Download the archive for your platform from
 [the latest release](https://github.com/dmashuda/rustc4/releases/latest).
-The examples below use [v0.9.0](https://github.com/dmashuda/rustc4/releases/tag/v0.9.0).
+The examples below use [v0.10.0](https://github.com/dmashuda/rustc4/releases/tag/v0.10.0).
 
 | Platform | Archive |
 | --- | --- |
-| Linux x86_64 | `rustc4-v0.9.0-linux-x86_64.tar.gz` |
-| Linux aarch64 | `rustc4-v0.9.0-linux-aarch64.tar.gz` |
-| macOS arm64 | `rustc4-v0.9.0-macos-arm64.tar.gz` |
-| Windows x86_64 | `rustc4-v0.9.0-windows-x86_64.zip` |
+| Linux x86_64 | `rustc4-v0.10.0-linux-x86_64.tar.gz` |
+| Linux aarch64 | `rustc4-v0.10.0-linux-aarch64.tar.gz` |
+| macOS arm64 | `rustc4-v0.10.0-macos-arm64.tar.gz` |
+| Windows x86_64 | `rustc4-v0.10.0-windows-x86_64.zip` |
 
 ### Verifying a download
 
-GitHub marks v0.9.0 immutable. Its tag and published assets cannot be
+GitHub marks v0.10.0 immutable. Its tag and published assets cannot be
 replaced. Download `SHA256SUMS` alongside the archive in a clean directory.
 On Linux, check that the output names your archive and reports `OK`.
 
@@ -26,25 +26,25 @@ On Linux, check that the output names your archive and reports `OK`.
 sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-On macOS, compare `shasum -a 256 rustc4-v0.9.0-macos-arm64.tar.gz` with the
+On macOS, compare `shasum -a 256 rustc4-v0.10.0-macos-arm64.tar.gz` with the
 matching line in `SHA256SUMS`. On Windows, use PowerShell's
-`Get-FileHash .\rustc4-v0.9.0-windows-x86_64.zip -Algorithm SHA256`.
+`Get-FileHash .\rustc4-v0.10.0-windows-x86_64.zip -Algorithm SHA256`.
 
 To check who built the file and from which source, use a current
 [GitHub CLI](https://cli.github.com) signed in with `gh auth login`.
 Substitute the filename you downloaded. The command checks the
-v0.9.0 tag, source commit, signing workflow and runner type.
+v0.10.0 tag, source commit, signing workflow and runner type.
 
 ```bash
-gh attestation verify rustc4-v0.9.0-linux-x86_64.tar.gz \
+gh attestation verify rustc4-v0.10.0-linux-x86_64.tar.gz \
   --repo dmashuda/rustc4 \
   --signer-workflow dmashuda/rustc4/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.9.0 \
-  --source-digest 07d30728e042bdb967794a7c1ed179340b39d636 \
+  --source-ref refs/tags/v0.10.0 \
+  --source-digest 53c34e6b724ea0c0b495eb02bbf866d6fda5018d \
   --deny-self-hosted-runners
 ```
 
-The same checks work for `rustc4-v0.9.0.cdx.json`, the CycloneDX software
+The same checks work for `rustc4-v0.10.0.cdx.json`, the CycloneDX software
 bill of materials (SBOM). It lists locked Rust and npm packages and their
 archive hashes, including development and editor dependencies. It does
 not identify which packages are linked into each binary or cover
@@ -57,7 +57,7 @@ For Linux x86_64, use the following commands. For Linux aarch64 or macOS,
 change the platform in the first line to `linux-aarch64` or `macos-arm64`.
 
 ```bash
-name=rustc4-v0.9.0-linux-x86_64
+name=rustc4-v0.10.0-linux-x86_64
 tar -xzf "$name.tar.gz"
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$name/rustc4" "$HOME/.local/bin/rustc4"
@@ -68,8 +68,8 @@ On Windows, extract the ZIP and add the directory containing `rustc4.exe`
 to your `PATH`.
 
 ```powershell
-Expand-Archive .\rustc4-v0.9.0-windows-x86_64.zip -DestinationPath .\unpacked
-.\unpacked\rustc4-v0.9.0-windows-x86_64\rustc4.exe --help
+Expand-Archive .\rustc4-v0.10.0-windows-x86_64.zip -DestinationPath .\unpacked
+.\unpacked\rustc4-v0.10.0-windows-x86_64\rustc4.exe --help
 ```
 
 ## Container image
@@ -79,14 +79,14 @@ Liberation Sans for PNGs, with no shell or base distribution. Stable
 releases update `latest`. Container tags can move even when the GitHub
 release is immutable.
 
-The following commands use the signed v0.9.0 image index for both
+The following commands use the signed v0.10.0 image index for both
 architectures. Verify its digest and pull it before going offline.
 
 ```bash
-image=ghcr.io/dmashuda/rustc4@sha256:544b9045b16969f530ca31aa97475c610ad7d8d220a846ea378a7af6de083800
+image=ghcr.io/dmashuda/rustc4@sha256:9d4238e157321d7bda88a544487d2a398abdd3157c32b5c4e9ddce8b31a8ee71
 gh attestation verify "oci://$image" --repo dmashuda/rustc4 \
   --signer-workflow dmashuda/rustc4/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.9.0 --deny-self-hosted-runners &&
+  --source-ref refs/tags/v0.10.0 --deny-self-hosted-runners &&
   docker pull "$image"
 ```
 
