@@ -263,8 +263,8 @@ bazel run --config=release //tools/docker:load_arm64
 ## Website
 
 Run `bazel run //apps/website:serve` and open
-<http://127.0.0.1:8080/rustc4/>. Rerun after changing files. The preview
-uses the same project path as GitHub Pages. Bazel downloads the pinned
+<http://127.0.0.1:8080/>. Rerun after changing files. The preview
+uses the same paths as rustc4.com. Bazel downloads the pinned
 Hugo release, builds the playground and runs the CLI on each example.
 
 Edit the shared Markdown guides in `docs/`. Site-only guides, templates
@@ -272,24 +272,25 @@ and assets live under `apps/website/`. Register new guides in the ordered
 list in `hugo.toml` for navigation and search. Run
 `bazel test //apps/website/...` to check local links, anchors and assets.
 
-The preview also serves <http://127.0.0.1:8080/rustc4/dev/>. Both local
+The preview also serves <http://127.0.0.1:8080/dev/>. Both local
 versions use your checkout. The two Bazel targets are `//apps/website:site`
 and `//apps/website:dev_site`. Each has its own search index, viewer,
 diagram exports and playground drafts.
 
 ### Publishing
 
-Select **GitHub Actions** in **Settings → Pages** once. The Pages workflow
+In **Settings → Pages**, select **GitHub Actions** as the source and set
+`rustc4.com` as the custom domain. Keep HTTPS enforced. The Pages workflow
 runs on the default branch after a successful push build of CI or Release.
 If you publish directly through GitHub, run **Pages** manually on main.
 Both paths build from the same two sources without restoring CI’s build cache.
 
-- `/rustc4/` builds the tag GitHub designates as the latest stable release.
-  Drafts and prereleases do not replace it. For v0.9.0, which predates
-  the site, the workflow supplies the missing website integration from
-  the first versioned Pages commit. Shared guides, examples and the Rust
+- <https://rustc4.com/> builds GitHub's latest stable release. Drafts and
+  prereleases do not replace it. For v0.9.0, which predates the site, the
+  workflow supplies the missing website integration from the first commit
+  that configured Hugo for rustc4.com. Shared guides, examples and the Rust
   implementation come from the tag.
-- `/rustc4/dev/` builds the most recent successful CI push to main.
+- <https://rustc4.com/dev/> builds the most recent successful CI push to main.
 
 The workflow assembles one artifact and deploys only after both builds
 and link checks pass. A failed build leaves the previous deployment intact.

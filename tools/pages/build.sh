@@ -20,9 +20,10 @@ cp -RL bazel-bin/apps/website/dev_site "$out/dev"
 
 git checkout --detach "refs/tags/$tag"
 if [[ ! -f apps/website/BUILD.bazel ]]; then
-  # v0.9.0 predates the site. Freeze its website adapter at the first
-  # versioned Pages commit on main. Retain the tag's Rust, docs and models.
-  scaffold=$(git log -1 --first-parent --diff-filter=A --format=%H "$dev" -- tools/pages/build.sh)
+  # v0.9.0 predates the site. Freeze its adapter at the first main commit
+  # with the custom domain. Retain the tag's Rust, docs and models.
+  scaffold=$(git log --first-parent --reverse --format=%H -S'https://rustc4.com/' \
+    "$dev" -- apps/website/hugo.toml | sed -n '1p')
   test -n "$scaffold"
   git archive "$scaffold" apps/website tools/hugo bazel/hugo.MODULE.bazel \
     docs/BUILD.bazel examples/BUILD.bazel cli/BUILD.bazel apps/web/src/main.ts \
