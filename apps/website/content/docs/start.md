@@ -59,6 +59,6 @@ With the viewer still running, change `'Storefront'` to `'Web store'` in `shop.c
 
 ## Next steps
 
-- [Export the diagrams](cli.md#export) as SVG or PNG.
+- Run `rustc4 export svg shop.c4 -o images` and open `images/shop.svg` to see **Web store**. For PNG or a single view, see [export options](cli.md#export).
 - [Publish the viewer](publish.md) for your team.
 - [Choose what each view shows](language.md#views).

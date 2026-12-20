@@ -175,14 +175,14 @@ writable when posting comments or accepting a design.
 ## In the Claude app
 
 When the assistant runs in a cloud session there is no local `serve` for
-your browser to open. Ask the assistant to publish the review as an
-artifact in the Claude app instead.
+your browser to open. The assistant can publish the review as an artifact
+in the Claude app instead.
 
 Anyone with access to the artifact can read your current model and the
 last accepted version, including material you have since removed.
 
-The assistant builds the page with
-`rustc4 build designs/checkout --review -o site` and publishes it. The
+Ask the assistant to publish the review. It builds the page with
+`rustc4 build designs/checkout --review -o site`. The
 [contributor guide](../CONTRIBUTING.md#a-review-inside-the-claude-app)
 says which files it publishes and how.
 

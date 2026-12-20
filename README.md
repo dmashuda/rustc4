@@ -158,8 +158,8 @@ rustc4 is a separate implementation of the same language, not a fork.
   or removed since the design you last accepted. See
   [design review](docs/review.md).
 - **Not all of the language yet.** Run `rustc4 check` to catch
-  [unsupported features](docs/language.md#not-supported-yet). Saved manual
-  layouts can be ignored without warning, so compare your diagrams before
+  [unsupported features](docs/language.md#not-supported-yet). Some
+  differences produce no warning, so compare your diagrams before
   migrating. See
   [LikeC4 compatibility](https://rustc4.com/docs/compatibility/).
 

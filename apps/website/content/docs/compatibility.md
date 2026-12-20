@@ -1,6 +1,6 @@
 # LikeC4 compatibility
 
-rustc4 reads models written in the LikeC4 language, so you can try it on a model you already have. Run `rustc4 check` to catch unsupported features. Saved manual layouts can be ignored without warning, so compare your diagrams before migrating.
+rustc4 reads models written in the LikeC4 language, so you can try it on a model you already have. Run `rustc4 check` to catch unsupported features. Some differences produce no warning, so compare your diagrams before migrating.
 
 rustc4 lays out every view itself, so expect spacing and line routing to differ from LikeC4's. It is an early project, independent of LikeC4: the language, CLI and JSON format can change between releases.
 

@@ -3,15 +3,15 @@
 rustc4 reads the [LikeC4](https://likec4.dev) language, apart from the
 features listed under [Not supported yet](#not-supported-yet).
 
-Run [`rustc4 check`](cli.md#check) to catch unsupported features. Each is
-reported as a warning and skipped:
+Run [`rustc4 check`](cli.md#check) to catch unsupported features. Some
+differences produce no warning, so compare your diagrams before migrating.
+A feature that `check` does catch is reported as a warning and skipped:
 
 ```
 shop.c4:3:13: warning: 'sizing fixed' is not supported yet; a box grows to fit its words.
 ```
 
-The rest of the model is still drawn. Saved manual layouts can be ignored
-without warning, so compare your diagrams before migrating.
+The rest of the model is still drawn.
 
 Most examples on this page are fragments. To run one, add a `specification`
 that declares the kinds and tags it uses, and the elements it names. The
@@ -231,6 +231,9 @@ that nothing in that `extend` is applied: the title after the target is
 what says which relationship you mean. Strings after that title
 (`extend a -> b 'title' 'description'`) are an error too: write the
 description and technology in the braces.
+
+**A `style` or `icon` is ignored**, without a warning. Write it on the
+element itself.
 
 **Order.** An `extend` can be in any file, before or after the element or
 relationship it extends. The exception is an element that another `extend`
