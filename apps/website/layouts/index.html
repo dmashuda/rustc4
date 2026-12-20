@@ -46,14 +46,18 @@
 {{ range slice (slice "01" "Check changes in Git" "Keep the model next to the code. Validate every pull request and catch broken references before merging." "publish") (slice "02" "Connect repositories" "Let teams own their parts of the system. Combine their models in one command to see how services depend on each other." "multi-repo") (slice "03" "Publish anywhere" "Export SVG or PNG for a design document, or build a complete interactive viewer for a static host." "cli") }}
 <a href="{{ printf "docs/%s/" (index . 3) | relURL }}"><small>/ {{ index . 0 }}</small><h3>{{ index . 1 }} →</h3><p>{{ index . 2 }}</p></a>
 {{ end }}</section>
-<section class="split"><div><small>Design review</small><h2>Review changes on the diagram.</h2>
-<p>Ask an assistant which services depend on the API. With MCP it can query the model, read comments pinned to a relationship and revise the design for your review.</p>
-<a href="{{ "docs/review/" | relURL }}">Walk through a review →</a></div>
+<section class="split review"><div><small>Design review</small><h2>Review changes on the diagram.</h2>
+<p>Ask your AI assistant to add a second Kafka consumer by commenting on <strong>Order events</strong>. The assistant edits the model and replies in the thread. Check the new connection in green before you accept.</p>
 <pre><code><span># Start a local review</span>
 rustc4 serve architecture/ --review
 
 <span># Connect your assistant via MCP</span>
-rustc4 mcp architecture/</code></pre></section>
+rustc4 mcp architecture/</code></pre>
+<a href="{{ "docs/review/" | relURL }}">Walk through a review →</a></div>
+<video src="{{ "review-loop.mp4" | relURL }}" width="960" height="540" muted loop playsinline controls preload="metadata"
+       aria-label="Shop design review showing the comment, new Analytics service, assistant reply and acceptance">
+<a href="{{ "review-loop.mp4" | relURL }}">Watch the Shop design review (MP4)</a>
+</video></section>
 <section class="split"><div><small>Get started</small><h2>One binary. No runtime to install.</h2>
 <p>Download rustc4 for Linux, macOS or Windows, or run it with Docker.</p>
 <div class="actions"><a class="btn primary" href="{{ "docs/install/" | relURL }}">Install rustc4 →</a><a href="{{ "docs/compatibility/" | relURL }}">LikeC4 compatibility</a></div></div>

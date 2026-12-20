@@ -49,6 +49,15 @@ for (const tab of document.querySelectorAll('[data-svg]')) {
     one('#diagram').alt = 'Shop · ' + tab.textContent;
   };
 }
+const review = one('.review video');
+if (review && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    review.play().catch(() => {}); // Native controls are available if autoplay is blocked.
+  }, { threshold: 0.5 });
+  observer.observe(review);
+}
 for (const block of document.querySelectorAll('article pre, .split pre')) {
   const copy = document.createElement('button');
   copy.textContent = 'Copy';

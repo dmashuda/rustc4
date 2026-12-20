@@ -12,6 +12,8 @@ const TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".gif": "image/gif",
+  ".mp4": "video/mp4",
   ".json": "application/json",
   // Must be application/wasm or WebAssembly.instantiateStreaming refuses it.
   ".wasm": "application/wasm",

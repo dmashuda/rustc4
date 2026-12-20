@@ -25,7 +25,12 @@ copy_to_directory(
     name = "source",
     srcs = glob(["content/**", "layouts/**", "static/**"]) + ["hugo.toml", "//docs:guides"],
     root_paths = [""],
-    replace_prefixes = {"apps/website/": "", "docs/": "content/docs/"},
+    replace_prefixes = {
+        "apps/website/": "",
+        "docs/": "content/docs/",
+        # Keep the guide's relative image link valid at /docs/review/.
+        "docs/review-loop.gif": "static/docs/review/review-loop.gif",
+    },
 )
 
 # The Pages workflow supplies the release tag for source links and the header.

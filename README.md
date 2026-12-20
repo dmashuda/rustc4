@@ -110,6 +110,15 @@ example), `delivery/` (icons, sizes, `where`, legends) and `library/`
 rustc4 combines the `.c4` and `.likec4` files it finds into one model, so
 `rustc4 check examples` reports duplicate names.
 
+## Review a design with an AI assistant
+
+Pin a comment to **Order events** asking for a second Kafka consumer.
+The assistant edits the Shop model and replies in the same thread.
+Check the new Analytics service and its connection in green, then accept
+the design. [Set up a review](docs/review.md).
+
+![A reviewer asks for Analytics, checks the highlighted changes and accepts the design](docs/review-loop.gif)
+
 ## Documentation
 
 | Guide | What it covers |
