@@ -3,6 +3,9 @@
 Issues and pull requests are welcome. This page covers building, testing
 and releasing. For using rustc4, start from the [README](README.md).
 
+For changes to the website, READMEs or user guides, use the
+[writing guide and review checklist](DOCS_STYLE.md).
+
 ## Building
 
 The build uses Bazel. Install
