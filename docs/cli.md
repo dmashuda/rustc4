@@ -8,79 +8,66 @@ rustc4 build  <path>... [-o <dir>] [--no-legend] [--review]
 rustc4 serve  <path>... [--port <n>] [--host <address>] [--no-legend] [--review]
 rustc4 bundle <path>... -o <file.json>
 rustc4 query  <path>... -- <question>
-rustc4 accept <path>...
 rustc4 mcp    <path>...
 rustc4 lsp    [--stdio] [<path>...]
+rustc4 accept <path>...
 ```
+
+A `<path>` is a `.c4` or `.likec4` file, a directory that is searched for
+them, or a [bundle](#bundle). Give several, one per repository, to
+[read them as one model](multi-repo.md). [Paths](#paths) says what a
+search skips and where icons are looked for.
 
 Run `rustc4 --help` for a summary of the commands and options.
 
-Checking, bundling and rendering work offline. Only [`serve`](#serve)
-opens a network listener. The language server and MCP use standard input
-and output. An editor or AI client can still send data to its own services.
-
-## Paths
-
-Give one or more local paths to combine their sources into one model.
-The language server can also use the editor's workspace folders when
-you omit the paths.
-
-| Input | What rustc4 reads |
-| --- | --- |
-| A `.c4` or `.likec4` file | That model file. Its parent directory is a root for icons and descriptions. |
-| A directory | Model files in that directory and its subdirectories. The directory is also an asset root. |
-| A [bundle](#bundle) | The sources and assets inside the JSON file. Use source files or directories for `lsp`. |
-
-Directory scans skip hidden directories, `node_modules` and symbolic
-links. During the initial scan the CLI lists skipped links in one
-warning. To include a linked directory, pass its target as another path.
-Network paths beginning with `//` or `\\` are rejected.
-
-An icon or description can refer to a file under any supplied root. For
-example, if `app/model.c4` uses `icon ../shared/db.svg`, run the following
-from the parent directory.
-
-```bash
-rustc4 check app shared
-```
-
-Only supply [roots you trust](multi-repo.md). Asset lookups skip links
-under those roots. Use a local filesystem and avoid changing links during
-a render. A mounted network drive can look like a local directory.
-
-## Exit status
-
-| Status | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | The model has errors or a query could not be answered. Diagnostics are on stderr. `export`, `build` and `bundle` still write everything they could |
-| 2 | The command itself was wrong: an unknown option, a missing path, a view that does not exist |
-
-A problem in the model never stops the rest from being drawn. The parser
-recovers at the next line, anything that could not be resolved is left out,
-and each diagnostic gives a file, line and column. Warnings do not change
-the exit status.
+Every command works offline: rustc4 downloads nothing. Only
+[`serve`](#serve) accepts connections. `lsp` and `mcp` talk only to the
+editor or AI client that starts them, and that program can still send
+what it reads to its own services.
 
 ## check
 
+`check` reads a model and reports every problem in it.
+
 ```bash
 rustc4 check examples/shop.c4
-# ok: 14 elements, 15 relationships, 7 views
 ```
 
-Reads the model and reports problems. Use it in CI.
+When the model has no errors, `check` prints its size:
+
+```
+ok: 14 elements, 15 relationships, 7 views
+```
+
+A problem is printed as `<file>:<line>:<column>: error: <what is wrong>`,
+or with `warning:` in place of `error:`. Any error makes the
+[exit status](#exit-status) 1, so `check` can fail a CI job.
 
 ## views
+
+`views` lists each view's id and title, separated by a tab.
 
 ```bash
 rustc4 views examples/shop.c4
 ```
 
-Lists each view's id and title, separated by a tab. A view in a folder has
-the folder's path before its title: `Payments / Checkout`. The ids are what
-`--view` takes.
+```
+index   Landscape
+shop    Inside the shop
+api     Inside the API
+orders  An order, end to end
+checkout        Placing an order
+checkoutSequence        Placing an order, as a sequence
+production      Production
+```
+
+The ids are what `--view` takes. A view in a folder has the folder's path
+before its title: `Payments / Checkout`.
 
 ## export
+
+`export` writes each view to a file named `<view id>.<format>` and prints
+each path. The format is `svg`, `png` or `json`.
 
 ```bash
 rustc4 export svg examples/shop.c4 -o out
@@ -88,96 +75,215 @@ rustc4 export png examples/shop.c4 -o out --view shop --scale 2 --background '#f
 rustc4 export json examples/shop.c4 -o out
 ```
 
-Writes one file per view, named `<view id>.<format>`, and prints each path.
+The first command writes seven files, `out/index.svg` to
+`out/production.svg`, one for each view. The second writes only
+`out/shop.png`.
 
 | Option | Meaning |
 | --- | --- |
 | `-o`, `--out <dir>` | Where to write. Default: the current directory |
-| `--view <id>` | Export only this view. Repeat it for several. An element that has children but no written view gets a generated one, which is exported only when asked for. Its id is the element's name with `_` in place of `.` (`--view shop_api`) |
+| `--view <id>` | Export only this view. Repeat it for several. [`views`](#views) lists the ids |
 | `--background <color>` | SVG and PNG only. Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
 | `--scale <n>` | PNG only. Pixels per diagram unit, up to 8. Default: 2 |
 | `--no-legend` | Leave out the [legend](#legends) |
 
-**PNG fonts.** A PNG is drawn with Helvetica, Arial, Liberation Sans,
-DejaVu Sans or Noto Sans, whichever is found first on the machine. The
-container image includes Liberation Sans.
+### Generated views
 
-**JSON.** `export json` writes the finished diagram: every box, line and
-label with its position, size and colors. Use it to draw the diagram with a
-renderer of your own. The format may change between releases.
+An element that has children but no view written for it gets a generated
+one. It is what [the viewer](#the-viewer) opens when you double-click the
+element's box. `views` does not list it, and `export` writes it only when
+you ask for it with `--view`. Its id is the element's full name with `_`
+in place of each `.`: for an element `shop.api`, `--view shop_api`.
+
+### PNG fonts
+
+A PNG is drawn with Helvetica, Arial, Liberation Sans, DejaVu Sans or Noto
+Sans, whichever is found first on the machine. The container image
+includes Liberation Sans.
+
+### JSON output
+
+`export json` writes the finished diagram: every box, line and label with
+its position, size and colors. Use it to draw the diagram with a renderer
+of your own. The format may change between releases.
 
 ## build
+
+`build` writes a static site: the viewer, the model and every view as an
+SVG.
+
+Anyone who can open the site can read the model's source, including any
+URLs you wrote in it, and every icon and description file it uses. They
+are all in `model.json`. To share only a diagram, use [`export`](#export)
+and look at the file before you send it.
 
 ```bash
 rustc4 build examples/shop.c4 -o dist
 ```
 
-Writes a static site: the viewer (`index.html`, `style.css`, `main.js`,
-`rustc4_bg.wasm`), the model (`model.json`) and every view as an SVG under
-`views/`. The viewer is embedded in the binary, so nothing else is needed,
-and any static file server can host the result. Default output directory:
-`./dist`.
+This writes `index.html`, `style.css`, `main.js`, `rustc4_bg.wasm` and
+`model.json` into `dist`, and one SVG per view into `dist/views`. That
+directory is the whole site: upload all of it to any static file server.
+Opened straight from disk, `index.html` stays blank, so look at it
+through a web server.
 
-Serve the directory over HTTP so the viewer can load `model.json` and
-WebAssembly from the same origin. Anyone who can access `model.json` can
-read the model source and its assets. To share just a diagram, use
-[`export`](#export) and inspect the resulting file before sending it.
-
-`--review` adds the last accepted design to `model.json` as a baseline.
-On the first run it also saves a baseline beside the model. See
-[design review](review.md#in-the-claude-app).
+| Option | Meaning |
+| --- | --- |
+| `-o`, `--out <dir>` | Where to write. Default: `./dist` |
+| `--no-legend` | Leave the [legend](#legends) out of the SVGs in `views`. The viewer keeps its **Legend** button |
+| `--review` | Add the last accepted design to `model.json` as a baseline, so the viewer marks what has changed since. The first run also saves that baseline beside the model. See [design review in the Claude app](review.md#in-the-claude-app) |
 
 ## serve
+
+`serve` shows the model in a browser and redraws it whenever you save a
+file.
+
+Anyone who can reach the port can read the model's source, and with
+`--review` they can also
+[post comments as the reviewer](review.md#who-can-post-comments). By
+default only this machine can reach it. Change `--host` only on a network
+where you trust everyone who can.
 
 ```bash
 rustc4 serve examples/shop.c4
 ```
 
-Serves the same site on `http://127.0.0.1:8080` without writing it to disk,
-and watches the files. When you save a change, the page redraws and stays
-on the view it was showing. Problems in the saved file are printed in the
-terminal.
-
-This command opens a listening socket. Anyone who can reach the port
-can read the model, and [review mode](review.md#who-can-post-comments)
-also accepts writes. Keep the default loopback binding for local use.
+Open `http://127.0.0.1:8080`. It shows the site that [`build`](#build)
+writes, without writing it to disk. When you save a change, the page
+redraws and stays on the view it was showing. Problems in the saved file
+are printed in the terminal. Press Ctrl-C to stop.
 
 | Option | Meaning |
 | --- | --- |
-| `--port <n>` | Port to listen on. Default: 8080. `0` picks a free port |
-| `--host <address>` | Address to listen on. Default: `127.0.0.1`, reachable from this machine only. `0.0.0.0` accepts connections from anywhere that can reach the port. The `RUSTC4_HOST` environment variable sets the default |
-| `--no-legend` | Leave out the [legend](#legends) |
-| `--review` | Accept comments on the diagrams. See [review.md](review.md) |
+| `--port <n>` | Port to listen on. Default: 8080. `0` picks a free port, and `serve` prints the address |
+| `--host <address>` | IP address to listen on. Default: `127.0.0.1`, reachable from this machine only. `0.0.0.0` accepts connections from anywhere that can reach the port. The `RUSTC4_HOST` environment variable sets the default |
+| `--no-legend` | Leave the [legend](#legends) out of the SVGs at `views/<id>.svg`. The viewer keeps its **Legend** button |
+| `--review` | Take comments on the diagrams and keep them in a file beside the model. See [design review](review.md) |
 
 ## bundle
 
+`bundle` gathers a model's source, icons and description files into one
+JSON file.
+
+Anyone you give the file to can read all of them, including any URLs you
+wrote in the source.
+
 ```bash
-rustc4 bundle repos/*/architecture -o org.json
+rustc4 bundle examples/delivery -o out/delivery.json
+rustc4 check out/delivery.json
 ```
 
-Gathers the model source, icons and description files into one JSON file.
-Use it as input to `check`, `views`, `export`, `build`, `serve`, `bundle`,
-`query`, `mcp` or `accept`. A bundle cannot request additional assets
-from disk. If an asset is missing, rebuild the bundle from the original
-sources with all the required directories.
+The first command prints `out/delivery.json: 6 files`: the model and its
+five icons. The second reads the bundle in place of the directory. A
+bundle works as a `<path>` for every command except [`lsp`](#lsp). Its
+name must end in `.json`.
 
-## query, mcp
+A bundle is complete in itself: rustc4 looks for nothing else on disk for
+it. If an icon or description file is reported missing, make the bundle
+again from the sources and give every directory they use.
 
-`query` answers a question about the model in plain text. `mcp` serves the
-same questions to an AI assistant. Both are described in [mcp.md](mcp.md).
+To gather the models of several repositories into one file, see
+[one model from many repositories](multi-repo.md).
+
+## query
+
+`query` answers a question about the model in plain text. Put the question
+after `--`.
 
 ```bash
 rustc4 query examples/shop.c4 -- used-by shop.db
 ```
 
+```
+shop.db (Database, database)
+
+shop.db is used by:
+Directly (1):
+- shop.api (API, service): reads
+```
+
+The [query guide](mcp.md) lists every question.
+
+## mcp
+
+`mcp` answers the same questions for an AI assistant, and gives it the
+tools for a [design review](review.md). You do not run it yourself:
+register `rustc4 mcp <path>...` with the assistant's MCP client, which
+starts it. The [query guide](mcp.md) shows how to connect an assistant.
+
 ## lsp
 
-A language server for editors. See [editors.md](editors.md).
+`lsp` is a language server. Your editor starts it to show problems as you
+type, outlines and completion in `.c4` and `.likec4` files.
+[Set it up in your editor](editors.md).
+
+Without paths, `lsp` reads the folders the editor has open. Give it source
+files or directories, not bundles. `--stdio` is accepted for editors that
+add it and changes nothing.
 
 ## accept
 
-Records the current design as the baseline that a review shows changes
-against. See [review.md](review.md).
+`accept` records the design as it stands as the baseline that a
+[review](review.md) shows changes against. Give it the same paths, in the
+same order, as you give `serve` and `mcp`.
+
+```bash
+rustc4 accept designs/checkout
+```
+
+This writes `designs/checkout/rustc4-baseline.json`. For a single file
+such as `shop.c4`, it writes `shop.baseline.json` beside the file.
+
+Under `serve --review`, the **Accept** button records the baseline for
+you. Use the command where there is no button, as
+[in the Claude app](review.md#in-the-claude-app).
+
+## Paths
+
+Every command reads the paths you give it as one model.
+
+| Input | What rustc4 reads |
+| --- | --- |
+| A `.c4` or `.likec4` file | That model file. Its parent directory is a model root, where icons and descriptions are looked for |
+| A directory | Model files in that directory and its subdirectories. The directory is also a model root |
+| A [bundle](#bundle) | The sources, icons and descriptions inside the JSON file. Use source files or directories for `lsp` |
+
+A search of a directory skips hidden directories, `node_modules` and
+symbolic links. rustc4 lists the links it skipped in one warning. To
+include a linked directory, pass its target as another path.
+
+A path that begins with `//` or `\\` is refused as a network path. A
+mounted network drive can look like a local directory and is not refused.
+Keep models on a local disk.
+
+### Icons and descriptions in another directory
+
+A source can name an icon or description file under any model root, and
+`export`, `build` and `bundle` copy what it names into what they write.
+Pass only directories whose files you trust the model to read.
+
+For example, if `app/model.c4` uses `icon ../shared/db.svg`, run the
+following from the directory that holds `app` and `shared`.
+
+```bash
+rustc4 check app shared
+```
+
+Icons and descriptions are not read through symbolic links under a model
+root. Do not change links there while a command runs.
+
+## Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | The model has errors, or `query` had no answer. Problems are printed to standard error. `export`, `build` and `bundle` still write everything they could |
+| 2 | The command itself was wrong: an unknown option, a missing path, a view that does not exist |
+
+A problem in the model never stops the rest from being drawn: whatever
+could not be read or resolved is left out. Warnings do not change the exit
+status. `query` answers from a model that has errors and still exits
+with 0.
 
 ## The viewer
 
@@ -210,28 +316,30 @@ specification {
 The legend shows a sample of each such shape and line with its notation
 text. A view with nothing to explain has no legend.
 
-`--no-legend` removes it from `export`, `build` and `serve`. In the viewer,
-the **Legend** button toggles it, and an image exported from the viewer
-includes the legend only when it is showing.
+`--no-legend` leaves it out of the files `export` writes, and out of the
+SVGs in `views` that `build` writes and `serve` serves. The viewer does not
+follow the option: its **Legend** button shows and hides the legend, and
+its **SVG** and **PNG** buttons save the diagram with the legend only when
+it is showing.
 
 ## Icons and description files
 
 An element's `icon` can be an image file (SVG, PNG, JPEG, GIF or WebP) or a
 quoted `data:image/…` URL. Use `descriptionFile` for Markdown (`.md`,
 `.markdown`, `.mdx`) or plain text (`.txt`). Write paths relative to
-the source file that contains them, within the [input roots](#paths).
+the source file that contains them, within the [model roots](#paths).
+
+[`build`](#build) and [`bundle`](#bundle) copy these files into what they
+write. Look through them before you share a site or a bundle.
 
 A named icon such as `tech:rust` looks for `./icons/tech/rust.svg` beside
 the file that declares it. Both parts accept ASCII letters, digits, hyphens
 and underscores. Supply SVGs you have permission to use and redistribute.
-RustC4 ships no icon packs and never downloads named icons. A missing named
-icon gives a warning. Use an explicit path to require the file.
+rustc4 ships no icon packs and never downloads named icons. A missing named
+icon gives a warning. To make a missing file an error, write its path
+instead: `icon ./icons/tech/rust.svg`.
 
-HTTP and HTTPS icons produce a warning and are omitted from diagrams.
-For example, save the image as `./icons/db.svg` and use
-`icon ./icons/db.svg`. The viewer loads its scripts, WebAssembly and model
-from the same origin. External links still work when clicked.
-
-Both `bundle` and `build` include source text (including any URLs you
-wrote), icons and description files. Review these before sharing a site
-or bundle.
+An `http://` or `https://` icon gives a warning and is left out of the
+diagram. Save the image beside the model, for example as `./icons/db.svg`,
+and write `icon ./icons/db.svg`. The viewer loads nothing from other
+sites. Links in the model still open when clicked.

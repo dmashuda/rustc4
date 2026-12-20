@@ -1,9 +1,9 @@
 # Reviewing a design with an assistant
 
-rustc4 supports a review loop between a person and an AI assistant. The
-assistant writes the model. You look at the diagrams and comment directly
-on them. The assistant reads your comments, edits the model and replies.
-The diagrams mark what it changed.
+Review a design on its diagrams while an AI assistant edits the model.
+Click a box or a line and say what should change. The assistant reads your
+comments, edits the model and replies in the same thread. The diagrams
+mark what it changed until you accept the design.
 
 In this Shop example, the reviewer asks for a second Kafka consumer.
 The new Analytics service and its connection appear in green. Fulfilment
@@ -11,69 +11,108 @@ still receives the same order events.
 
 ![The reviewer comments on Order events, reads the assistant's reply, resolves the thread and accepts the design](review-loop.gif)
 
-The loop has two halves:
+You need:
 
-- `rustc4 serve --review` shows the diagrams in your browser and records
-  your comments.
-- `rustc4 mcp`, pointed at the same paths, gives the assistant tools to
-  read those comments and reply.
-
-```bash
-rustc4 serve designs/checkout --review                                  # you, in a browser
-claude mcp add design -- /path/to/rustc4 mcp /path/to/designs/checkout  # the assistant
-```
+- `rustc4` [installed](install.md).
+- An assistant that can run `rustc4 mcp` as an
+  [MCP server](mcp.md#mcp-server) and edit the model's files. The examples
+  use Claude Code.
+- A model to review, in a directory that you and the assistant can both
+  write to. The review is
+  [stored beside the model](#where-the-review-is-stored). For a new
+  design, have the assistant write a first version before you start.
+  `serve` and `mcp` do not start without a model.
 
 When the assistant runs somewhere your browser cannot reach, such as a
-cloud session, use the [Claude app](#in-the-claude-app) variant instead.
+cloud session, review [in the Claude app](#in-the-claude-app) instead.
 
-## Commenting
+## Who can post comments
 
-- Click a box or a line and type to comment on it.
-- Click **Comments** to comment on the view as a whole, for example when
-  something is missing from it.
+`rustc4 serve --review` does not ask who you are. Anything that can reach
+its port, such as a script or `curl`, can post as the reviewer. `serve`
+writes what is posted to the review and baseline files, and the assistant
+acts on what it reads.
 
-Each comment starts a thread, and a pin on the diagram marks where it is.
+- Keep the default address, `127.0.0.1`. Only this machine can reach it.
+- Use `--host` only on a network where you trust everyone who can reach
+  the port.
+- In [Docker](install.md#serve-a-live-preview), publish the port on host
+  loopback with `-p 127.0.0.1:8080:8080`. The container listens on all
+  interfaces internally. Mount the model without `:ro`, because the
+  review is written beside it.
 
-Comments are drafts until you press **Send**, so you can go through the
-whole design and send everything in one batch. A pin is dashed while it
-holds something unsent, and orange when the thread is waiting for you.
+From a browser, `serve` takes posts only from the page it served itself,
+so another website open in your browser cannot comment in your name. That
+check is not authentication. It also refuses your own comments when you
+open the page under a host name other than `localhost`. Use the IP
+address instead.
+
+## Start a review
+
+1. Start the viewer in review mode on your model, here
+   `designs/checkout`.
+
+   ```bash
+   rustc4 serve designs/checkout --review
+   ```
+
+   Open the address it prints, `http://127.0.0.1:8080` by default. The
+   top bar has **Comments**, **Send** and **Accept**.
+
+2. Give the assistant the review tools. With Claude Code:
+
+   ```bash
+   claude mcp add design -- /path/to/rustc4 mcp /path/to/designs/checkout
+   ```
+
+   Use the same paths in the same order as for `serve`. Both commands
+   look for the review beside the first path.
+
+3. Tell the assistant what to design or change, and to wait for your
+   review when it is done. It waits until you click **Send** or
+   **Accept**, so you do not need to type anything to it in between.
+
+## Comment on the diagrams
+
+1. Click a box or a line. To comment on the view as a whole, for example
+   when something is missing from it, click **Comments** instead.
+2. Type what should change and click **Comment**.
+3. Do the same wherever you have something to say, in any view. Each
+   comment is a draft, marked **Not sent yet**, so you can go through the
+   whole design first. **Discard** takes a draft back.
+4. Click **Send** to send all your drafts in one batch.
+
+Each comment starts a thread. A pin marks every box and line that has an
+open thread. The pin is dashed while the thread holds something unsent,
+and orange when the thread is waiting for you.
+
+## Answer and resolve threads
 
 Once you send, the assistant reads the threads and edits the files. The
-page redraws as each file is saved. It replies in each thread to say what
-it changed or why it did not, and it can start threads of its own to ask
-you something.
+page redraws as each file is saved. The assistant replies in each thread
+to say what it changed or why it did not, and it can start threads of its
+own to ask you something.
 
-When a thread is settled, **Resolve** it. The pin leaves the diagram and
-the thread is kept in the review file. **Reopen** brings it back.
+The viewer calls the assistant the agent. A thread you sent reads
+**Sent, not read yet**, then **Waiting for the agent** once the assistant
+has it, then **Waiting for you** when it has replied. If a thread stays at
+**Sent, not read yet**, ask the assistant to wait for your review again.
+Nothing you sent is lost.
 
-A thread is attached to a box or a line by its id within a view, not by a
-position on the canvas. If that element is renamed or removed, the thread
-is not lost: **Comments** lists it as no longer attached to anything until
-you resolve it.
+- Click an orange pin to read the reply. **Comments** lists every open
+  thread, in this view and the others.
+- To answer, type your reply, click **Reply**, then **Send**. A reply is
+  a draft too.
+- When a thread is settled, click **Resolve**. The pin leaves the diagram
+  and the thread is kept in the review file. To bring it back, click the
+  box or line again, then **1 resolved**, then **Reopen**.
 
-## What the assistant sees
+A thread on a box or a line belongs to it in that view only, and stays
+with it when the diagram is redrawn. If the box or line is renamed or
+removed, the thread is not lost. **Comments** lists it, with the name of
+what it was on, until you resolve it.
 
-The MCP server adds these tools to the
-[query tools](mcp.md#mcp-server):
-
-| Tool | What it does |
-| --- | --- |
-| `await_review` | Blocks until you press Send or Accept, then returns every thread that has something new |
-| `comments` | Returns all open threads: what each one is attached to and whose turn it is. Drafts you have not sent are not included |
-| `changes` | Lists what differs from the last accepted design, with the views that show each difference |
-| `reply` | Posts a reply in a thread |
-| `comment` | Starts a new thread on a view, or on a box or line in it |
-
-After proposing a design, the assistant calls `await_review` and waits. You
-do not need to type anything to it in between. If the MCP client asks for
-progress notifications, the server sends one every few seconds, which keeps
-the call open for as long as the client allows. If it does not, the call
-returns empty after 25 minutes and the assistant calls it again.
-
-`rustc4 query designs/checkout -- comments` and `-- changes` print the same
-information in a terminal.
-
-## Seeing what changed
+## See what changed
 
 When the assistant changes a design you have already looked at, the diagram
 marks the differences:
@@ -84,73 +123,84 @@ marks the differences:
 | Amber | Changed |
 | Faint, with a dashed red outline | Removed. It is still drawn where it used to be |
 
-Each view that differs is flagged in the list of views. **Changes** lists
-the differences in the current view. Click one to select it. The same panel
-can hide the marks so you can see the design as it now stands.
+Each view that differs is labelled **changed** or **new** in the list of
+views. Click **Changes** to list the differences in the current view, then
+click one to select it. **Hide the marks** in the same panel shows the
+design as it now stands.
 
-Differences are measured against a baseline. At first, that is the design
-as it was when `serve --review` started. Press **Accept** when the design
-is right. The marks clear, the assistant is told, and the accepted design
-becomes the new baseline.
+Differences are measured against a baseline: the design you last accepted.
+Until you accept one, that is the design as it was when you first ran
+`serve --review` on the model.
 
-## Files
+## Accept the design
+
+When the design is right, click **Accept**. The marks clear, the assistant
+is told, and the accepted design becomes the new baseline. Open threads
+stay open until you resolve them.
+
+## Review tools for the assistant
+
+`rustc4 mcp` adds five tools to the [query tools](mcp.md#mcp-server):
+
+| Tool | What it does |
+| --- | --- |
+| `await_review` | Waits until you click **Send** or **Accept**, then returns every thread that has something new. Returns at once if you sent something while it was not waiting |
+| `comments` | Returns all open threads: what each one is attached to and whose turn it is. Drafts you have not sent are not included |
+| `changes` | Lists what differs from the last accepted design, with the views that show each difference |
+| `reply` | Posts a reply in a thread |
+| `comment` | Starts a new thread on a view, or on a box or line in it |
+
+To read the same threads and differences in a terminal, run:
+
+```bash
+rustc4 query designs/checkout -- comments
+rustc4 query designs/checkout -- changes
+```
+
+## Where the review is stored
 
 A review and its baseline are stored beside the first input path.
-Use the same paths in the same order for `serve`, `mcp` and `accept`.
-These files must be regular files. Keep their directory writable when
-posting comments or accepting a design.
 
 | Model | Review | Baseline |
 | --- | --- | --- |
 | A directory, `designs/checkout` | `designs/checkout/rustc4-review.json` | `designs/checkout/rustc4-baseline.json` |
 | A file, `shop.c4` | `shop.review.json` | `shop.baseline.json` |
 
+Use the same paths in the same order for `serve`, `mcp` and `accept`.
+These files must be regular files, not links. Keep their directory
+writable when posting comments or accepting a design.
+
 - **The review file** holds every thread. Commit it if you want a record of
   why the design is the way it is, or leave it out of version control.
 - **The baseline** is the last accepted design, stored as a
   [bundle](cli.md#bundle). You can open it like any model:
   `rustc4 serve designs/checkout/rustc4-baseline.json`.
-- **A `.lock` file** appears beside the review file. It is empty. `serve`
-  and `mcp` use it to take turns writing. Leave it in place and do not
-  commit it.
-
-## Who can post comments
-
-With `--review`, `serve` writes the review and baseline files from what is
-posted to it. It accepts posts from a browser only when they come from the
-page it served itself, so another website open in your browser cannot
-comment in your name.
-
-That check is not authentication. Anything else that can reach the port,
-such as a script or `curl`, can post as the reviewer, and the assistant
-will act on what it reads. By default `serve` listens on `127.0.0.1` only.
-Use `--host` only on a network where you trust everyone who can reach
-the port. In [Docker](install.md#container-image), publish the port on
-host loopback with `-p 127.0.0.1:8080:8080`. The container listens on
-all interfaces internally.
+- **A `.lock` file** appears beside the review file. It is empty. Leave it
+  in place and do not commit it.
 
 ## In the Claude app
 
 When the assistant runs in a cloud session there is no local `serve` for
-your browser to open. The viewer can instead be published as an artifact in
-the Claude app, which has a comment system of its own.
+your browser to open. The assistant can instead publish the viewer as an
+artifact in the Claude app, where you comment with the app's own comments.
+
+The assistant builds the page:
 
 ```bash
 rustc4 build designs/checkout --review -o site
 ```
 
-This writes the viewer, the model and the last accepted design. The
-assistant publishes `index.html`, `style.css`, `main.js`, `rustc4_bg.wasm`
-and `model.json` from `site/` as an artifact, declared with the `comments`
-capability and `customAnchors` so that the page may place comment pins
-itself.
+It then publishes five files from `site/` as an artifact: `index.html`,
+`style.css`, `main.js`, `rustc4_bg.wasm` and `model.json`, which holds the
+model and the last accepted design. The artifact is declared with the
+`comments` capability and `customAnchors` so that the page may place
+comment pins itself.
 
 In the app's comment mode, click a box, a line or the empty canvas and
 write. Sending a comment to Claude wakes the session that published the
-page. The app draws the pins and threads. The viewer tells it what each
-click landed on, by view and id (`shop/node.shop.api`), and where each pin
-belongs as you pan and zoom, so a pin stays on its box when the diagram is
-redrawn.
+page. The app draws the pins and threads. Each comment is kept under the
+view and id of what you clicked (`shop/node.shop.api`), so its pin stays
+on that box when the diagram is redrawn.
 
 The assistant then edits the model, runs `rustc4 build` again, publishes
 the new `model.json` and replies in the thread. Changes are marked the same

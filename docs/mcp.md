@@ -1,48 +1,71 @@
-# Querying the model: MCP and `rustc4 query`
+# Ask questions about your model
 
-An architecture model answers questions that are hard to answer from source
-code: what exists, who owns it, what depends on what. rustc4 exposes those
-questions in two ways:
+You can ask rustc4 what a model contains, where an element is defined and
+what depends on what:
 
-- `rustc4 mcp` serves them to an AI assistant over the
-  [Model Context Protocol](https://modelcontextprotocol.io).
-- `rustc4 query` answers them at the command line.
+- `rustc4 mcp` answers an AI assistant, over the
+  [Model Context Protocol](https://modelcontextprotocol.io) (MCP).
+- `rustc4 query` answers you at the command line.
 
 Both give the same answers. They are short plain text, and they refer to
 every element by its full name (`shop.api.orders`), so one answer can be
 fed straight into the next question.
 
+## Connect an assistant
+
+You need `rustc4` [installed](install.md) where the assistant runs, and an
+assistant that can start an MCP server as a local command, as Claude Code
+can. `rustc4 mcp` does not listen on a network port, so an assistant that
+only connects to a server by URL cannot use it.
+
+Once connected, the assistant can read everything in the model, and may
+send it to its own service. None of the tools changes the model. The
+[design review](review.md) tools write only to the review file beside it.
+
+1. Register `rustc4 mcp <path>...` as an MCP server in your assistant.
+   With Claude Code:
+
+   ```bash
+   claude mcp add architecture -- /path/to/rustc4 mcp /path/to/model
+   ```
+
+   `architecture` is a name you choose. Replace `/path/to/rustc4` and
+   `/path/to/model` with the full paths of the binary and of your model.
+   The path can be a file, a directory or a [bundle](cli.md#bundle), and
+   you can give several.
+
+2. Ask the assistant what the model contains. For `examples/shop.c4` it
+   should report 14 elements, 15 relationships and 7 views. If it cannot,
+   run `/path/to/rustc4 query /path/to/model -- overview` in a terminal,
+   with the same two paths. It prints the answer the assistant should have
+   been given, or says which path is wrong.
+
+The assistant starts `rustc4 mcp` itself, so you do not run it in a
+terminal. It reads the files again whenever they change, so it can stay
+running while the model is edited.
+
 ## MCP server
 
-`rustc4 mcp <path>...` speaks MCP on stdin and stdout. It reads the files
-again whenever they change, so it can stay running while the model is
-edited.
+`rustc4 mcp <path>...` gives the assistant these tools. Each is also a
+question for `rustc4 query`, written as the second column shows.
 
-Register it with your client. With Claude Code:
-
-```bash
-claude mcp add architecture -- /path/to/rustc4 mcp /path/to/model
-```
-
-The path can be a file, a directory or a [bundle](cli.md#bundle), and you
-can give several.
-
-| Tool | What it answers |
-| --- | --- |
-| `overview` | What the model contains: counts, kinds, and the top-level elements with a line about each. The place to start |
-| `search` | Elements whose name, title, description, technology or tags match some words, and relationships whose labels do. Optional `kind` and `tag` filters. Turns a topic such as "refunds" into element names |
-| `element` | Everything about one element: description, technology, tags, the file and line where it is defined, its children, what it uses and what uses it |
-| `neighbors` | Dependencies followed outward from an element for up to 10 steps: what it uses, what uses it, or both. Answers "what could break if this changes?" |
-| `path` | The shortest chain of relationships from one element to another |
-| `views` | The views the model defines, with their ids |
-| `view` | One view as text: the elements it shows, nested as drawn, and the relationships between them |
+| Tool | Question | What it answers |
+| --- | --- | --- |
+| `overview` | `overview` | What the model contains: counts, kinds, and the top-level elements with a line about each. The place to start |
+| `search` | `search <words> [--kind <kind>] [--tag <tag>]` | Elements whose name, title, description, technology or tags match some words, and relationships whose labels do. Optional `kind` and `tag` filters. Turns a topic such as "Kafka" into element names |
+| `element` | `element <name>` | Everything about one element: description, technology, tags, the file and line where it is defined, its children, what it uses and what uses it |
+| `neighbors` | `uses <name> [depth]`, `used-by <name> [depth]` | Dependencies followed outward from an element: what it uses, what uses it, or (the tool only) both. One step unless you give a depth, and 10 at most. Answers "what could break if this changes?" |
+| `path` | `path <from> <to>` | The shortest chain of relationships from one element to another |
+| `views` | `views` | The views the model defines, with their ids |
+| `view` | `view <id>` | One view as text: the elements it shows, nested as drawn, and the relationships between them |
 
 Five more tools (`await_review`, `comments`, `changes`, `reply` and
-`comment`) are for [design review](review.md).
+`comment`) are for
+[design review](review.md#review-tools-for-the-assistant).
 
 ## `rustc4 query`
 
-Put the question after `--`:
+Put the question after `--`. From the rustc4 repository root:
 
 ```bash
 rustc4 query examples/shop.c4 -- used-by shop.db 2
@@ -59,21 +82,14 @@ Directly (1):
 - shop.mobile (Mobile app, app): calls [HTTPS, JSON] (through shop.api)
 ```
 
-| Question | Answer |
-| --- | --- |
-| `overview` | What the model contains |
-| `search <words> [--kind <kind>] [--tag <tag>]` | Matching elements and relationships |
-| `element <name>` | One element in full |
-| `uses <name> [depth]` | What it depends on |
-| `used-by <name> [depth]` | What depends on it |
-| `path <from> <to>` | How one element reaches another |
-| `views` | The views and their ids |
-| `view <id>` | One view as text |
-| `comments [all]` | The threads of a [review](review.md) |
-| `changes` | What differs from the last accepted design |
+The questions are in the second column of the [table above](#mcp-server).
+Two more are about a [design review](review.md): `comments` prints its
+open threads, `comments all` the resolved ones too, and `changes` prints
+what differs from the last accepted design.
 
 An element can be named in full (`shop.api.orders`) or by its last part
-(`orders`) when only one element has that name.
+(`orders`) when only one element has that name. If several do, the answer
+says there is no such element and lists the closest full names.
 
 Dependencies are followed at the level of the element you name. Ask about a
 service and the answer is in services, even when the relationship was

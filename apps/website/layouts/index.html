@@ -1,19 +1,19 @@
 {{ define "main" }}
 <section class="hero">
 <div>
-<small><i></i> Open source · Built in Rust</small>
+<small><i></i> Open source · Early stage</small>
 <h1>Architecture<br>diagrams <em>as code.</em></h1>
 <p>Describe your systems once in LikeC4. Explore interactive diagrams, check every change and publish your architecture with a single binary.</p>
 <div class="actions"><a class="btn primary" href="{{ "playground/" | relURL }}"><svg viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/></svg>Try the playground</a>
 <a class="btn" href="{{ "docs/start/" | relURL }}">Get started <span>→</span></a></div>
 </div>
-<img class="blueprint" src="{{ "architecture.svg" | relURL }}" alt="A browser connected to an API, a database and a worker">
+<img class="blueprint" src="{{ "architecture.svg" | relURL }}" alt="A web app connected to an API, a database, a queue and workers">
 </section>
 <section class="demo">
 <div class="row"><div><small>Interactive example</small><h2>One model, seven views.</h2></div>
 <a href="{{ "examples/" | relURL }}">All examples →</a></div>
 <div class="workbench">
-<div class="code"><div class="tabs"><span>shop.c4 · excerpt</span><a href="{{ site.Params.repo }}/blob/{{ site.Params.revision }}/examples/shop.c4">Full source →</a></div>
+<div class="code"><div class="tabs"><span>shop.c4 · shortened</span><a href="{{ site.Params.repo }}/blob/{{ site.Params.revision }}/examples/shop.c4">Full source →</a></div>
 <pre><code><b>model</b> {
   customer = <b>actor</b> <s>'Customer'</s>
   staff = <b>actor</b> <s>'Warehouse staff'</s>
@@ -47,11 +47,11 @@
 <a href="{{ printf "docs/%s/" (index . 3) | relURL }}"><small>/ {{ index . 0 }}</small><h3>{{ index . 1 }} →</h3><p>{{ index . 2 }}</p></a>
 {{ end }}</section>
 <section class="split review"><div><small>Design review</small><h2>Review changes on the diagram.</h2>
-<p>Ask your AI assistant to add a second Kafka consumer by commenting on <strong>Order events</strong>. The assistant edits the model and replies in the thread. Check the new connection in green before you accept.</p>
+<p>Click a box or line to leave a comment, then click <strong>Send</strong>. Your AI assistant edits the model and replies in the thread. Check what it added, marked in green, before you click <strong>Accept</strong>.</p>
 <pre><code><span># Start a local review</span>
 rustc4 serve architecture/ --review
 
-<span># Connect your assistant via MCP</span>
+<span># Add this server to your assistant</span>
 rustc4 mcp architecture/</code></pre>
 <a href="{{ "docs/review/" | relURL }}">Walk through a review →</a></div>
 <video src="{{ "review-loop.mp4" | relURL }}" width="960" height="540" muted loop playsinline controls preload="metadata"

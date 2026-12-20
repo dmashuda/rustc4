@@ -1,6 +1,6 @@
 {{ define "main" }}
 <section class="intro"><small>Example gallery</small><h1>Explore the models</h1>
-<p>Open a model in the editor or download its JSON bundle to use with the CLI.</p></section>
+<p>Open a model in the playground or download its JSON bundle to use with the CLI.</p></section>
 <div class="gallery">{{ range site.Params.examples }}
 <section><a href="{{ printf "playground/?example=%s" .id | relURL }}"><img src="{{ printf "models/%s/index.svg" .id | relURL }}" alt="{{ .name }} landscape"></a>
 <h2>{{ .name }}</h2><p>{{ .detail }}</p>

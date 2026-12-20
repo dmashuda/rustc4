@@ -11,8 +11,11 @@ model. Change the model and the diagrams that show the change are redrawn.
 
 One binary checks your model, exports SVG, PNG and JSON, and builds an
 interactive site. Rendering works offline. The `serve` command starts a
-local web server for live previews. The same binary speaks LSP to editors
-and MCP to AI assistants over standard input and output.
+local web server for live previews.
+
+To try it without installing anything, open the
+[playground](https://rustc4.com/playground/) and edit the example shop.
+The diagram is redrawn as you type.
 
 ![The example shop, from the inside](docs/shop.svg)
 
@@ -69,53 +72,62 @@ curl -fLO "https://github.com/dmashuda/rustc4/releases/download/$version/$archiv
   install -Dm755 "rustc4-$version-linux-x86_64/rustc4" "$HOME/.local/bin/rustc4"
 ```
 
-Make sure `$HOME/.local/bin` is on your `PATH`. To try Docker instead,
-run this from a directory containing one model.
+Make sure `$HOME/.local/bin` is on your `PATH`, then run `rustc4 --help`
+to see the commands.
 
-```bash
-docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -v "$PWD:/work:ro" ghcr.io/dmashuda/rustc4:v0.10.0 check .
-```
-
-See the [install guide](docs/install.md) for signed build attestations,
-the software bill of materials (SBOM), a pinned Docker image and
-instructions for building from source.
+See the [install guide](docs/install.md) for the other platforms, the
+[container image](docs/install.md#container-image), signed build
+attestations, the software bill of materials (SBOM) and instructions for
+building from source.
 
 ## Try it
 
-Clone this repository for the example models, or point the commands at a
-`.c4` file of your own.
+Clone this repository for the example models, then preview the shop.
 
 ```bash
-rustc4 check examples/shop.c4                 # report problems in the model
-rustc4 export svg examples/shop.c4 -o out     # one SVG per view
-rustc4 export json examples/shop.c4 -o out --view shop
-rustc4 export png examples/shop.c4 -o out --view shop
-rustc4 build examples/shop.c4 -o dist         # a static site including the model source
-rustc4 serve examples/shop.c4                 # preview on http://127.0.0.1:8080 until Ctrl-C
+git clone https://github.com/dmashuda/rustc4 && cd rustc4
+rustc4 serve examples/shop.c4
 ```
 
-In the viewer, click a box or a line to see what it is and what it connects
-to. Double-click a box that has a magnifying glass to open the view of
-what is inside it.
+Open http://127.0.0.1:8080 to see the shop and everything around it. Click
+a box or a line to see what it is and what it connects to. Double-click a
+box that has a magnifying glass to open the view of what is inside it. On
+**Shop**, that is the view in the picture above. When you save a change to
+`examples/shop.c4`, the page redraws. Press Ctrl-C in the terminal to stop
+the preview.
 
-To see how rustc4 draws itself, run `rustc4 serve examples/rustc4.c4`.
-In [the model](examples/rustc4.c4), double-click either arrow from the model
-author to follow an SVG export or a playground edit. The crate dependencies
-[come from Bazel](CONTRIBUTING.md#updating-the-rustc4-example).
+To write the diagrams to files instead, run
+`rustc4 export svg examples/shop.c4 -o out`. It writes one SVG per view,
+and `out/shop.svg` is the view in the picture above. The
+[command line guide](docs/cli.md) has the other formats and commands, such
+as `check` for CI and `build`, which writes the viewer as a static site. A
+built site includes the model source, so anyone who can open the site can
+read your model.
 
-The other [examples](examples) are `shop.c4`, `bigbank.c4` (LikeC4's own
-example), `delivery/` (icons, sizes, `where`, legends) and `library/`
-(relationship styles, Markdown descriptions). Run one model at a time.
-rustc4 combines the `.c4` and `.likec4` files it finds into one model, so
-`rustc4 check examples` reports duplicate names.
+The other [examples](examples) are separate models, so run one model at a
+time. rustc4 combines the `.c4` and `.likec4` files it finds in a directory
+into one model, and `rustc4 check examples` fails with errors such as
+`There is already a view 'index'`.
+
+- [`rustc4.c4`](examples/rustc4.c4) shows how rustc4 draws itself. Run
+  `rustc4 serve examples/rustc4.c4` and double-click either arrow from
+  **Model author** to follow an SVG export or a playground edit.
+- [`bigbank.c4`](examples/bigbank.c4) is LikeC4's own example.
+- [`delivery/`](examples/delivery) has icons, sizes, `where` and legends.
+- [`library/`](examples/library) has relationship styles and Markdown
+  descriptions.
+
+To write a model of your own, follow
+[Your first diagram](https://rustc4.com/docs/start/).
 
 ## Review a design with an AI assistant
 
-Pin a comment to **Order events** asking for a second Kafka consumer.
-The assistant edits the Shop model and replies in the same thread.
-Check the new Analytics service and its connection in green, then accept
-the design. [Set up a review](docs/review.md).
+[Set up a review](docs/review.md) first: run `rustc4 serve` with `--review`
+and connect an AI assistant to the same model. Then, in the Shop example,
+comment on **Order events** to ask for a second Kafka consumer and click
+**Send**. The assistant edits the model and replies in the same thread.
+Check the new Analytics service and its connection in green, then click
+**Accept**.
 
 ![A reviewer asks for Analytics, checks the highlighted changes and accepts the design](docs/review-loop.gif)
 
@@ -126,11 +138,10 @@ the design. [Set up a review](docs/review.md).
 | [Command line](docs/cli.md) | Every command and option, the viewer, legends, icons |
 | [Language](docs/language.md) | The supported parts of LikeC4, with examples, and what is missing |
 | [Many repositories](docs/multi-repo.md) | Keeping each system's model in its own repository and reading them as one |
-| [Editors](docs/editors.md) | Setting up `rustc4 lsp` in Neovim, Helix, Emacs, VS Code, JetBrains IDEs, Sublime Text and Claude Code |
+| [Editors](docs/editors.md) | Problems as you type, completion and rename, with setup for Neovim, Helix, Emacs, VS Code, JetBrains IDEs, Sublime Text and Claude Code |
 | [MCP](docs/mcp.md) | Letting an AI assistant query the model, and asking the same questions from the shell |
 | [Design review](docs/review.md) | Commenting on diagrams while an assistant edits the model |
 | [Installing](docs/install.md) | Release binaries, the container image, building from source |
-| [Contributing](CONTRIBUTING.md) | Building, testing, how the code is organised, releasing |
 
 ## How it differs from LikeC4
 
@@ -138,20 +149,21 @@ rustc4 is a separate implementation of the same language, not a fork.
 
 - **One binary.** The CLI, the web viewer, the MCP server and the language
   server ship together, with no runtime to install.
-- **Its own layout engine.** Diagrams are laid out by a layered algorithm
-  written in Rust rather than by Graphviz. Text is measured from a built-in
-  table of glyph widths, so the same source produces the same diagram in
-  the CLI and in the browser, on every platform.
+- **Its own layout.** rustc4 does not use Graphviz, so expect spacing and
+  line routes that differ from LikeC4's. The same source produces the same
+  diagram in the CLI and in the browser, on every platform.
 - **One model from many repositories.** Every command accepts several paths
-  and reads them as a single model.
-- **Design review for agentic development.** When an AI agent writes or
-  changes the model, you comment directly on the diagrams. The agent reads
-  your comments over MCP, edits the model and replies in each thread. The
-  viewer marks what was added, changed or removed since the design you
-  last accepted, so you review the change and not the whole model again.
-  See [docs/review.md](docs/review.md).
-- **Language support.** See the [unsupported LikeC4 features](docs/language.md#not-supported-yet)
-  for warnings and fallback behavior.
+  and reads them as a single model. See
+  [many repositories](docs/multi-repo.md).
+- **Design review with an AI assistant.** You comment on the diagrams, the
+  assistant edits the model, and the viewer marks what was added, changed
+  or removed since the design you last accepted. See
+  [design review](docs/review.md).
+- **Not all of the language yet.** When a model uses a feature listed under
+  [not supported yet](docs/language.md#not-supported-yet), rustc4 warns and
+  draws the rest. Read
+  [LikeC4 compatibility](https://rustc4.com/docs/compatibility/) before you
+  move a model.
 
 ## Contributing
 

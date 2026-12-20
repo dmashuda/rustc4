@@ -266,6 +266,7 @@ git tag -a "$version" -m "$version" "$commit" &&
    workflow, tag and commit before assigning the container tags.
 5. The workflow creates an immutable GitHub release with the archives,
    SBOM and `SHA256SUMS`. [Verify the published artifacts](docs/install.md#verifying-a-download)
+   and [their attestation](docs/install.md#check-who-built-the-archive),
    and check the [container digest](docs/install.md#container-image).
 
 If publishing fails, check which steps completed before retrying.
@@ -291,7 +292,12 @@ uses the same paths as rustc4.com. Bazel downloads the pinned
 Hugo release, builds the playground and runs the CLI on each example.
 
 Edit the shared Markdown guides in `docs/`. Site-only guides, templates
-and assets live under `apps/website/`. Register new guides in the ordered
+and assets live under `apps/website/`. To link from a shared guide to a
+site-only one, write its path in the repository, such as
+`../apps/website/content/docs/publish.md`: the link then works on GitHub,
+and the site turns it into the guide's own page. Do not link a shared
+guide to `https://rustc4.com/`: the development site's link check refuses
+links that leave `/dev/`. Register new guides in the ordered
 list in `hugo.toml` for navigation and search. Run
 `bazel test //apps/website/...` to check local links, anchors and assets.
 

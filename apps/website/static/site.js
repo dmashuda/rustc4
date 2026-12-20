@@ -32,7 +32,7 @@ one('#search').onclick = async () => {
     query.oninput = search;
     search();
   } catch {
-    results.textContent = 'Could not load the search index. Please try again.';
+    results.textContent = 'Could not load search. Reload the page to try again.';
   }
 };
 document.addEventListener('keydown', event => {
