@@ -1,5 +1,5 @@
 filegroup(
     name = "guides",
-    srcs = glob(["*.md"]),
+    srcs = glob(["*.md"]) + ["review-loop.gif"],
     visibility = ["//apps/website:__pkg__"],
 )

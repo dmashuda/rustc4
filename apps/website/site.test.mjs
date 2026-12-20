@@ -11,6 +11,8 @@ const home = readFileSync(join(root, "index.html"), "utf8");
 assert.ok(home.includes('href=' + other + '>') || home.includes('href="' + other + '"'));
 assert.equal(home.includes("noindex"), dev);
 const read = path => readFileSync(join(root, path), "utf8");
+assert.match(home, /<video\b[^>]*\bsrc="?[^"\s>]*review-loop\.mp4/);
+assert.match(read("docs/review/index.html"), /<img\b[^>]*\bsrc="?[^"\s>]*review-loop\.gif/);
 const json = path => JSON.parse(read(path));
 function check(link, from = base) {
   const url = new URL(link, from);

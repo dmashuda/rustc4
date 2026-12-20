@@ -5,6 +5,12 @@ assistant writes the model. You look at the diagrams and comment directly
 on them. The assistant reads your comments, edits the model and replies.
 The diagrams mark what it changed.
 
+In this Shop example, the reviewer asks for a second Kafka consumer.
+The new Analytics service and its connection appear in green. Fulfilment
+still receives the same order events.
+
+![The reviewer comments on Order events, reads the assistant's reply, resolves the thread and accepts the design](review-loop.gif)
+
 The loop has two halves:
 
 - `rustc4 serve --review` shows the diagrams in your browser and records
