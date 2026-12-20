@@ -8,7 +8,7 @@ style = "github-dark"
 [params]
 revision = "main"
 repo = "https://github.com/dmashuda/rustc4"
-description = "Model software architecture in LikeC4, explore interactive diagrams and publish them from one Rust binary."
+description = "Model software architecture in LikeC4, explore interactive diagrams and publish them from one binary."
 guides = [
   { group = "Getting started", slug = "start", title = "Your first diagram" },
   { slug = "install", title = "Installation" },

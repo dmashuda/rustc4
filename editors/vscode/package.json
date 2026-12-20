@@ -1,7 +1,7 @@
 {
   "name": "rustc4",
   "displayName": "rustc4",
-  "description": "C4 architecture models (the LikeC4 language): colors, problems as you type, outline, hover and go to definition, from rustc4 lsp.",
+  "description": "C4 architecture models (the LikeC4 language): colors, problems as you type, outline, hover, go to definition, completion, find references and rename. Needs rustc4 installed.",
   "version": "0.1.0",
   "publisher": "dmashuda",
   "license": "MIT",
@@ -48,7 +48,7 @@
         "rustc4.path": {
           "type": "string",
           "default": "rustc4",
-          "markdownDescription": "The `rustc4` command, if it is not on the `PATH`. It is started as `rustc4 lsp`."
+          "markdownDescription": "Where the `rustc4` executable is. If `rustc4` is not on the `PATH` VS Code sees, set this to its full path, then run **Developer: Reload Window**."
         }
       }
     },

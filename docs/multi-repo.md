@@ -1,42 +1,84 @@
 # One model from many repositories
 
-In an organisation with many teams, the description of each system belongs
-in that system's repository, next to the code, where the people who change
-the system will also change the model. rustc4 is built for that
-arrangement. Pass several paths to read their model files together.
-See [input paths](cli.md#paths) for how directory scans work.
+To see how systems kept in separate repositories depend on each other,
+check the repositories out side by side and pass every model directory to
+one command. rustc4 reads them as a single model, so a relationship written
+in one repository can point at an element defined in another.
 
-With the repositories checked out side by side:
+Pass the directory that holds each model, not the whole checkout. A model
+can use any image or text file under a directory you pass as an icon or a
+description, and that file is copied into every bundle and site you build.
 
-```bash
-rustc4 check  repos/*/architecture              # check the combined model
-rustc4 bundle repos/*/architecture -o org.json  # gather it into one file
-rustc4 build  org.json -o site                  # build one site for all of it
+## Combine two repositories
+
+Two repositories are checked out under `repos/`, each with its model in
+`architecture/`. `repos/ledger/architecture/ledger.c4` describes the
+ledger:
+
+```
+specification {
+  element system
+  element service
+}
+
+model {
+  ledger = system 'Ledger' {
+    api = service 'Ledger API'
+  }
+}
 ```
 
-If a source refers to an icon or description in a shared directory,
-include that directory too, for example `rustc4 check app/architecture shared`.
-Only pass roots whose contents you trust the combined model to read.
+`repos/payments/architecture/payments.c4` describes payments, and says
+that it uses the ledger:
 
-A bundle holds all the sources, with their icons and description files, in
-a single JSON file. You can build the site from that file alone. Use
-the source directories for the [language server](editors.md). A typical
-scheduled job checks out each model, bundles the sources and publishes
-the site. Anyone who can download `model.json` can read the combined
-source, including descriptions and icons.
+```
+specification {
+  element system
+  element service
+}
 
-## How the pieces fit together
+model {
+  payments = system 'Payments' {
+    api = service 'Payments API'
+  }
 
-**Element names are global.** `payments.api -> ledger.api` written in the
-payments repository refers to the `ledger.api` defined in the ledger
-repository. Nothing needs to be imported. An `import { a } from 'project'`
-statement is accepted and checked, for compatibility with LikeC4, but has
-no effect.
+  payments.api -> ledger.api 'records payments in'
+}
+```
 
-**One repository defines an element. Others extend it.** Two repositories
-that define the same element get an error that names both files. To add
-children, tags, links or metadata to an element that another repository
-owns, use `extend`:
+From the directory above `repos`, check the two together:
+
+```bash
+rustc4 check repos/*/architecture
+# ok: 4 elements, 1 relationship, 1 view
+```
+
+Then run `rustc4 serve repos/*/architecture` and open
+[http://127.0.0.1:8080](http://127.0.0.1:8080). **Landscape** shows
+Payments and Ledger, joined by a line labelled "records payments in".
+
+Every command takes several paths this way. [Paths](cli.md#paths) lists
+what rustc4 reads from each one.
+
+## Refer to an element in another repository
+
+Write its name. `payments.api -> ledger.api` in the payments repository
+means the `ledger.api` that the ledger repository defines. You do not
+import it.
+
+The name is found only when both repositories are read. A CI job or an
+[editor](editors.md) that checks the payments repository alone reports:
+
+```
+repos/payments/architecture/payments.c4:11:19: error: There is no element 'ledger.api'. Did you mean payments.api?
+```
+
+## Add to an element another repository defines
+
+Define each element in one repository. A second definition is an error,
+`There is already an element 'ledger'.` To add children, tags, links or
+metadata to an element that another repository owns, use
+[`extend`](language.md#extend). In `payments.c4`:
 
 ```
 model {
@@ -46,38 +88,89 @@ model {
 }
 ```
 
-**Specifications can repeat.** Each repository can carry the
-`specification` that its own files are checked against. Defining the same
-kind identically in two places is fine. Two definitions that disagree are
-an error.
+View ids are shared in the same way, so write `index` in one repository
+only. Each repository can repeat the `specification` its files use, as
+both files above do, as long as every copy says the same about a kind.
 
-**View ids are global too.** Only one repository should define `index`.
+## Find where an element is defined
 
-**Every element knows where it was defined.** The file and line are shown
-in the viewer's panel and in the answers of `rustc4 query` and the MCP
-server, so there is always a way back from a box to the repository that
-owns it.
+```bash
+rustc4 query repos/*/architecture -- element ledger.api
+```
 
-## Keeping a large model readable
+```
+ledger.api (Ledger API, service)
+Written in: repos/ledger/architecture/ledger.c4:8
+Inside: ledger (Ledger, system)
 
-Any element with children can be opened in the viewer, whether or not
-someone wrote a view of it. The landscape shows the top level, clicking
-into a system shows its services, and clicking into a service shows its
-components. Selecting a box fades everything that is not connected to it.
+Used by:
+- payments.api (Payments API, service): records payments in
+```
 
-Layout speed is not the limit: a hundred services side by side at the top
-level are laid out in milliseconds. Readability is. No drawing of a hundred
-boxes and the lines between them is easy to follow. Group the services
-instead:
+`Written in` is the file and line of the definition, and so the repository
+that owns the element.
+
+## Share icons and descriptions between repositories
+
+Keep the shared files in a directory of their own, here `shared/` beside
+`repos/`, and pass it as one more path to every command:
+
+```bash
+rustc4 check repos/*/architecture shared
+```
+
+## Publish the combined model
+
+Anyone who can open the site can read the source of every model in it,
+with its descriptions and icons. Publish it only where every repository's
+model may be read.
+
+```bash
+rustc4 build repos/*/architecture -o site
+```
+
+The [`build` reference](cli.md#build) says how to host the result, and the
+[GitHub Pages workflow](../apps/website/content/docs/publish.md) shows a
+CI job for one repository.
+
+To build where the checkouts are not at hand, gather the model into a
+[bundle](cli.md#bundle) first. Whoever has that file can read every source
+in it.
+
+```bash
+rustc4 bundle repos/*/architecture -o org.json
+rustc4 build org.json -o site
+```
+
+## Keep a large landscape readable
+
+A landscape with a box for every system is hard to follow once there are
+dozens of them. Group the systems, so that the landscape shows a few
+groups and each group opens onto the systems inside it.
+
+Define each group once, in the repository that should own it:
+
+```
+specification {
+  element domain
+}
+
+model {
+  finance = domain 'Finance'
+}
+```
+
+Then, in every repository, move the system into an `extend` of its group:
 
 ```
 model {
-  payments = domain 'Payments' {
-    ledger = service 'Ledger'
-    cards = service 'Cards'
+  extend finance {
+    ledger = system 'Ledger' {
+      api = service 'Ledger API'
+    }
   }
 }
 ```
 
-The landscape then shows a dozen domains, and each domain's services are
-one click away.
+**Landscape** now shows one box, Finance. Double-click it to see the
+systems inside.

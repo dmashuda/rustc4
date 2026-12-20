@@ -1,6 +1,9 @@
 {{- $url := .Destination -}}
 {{- if hasPrefix $url "../../" -}}
   {{- $url = strings.TrimPrefix "../../" $url | relURL -}}
+{{- else if hasPrefix $url "../apps/website/content/docs/" -}}
+  {{- /* A shared guide's link to a site-only guide, written so it works on GitHub too. */ -}}
+  {{- $url = strings.TrimPrefix "../apps/website/content/" $url | replaceRE "[.]md" "/" | relURL -}}
 {{- else if hasPrefix $url "../" -}}
   {{- $url = printf "%s/tree/%s/%s" site.Params.repo site.Params.revision (strings.TrimPrefix "../" $url) -}}
 {{- else if findRE "^[a-z-]+[.]md" $url -}}

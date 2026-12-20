@@ -1,13 +1,25 @@
 # The language
 
-rustc4 reads the [LikeC4](https://likec4.dev) language. This page lists
-what is supported, with a short example of each part, and what is
-[not supported yet](#not-supported-yet). If you are new to the language,
-LikeC4's own documentation is the best introduction, and most of what it
-says applies here.
+rustc4 reads the [LikeC4](https://likec4.dev) language, apart from the
+features listed under [Not supported yet](#not-supported-yet).
 
-The models in [`examples/`](../examples) use nearly everything on this
-page.
+Run [`rustc4 check`](cli.md#check) to catch unsupported features. Some
+differences produce no warning, so compare your diagrams before migrating.
+A feature that `check` does catch is reported as a warning and skipped:
+
+```
+shop.c4:3:13: warning: 'sizing fixed' is not supported yet; a box grows to fit its words.
+```
+
+The rest of the model is still drawn.
+
+Most examples on this page are fragments. To run one, add a `specification`
+that declares the kinds and tags it uses, and the elements it names. The
+models in [`examples/`](../examples) are complete, and use nearly
+everything on this page.
+
+If you are new to the language, start with LikeC4's own documentation:
+most of what it says applies here.
 
 - [Files](#files)
 - [specification](#specification): the kinds of element and relationship
@@ -42,12 +54,14 @@ of its own. In some places it is read as [Markdown](#markdown).
 A mistake is reported with its file, line and column. Everything that could
 be understood is still drawn.
 
-`import { a } from 'project'` is accepted and checked, but does nothing:
-names are already global across every file.
+You do not need `import`: every name is visible from every file.
+`import { a } from 'project'` is accepted, and is an error if `a` is not an
+element in the model.
 
 ## specification
 
-The specification declares the vocabulary of the model.
+A `specification` block declares the kinds of element, relationship and
+deployment node, the tags and any custom colors that the model uses.
 
 ```
 specification {
@@ -77,18 +91,21 @@ specification {
 | `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
-| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color (a theme color, one declared here, or `#hex`), which the viewer's panel shows it in |
+| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color: a theme color, one declared here, `#hex` or `rgb(r, g, b)`. The viewer's panel shows the tag in that color |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
 
-What an element or relationship says itself is said instead of what its
-kind gives it. Tags and links are both, the kind's first. Metadata is both too,
-except that a key the element gives replaces the kind's.
+A value that an element or relationship sets itself replaces the value from
+its kind. Tags and links are combined instead: the kind's come first, then
+its own. Metadata is combined key by key: a key that it sets replaces the
+kind's value for that key, and the kind's other keys stay.
 
 A kind's `notation` is the text its entry gets in the
 [legend](cli.md#legends). A view can override it for the elements it names:
 `style a { notation '…' }` or `include a with { notation '…' }`.
 
 ## model
+
+A `model` block holds the elements and the relationships between them.
 
 ### Elements
 
@@ -113,9 +130,10 @@ model {
 ```
 
 An element is `name = kind`, optionally followed by up to three strings:
-its title, description and technology. A fourth string, tags in
-Structurizr's way, is read and ignored, as LikeC4 does. Elements nest to any depth, and an
-element is referred to by its full name, `shop.api`.
+its title, description and technology. A fourth string is accepted and
+ignored, as in LikeC4: Structurizr writes an element's tags there. Elements
+nest to any depth, and an element is referred to by its full name,
+`shop.api`.
 
 Inside the braces:
 
@@ -169,8 +187,8 @@ Inside an element, `-> b` is a relationship from that element.
 
 ### extend
 
-`extend` adds to something defined elsewhere, usually in another file or
-repository.
+`extend` adds to an element or relationship that is defined elsewhere,
+usually in another file or repository.
 
 ```
 model {
@@ -186,24 +204,42 @@ model {
 }
 ```
 
-An `extend` can be in any file, before or after what it extends, if that
-is written out as an element; one added inside another `extend` can be
-extended only after it. An
-element can be given more children, tags, metadata and links; a key of
-metadata it gives replaces its kind's. A
-relationship, identified by its ends, kind and title, can be given more
-tags, metadata and links.
+| Extending | Adds | Sets, where none is written yet |
+| --- | --- | --- |
+| An element | Child elements, tags, links and `metadata` | `description` (or `descriptionFile`), `summary`, `technology` |
+| A relationship | Tags, links and `metadata` | `description` (or `descriptionFile`), `technology` |
 
-An `extend` can also give a `description`, `summary` or `technology` (a
-relationship: a `description` or `technology`) to something that does not
-say one itself; what its kind gives it does not count. Giving one it says,
-or one another extend gave, is an error, and so is a `title`: an extend
-never changes what a thing is called: an extend of a relationship with a
-`title` in its body changes nothing. A description can also come from a
-`descriptionFile`. An extend that names several relationships changes none
-of them if any says the word already. Strings after the title
-(`extend a -> b 'title' 'description'`) are an error: write them in the
-braces.
+Name a relationship by its two ends, its kind if it has one, and its title.
+Without a title, the `extend` applies to every relationship between the two
+ends that has the same kind, or that has no kind if you name none.
+
+**Tags, links and metadata** are added to those already there. Where the
+kind sets the same metadata key, the new value replaces the kind's. Where
+the element or relationship sets the key itself, that value stays and the
+new one is added beside it.
+
+**A description, summary or technology** can be set only when the element
+or relationship does not write one itself and no other `extend` has set it.
+A value that comes from the kind does not count as written, so an `extend`
+can replace it. Setting one that is already written is an error, and the
+written value stays. When an `extend` names several relationships and one
+of them already has the description or technology, none of them gets it.
+
+**A title cannot be set.** A `title` or `notation` in the braces is an
+error. In an `extend` of a relationship, a `title` in the braces also means
+that nothing in that `extend` is applied: the title after the target is
+what says which relationship you mean. Strings after that title
+(`extend a -> b 'title' 'description'`) are an error too: write the
+description and technology in the braces.
+
+**A `style` or `icon` is ignored**, without a warning. Write it on the
+element itself.
+
+**Order.** An `extend` can be in any file, before or after the element or
+relationship it extends. The exception is an element that another `extend`
+adds, such as `cache` above: extend that one further down the same file, or
+in a file that is read later. Paths are read in the order you give them,
+and the files in a directory in the order of their names.
 
 ## views
 
@@ -230,18 +266,39 @@ views {
 }
 ```
 
-`view <id> of <element>` scopes the view to an element. `view b extends a`
-starts from everything view `a` contains; with no title of its own, and in
-no folder of its own, it is called what `a` is, in `a`'s folder. A view's description can be kept
-in a file: `descriptionFile ./views/index.md`. A view's links are shown
-under its title in the viewer, and by `rustc4 query`.
+`view <id> of <element>` is a view of one element. In it, `include *`
+selects that element, its children and their neighbours instead of the
+top-level elements. The viewer opens such a view when you double-click the
+element's box in another view.
+
+A view with no `title` takes the title of the element it is `of`. A view
+of no element is called by its id, except `index`, which is called
+`Landscape` unless it is a deployment view.
+
+`view b extends a` starts from everything view `a` contains, then applies
+its own rules. If `b` has no `title` and its `views` block names no
+[folder](#folders), it takes the title and folder of `a`.
+
+A view's description can be kept in a file:
+`descriptionFile ./views/index.md`. A view's links are shown under its
+title in the viewer, and by `rustc4 query`.
+
+An element that has children and no view of its own gets a
+[generated view](cli.md#generated-views), so that the viewer can always
+open it. Its id is the element's full name with `_` in place of `.`:
+`shop_api` for `shop.api`. A model with no views at all also gets an
+`index` view of its top-level elements.
 
 ### Folders
 
-The viewer lists views in folders, as LikeC4 does. A view's title is a
-path: its last part is what the view is called, and the parts before it
-are folders, the outermost first. A `views` block can name a folder for
-every view in it, outside any its titles name.
+The viewer lists views in folders, as LikeC4 does. To put a view in a
+folder, write the folder before the view's name in its `title`, with a `/`
+between them: `title 'Cards / Checkout'` is the view `Checkout` in the
+folder `Cards`. Each further `/` makes a folder inside the one before it.
+
+A `views` block can name a folder too, as `views 'Payments'` does below.
+Every view in the block goes in that folder, and the folders from a view's
+title go inside it.
 
 ```
 views 'Payments' {
@@ -253,29 +310,32 @@ views {
 }
 ```
 
-A view with no title is named as it is anywhere else, in its block's
-folder: after the element it is of, or `Landscape` for `index`. LikeC4 names
-it by its id there instead.
+A view with no `title` in a `views` block that names a folder is called as
+it would be anywhere else, and goes in the block's folder. LikeC4 calls it
+by its id there instead.
 
-`\/` in a title is a slash in a name, not between folders; in a title in
-three quotes, as in LikeC4, it is a slash between folders, and `\\/` one in
-a name. In each folder, its folders come first, in the order of their names
-(`Area 2` before `Area 10`), then its views, in the order they are written.
-A folder opens when the view showing is in it. `rustc4 views`,
-`rustc4 query`, the MCP server and the language server name a view by its
-whole path: `Payments / Cards / Checkout`.
+To write a slash in a name, put a backslash before it:
+`title 'Read \/ Write'` is one view called `Read / Write`, in no folder. A
+title in three quotes is read as LikeC4 reads it: there `\/` separates
+folders as `/` does, and `\\/` is the slash in a name.
 
-Any element with children that has no written view gets a generated one,
-so the viewer can open it. Its id is the element's name with `_` in place
-of `.`.
+In each folder, the viewer lists the folders inside it first, in the order
+of their names with numbers counted as numbers (`Area 2` before `Area 10`),
+then the views in the order they are written. It opens the folders that
+hold the view you are looking at.
+
+`rustc4 views`, `rustc4 query`, the MCP server and the language server name
+a view by its whole path, `Payments / Cards / Checkout`, with a slash in a
+name written `\/`.
 
 ### include and exclude
 
-Each takes one or more expressions separated by commas.
+`include` and `exclude` each take one or more expressions, separated by
+commas.
 
 | Expression | Selects |
 | --- | --- |
-| `*` | In a view `of` an element: the element, its children and their neighbours. Otherwise the top-level elements |
+| `*` | In a view `of` an element: the element, its children and the children's neighbours, or the element's own neighbours if it has no children. Otherwise the top-level elements |
 | `a.b` | One element |
 | `a.*` | The children of `a` |
 | `a.**` | Everything inside `a`, at any depth |
@@ -285,14 +345,16 @@ Each takes one or more expressions separated by commas.
 | `-> a` | `a` and whatever has a relationship to it |
 | `a ->` | `a` and whatever it has a relationship to |
 | `-> a ->` | Both |
-| `a -> b` | `a` and `b`, if there is a relationship from one to the other |
+| `a -> b` | `a` and `b`, if there is a relationship from `a` to `b` |
 | `a -[async]-> b` | The same, for relationships of one kind |
 
 Including elements also draws their relationships to the other elements
-in the view. In a view `of` a container, `include *` follows its children's
-relationships. It leaves out links between external neighbours. A leaf without
-links to siblings keeps its parent for context. A neighbour brought in only
-by the wildcard drops out when its last relationship is excluded.
+in the view. In a view `of` an element that has children, `include *`
+follows the children's relationships to find the neighbours, and leaves out
+relationships between one neighbour and another. In a view `of` an element
+with no children, the element's parent is drawn around it unless one of its
+neighbours is a sibling. A neighbour that only the `*` brought in drops out
+when its last relationship is excluded.
 
 A relationship added between collapsed boxes does not automatically move
 to a newly visible child. Include the child or its relationship to select
@@ -331,9 +393,10 @@ include * -> events where kind is async and source.kind is app
 
 Conditions test `kind`, `tag` and `metadata.<key>` with `is` and `is not`,
 combined with `and`, `or`, `not` and brackets. After a relationship
-expression, `kind` and `tag` are the relationship's own, and `source.` or
-`target.` tests one of its ends. A metadata list matches when any of its
-values does.
+expression, `kind`, `tag` and `metadata.<key>` test the relationship
+itself. Put `source.` or `target.` in front to test the element at that
+end: `source.kind is app`. A metadata list matches when any of its values
+does.
 
 ### Overriding in one view
 
@@ -363,6 +426,9 @@ style shop.*, element.tag = #legacy {
 ```
 
 ### Layout
+
+`autoLayout` sets the direction a view is laid out in, and `rank` says
+which boxes share a row.
 
 ```
 autoLayout LeftRight          // or TopBottom, BottomTop, RightLeft
@@ -432,7 +498,7 @@ Steps can be grouped into blocks. In a sequence diagram each block is drawn
 as a frame around its steps. In the default variant the steps are shown in
 order without the frame, as LikeC4 does.
 
-| Block | |
+| Block | Holds |
 | --- | --- |
 | `parallel { }` or `par { }` | Steps that happen together |
 | `opt 'title' { }` | Optional steps |
@@ -446,8 +512,9 @@ The title is optional, and blocks nest.
 
 ## deployment
 
-The deployment model describes where the elements run. It is a second tree
-beside the elements.
+A `deployment` block says where the elements run: in nodes, such as an
+environment, a region or a cluster, that hold instances of the model's
+elements.
 
 ```
 specification {
@@ -483,42 +550,56 @@ views {
 }
 ```
 
-**Nodes** are written like elements (`environment prod 'Production'` or
-`prod = environment 'Production'`), nest to any depth, take the same
-properties, and can be extended with `extend`.
+### Nodes
 
-**`instanceOf`** deploys an element into a node. The instance is named
-after the element unless you name it (`primary = instanceOf shop.db`). It
-looks like the element except where it says otherwise: `title`,
-`description`, `technology`, `style` and `icon` replace the element's, its
-tags and links are added to the element's, and a key of `metadata` it
-gives replaces the element's.
+A node is written like an element, as `environment prod 'Production'` or
+`prod = environment 'Production'`. Its kind is declared with
+`deploymentNode` in the specification. Nodes nest to any depth, take the
+same properties as elements, and can be extended with `extend`.
 
-**Relationships** come from two places. A relationship in the model between
-two elements is drawn between their instances, each joined to the nearest
-instance of the other: one in the same node is preferred over one in
-another region. Relationships that exist only in the deployment, such as
-replication, are written between nodes and instances inside the
-`deployment` block.
+### instanceOf
 
-**A `deployment view`** takes the same `include`, `exclude`, `where`,
-`style`, `autoLayout` and `rank` as any view, naming nodes and instances.
+`instanceOf` deploys an element into a node. The instance is named after
+the element unless you name it (`primary = instanceOf shop.db`).
+
+An instance looks like its element unless it says otherwise. A `title`,
+`description`, `technology`, `style` or `icon` on the instance replaces the
+element's. Its tags and links are added to the element's. A `metadata` key
+that it sets replaces the element's value for that key.
+
+### Deployment relationships
+
+A relationship between two elements in the model is drawn between their
+instances. Where an element is deployed more than once, each instance is
+joined to the nearest instance of the other element: one in the same node
+is preferred over one in another region.
+
+A relationship that exists only in the deployment, such as replication, is
+written inside the `deployment` block, between nodes or instances.
+
+### Deployment views
+
+A `deployment view` takes the same `include`, `exclude`, `where`, `style`,
+`autoLayout` and `rank` as any view, naming nodes and instances instead of
+elements.
 
 - A name may skip levels when that is unambiguous: `eu.primary` for
   `prod.eu.primary`.
-- `include prod.*` selects children and `include prod.**` selects all
-  descendants. Containers can separate branches, but a single implicit
-  container around the entire view is omitted. To keep that outer box,
-  write `include prod, prod.**`.
+- `include prod.*` selects the children of `prod`, and `include prod.**`
+  everything inside it. `prod` itself is drawn only where it keeps parts of
+  the view apart. A node that would be a single box around the whole view
+  is left out: to keep that outer box, write `include prod, prod.**`.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
-- An element named in `rank` means each of its instances; one deployed
-  nowhere is a warning.
-- As in LikeC4, a deployment view takes no `global` style or predicate.
+- In `rank`, an element's name means every instance of that element. Naming
+  an element that is deployed nowhere is a warning.
+- A deployment view takes no `global style` or `global predicate`, as in
+  LikeC4. One written there is ignored, with a warning.
 
 ## global
 
-Rules with a name, for any view to use.
+A `global` block gives names to style rules and to groups of `include` and
+`exclude` rules, so that any view can use them.
 
 ```
 global {
@@ -613,12 +694,16 @@ Limitations:
 
 ## Not supported yet
 
-These LikeC4 features have limited support in rustc4. The renderer
-warns and continues with the rest of the model.
+rustc4 reads everything in this list but does not draw it, or not fully.
+Each use is reported as a warning, with its file, line and column, except
+a manual layout saved in a `.likec4.snap` file, which is ignored without
+one. The rest of the model is drawn as usual, and a warning does not
+change the [exit status](cli.md#exit-status).
 
 Views:
 
-- manual layout, and `ortho` line routing (lines are drawn as curves)
+- manual layout (the view is laid out automatically), and `ortho` line
+  routing (lines are drawn as curves)
 - a third distance in `autoLayout`, between a box and what is around it
 - `notes` on a box or a line in `with { }` (a step's notes are shown)
 - `order` (views are listed in the order they are written)
@@ -632,13 +717,19 @@ Styles:
 - HTTP and HTTPS icons. Save the image locally or use a
   [data URL](cli.md#icons-and-description-files). Ordinary links still
   open when clicked.
-- Automatic access to LikeC4's icon packs and `@/` image aliases
+- LikeC4's bundled icon packs. A name such as `tech:rust` is looked for as
+  `./icons/tech/rust.svg` beside the source file, and is a warning when
+  that file is not there.
+- `@/` image aliases. Write the path from the source file instead, such as
+  `./images/logo.svg`.
+- icon files that are not SVG, PNG, JPEG, GIF or WebP
 
 Model:
 
-- `diff` blocks
+- `diff` and `likec4lib` blocks (ignored)
 - `multiple` on a relationship (relationships between the same two boxes
   are drawn as one line)
+- a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`
 
 Deployment:
 

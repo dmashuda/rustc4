@@ -1,12 +1,10 @@
 # Your first diagram
 
-A C4 model describes software at different levels of detail. Start with the people and systems around your application, then look inside it at the applications and services that do the work.
+Write a model of a small online shop and click through its diagrams in your browser. [Install rustc4](install.md) first. To try rustc4 without installing it, open the [playground](../../playground/).
 
-[Install rustc4](install.md), or explore the larger Shop model in the [playground](../../playground/).
+## Write the model
 
-## Describe a shop
-
-Save this as `shop.c4`. The specification defines the vocabulary, the model connects the parts and the views choose what to draw.
+Save this as `shop.c4`.
 
 ```text
 specification {
@@ -31,26 +29,36 @@ views {
 }
 ```
 
-## Check and explore
+The `specification` names the kinds of element, the `model` says what exists and how it is connected, and each `view` chooses what to draw.
 
-```bash
-rustc4 check shop.c4
-rustc4 serve shop.c4
-```
+## Check the model and open it in your browser
 
-Open [the local viewer](http://127.0.0.1:8080). The first view shows the customer and the shop. Double-click the shop to see its storefront and API. Click their connecting line to inspect the call.
+1. Check the model for problems.
 
-## Make a change
+   ```bash
+   rustc4 check shop.c4
+   ```
 
-Change `'Storefront'` to `'Web store'` and save. The viewer redraws the diagram. The relationship still points to the same service because its identifier is still `web`.
+   It prints `ok: 4 elements, 2 relationships, 2 views`.
 
-## Share the result
+2. Start the viewer.
 
-Stop the server with Ctrl+C, then export one picture per view or build an interactive site.
+   ```bash
+   rustc4 serve shop.c4
+   ```
 
-```bash
-rustc4 export svg shop.c4 -o images
-rustc4 build shop.c4 -o dist
-```
+3. Open [http://127.0.0.1:8080](http://127.0.0.1:8080). You see **Landscape**, your `index` view, with the customer and the shop.
 
-Look for `images/index.svg` and `images/shop.svg`. To share the viewer with your team, follow the [publishing guide](publish.md). For more ways to select elements, see [views](language.md#views).
+4. Double-click **Shop** to open the view of what is inside it: the storefront and the API.
+
+5. Click the line labelled **calls** between them. A panel shows the relationship, **Storefront → API**.
+
+## Change the model and watch it redraw
+
+With the viewer still running, change `'Storefront'` to `'Web store'` in `shop.c4` and save the file. The page redraws by itself, and the box now reads **Web store**. Press Ctrl+C in the terminal to stop the viewer.
+
+## Next steps
+
+- Run `rustc4 export svg shop.c4 -o images` and open `images/shop.svg` to see **Web store**. For PNG or a single view, see [export options](cli.md#export).
+- [Publish the viewer](publish.md) for your team.
+- [Choose what each view shows](language.md#views).
