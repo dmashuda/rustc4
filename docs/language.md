@@ -3,15 +3,15 @@
 rustc4 reads the [LikeC4](https://likec4.dev) language, apart from the
 features listed under [Not supported yet](#not-supported-yet).
 
-To find out whether rustc4 accepts something you have written, run
-[`rustc4 check`](cli.md#check) on the file. A feature that is not supported
-yet is reported as a warning and skipped:
+Run [`rustc4 check`](cli.md#check) to catch unsupported features. Each is
+reported as a warning and skipped:
 
 ```
 shop.c4:3:13: warning: 'sizing fixed' is not supported yet; a box grows to fit its words.
 ```
 
-The rest of the model is still drawn.
+The rest of the model is still drawn. Saved manual layouts can be ignored
+without warning, so compare your diagrams before migrating.
 
 Most examples on this page are fragments. To run one, add a `specification`
 that declares the kinds and tags it uses, and the elements it names. The
@@ -692,15 +692,15 @@ Limitations:
 ## Not supported yet
 
 rustc4 reads everything in this list but does not draw it, or not fully.
-Each use is reported as a warning, with its file, line and column. The rest
-of the model is drawn as usual, and a warning does not change the
-[exit status](cli.md#exit-status).
+Each use is reported as a warning, with its file, line and column, except
+a manual layout saved in a `.likec4.snap` file, which is ignored without
+one. The rest of the model is drawn as usual, and a warning does not
+change the [exit status](cli.md#exit-status).
 
 Views:
 
 - manual layout (the view is laid out automatically), and `ortho` line
-  routing (lines are drawn as curves). A layout that LikeC4 saved in a
-  `.likec4.snap` file is ignored without a warning
+  routing (lines are drawn as curves)
 - a third distance in `autoLayout`, between a box and what is around it
 - `notes` on a box or a line in `with { }` (a step's notes are shown)
 - `order` (views are listed in the order they are written)

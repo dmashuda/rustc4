@@ -122,12 +122,10 @@ To write a model of your own, follow
 
 ## Review a design with an AI assistant
 
-[Set up a review](docs/review.md) first: run `rustc4 serve` with `--review`
-and connect an AI assistant to the same model. Then, in the Shop example,
-comment on **Order events** to ask for a second Kafka consumer and click
-**Send**. The assistant edits the model and replies in the same thread.
-Check the new Analytics service and its connection in green, then click
-**Accept**.
+Ask for changes directly on a diagram. Your assistant updates the model,
+and you review the differences before accepting them. In this Shop
+example, the reviewer asks for a second Kafka consumer, and the new
+Analytics service appears in green. [Set up a review](docs/review.md).
 
 ![A reviewer asks for Analytics, checks the highlighted changes and accepts the design](docs/review-loop.gif)
 
@@ -159,11 +157,11 @@ rustc4 is a separate implementation of the same language, not a fork.
   assistant edits the model, and the viewer marks what was added, changed
   or removed since the design you last accepted. See
   [design review](docs/review.md).
-- **Not all of the language yet.** When a model uses a feature listed under
-  [not supported yet](docs/language.md#not-supported-yet), rustc4 warns and
-  draws the rest. Read
-  [LikeC4 compatibility](https://rustc4.com/docs/compatibility/) before you
-  move a model.
+- **Not all of the language yet.** Run `rustc4 check` to catch
+  [unsupported features](docs/language.md#not-supported-yet). Saved manual
+  layouts can be ignored without warning, so compare your diagrams before
+  migrating. See
+  [LikeC4 compatibility](https://rustc4.com/docs/compatibility/).
 
 ## Contributing
 

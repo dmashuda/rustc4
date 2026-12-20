@@ -41,12 +41,9 @@ On macOS, run `shasum -a 256 rustc4-v0.10.0-macos-arm64.tar.gz` and compare
 the result with the line for that file in `SHA256SUMS`. On Windows, do the
 same with PowerShell's
 `Get-FileHash .\rustc4-v0.10.0-windows-x86_64.zip -Algorithm SHA256`.
-PowerShell prints the hash in capital letters, which is not a mismatch.
 
 If the check fails, do not unpack the archive. Download both files again.
-
-A passing check shows that the archive is the file the release lists. To
-check who built it and from which source,
+To also check who built the archive,
 [verify its attestation](#check-who-built-the-archive) before you unpack
 it.
 
@@ -91,10 +88,8 @@ gh attestation verify rustc4-v0.10.0-linux-x86_64.tar.gz \
   --deny-self-hosted-runners
 ```
 
-The command succeeds only if this repository's release workflow built the
-file from the v0.10.0 tag, at that source commit, on a runner hosted by
-GitHub. For another version, change the tag and replace the digest with
-that tag's commit.
+The command checks the v0.10.0 tag, source commit, signing workflow and
+runner type. For another version, change the tag and the commit.
 
 ### Software bill of materials (SBOM)
 
@@ -112,9 +107,9 @@ To run rustc4 with Docker instead of installing it, use the image
 contains only `rustc4` and a font for PNGs. There is no shell: what
 follows the image name is the `rustc4` command.
 
-A tag can be moved to a different image, and each stable release moves
-`latest`. A digest cannot change. The commands below use the digest of the
-v0.10.0 image, which is the same on both architectures.
+Tags can move, and each stable release moves `latest`. The commands below
+use the digest of the v0.10.0 image, which cannot change and covers both
+architectures.
 
 Verify the image and pull it while you are online. You need Docker and
 the GitHub CLI, signed in with `gh auth login`.
@@ -131,10 +126,9 @@ gh attestation verify "oci://$image" --repo dmashuda/rustc4 \
 
 In the same shell, change to a directory containing one model. These
 commands mount it read-only at `/work`, where the image runs `rustc4`, and
-give exports a separate writable directory. With `--pull=never` and
-`--network none`, Docker uses only the image you pulled and the container
-has no network. On Linux, passing your user and group IDs lets the
-container read private files and write outputs you own.
+give exports a separate writable directory. On Linux, passing your user
+and group IDs lets the container read private files and write outputs you
+own.
 
 ```bash
 user="$(id -u):$(id -g)"
@@ -146,8 +140,8 @@ docker run --rm --pull=never --network none --user "$user" \
   -v "$PWD:/work:ro" -v "$PWD/out:/out" "$image" export png . -o /out
 ```
 
-The first command prints `ok:` and a count of what the model contains, or
-the problems it found. The second writes one PNG for each view to `out`.
+The first command prints `ok:` or the problems it found. The second writes
+one PNG for each view to `out`.
 
 ### Run the MCP server
 

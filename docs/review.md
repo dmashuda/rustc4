@@ -19,9 +19,7 @@ You need:
   use Claude Code.
 - A model to review, in a directory that you and the assistant can both
   write to. The review is
-  [stored beside the model](#where-the-review-is-stored). For a new
-  design, have the assistant write a first version before you start.
-  `serve` and `mcp` do not start without a model.
+  [stored beside the model](#where-the-review-is-stored).
 
 When the assistant runs somewhere your browser cannot reach, such as a
 cloud session, review [in the Claude app](#in-the-claude-app) instead.
@@ -43,9 +41,7 @@ acts on what it reads.
 
 From a browser, `serve` takes posts only from the page it served itself,
 so another website open in your browser cannot comment in your name. That
-check is not authentication. It also refuses your own comments when you
-open the page under a host name other than `localhost`. Use the IP
-address instead.
+check is not authentication.
 
 ## Start a review
 
@@ -93,11 +89,9 @@ page redraws as each file is saved. The assistant replies in each thread
 to say what it changed or why it did not, and it can start threads of its
 own to ask you something.
 
-The viewer calls the assistant the agent. A thread you sent reads
-**Sent, not read yet**, then **Waiting for the agent** once the assistant
-has it, then **Waiting for you** when it has replied. If a thread stays at
+A thread reads **Waiting for the agent** once the assistant has it, and
+**Waiting for you** when it has replied. If it stays at
 **Sent, not read yet**, ask the assistant to wait for your review again.
-Nothing you sent is lost.
 
 - Click an orange pin to read the reply. **Comments** lists every open
   thread, in this view and the others.
@@ -181,35 +175,23 @@ writable when posting comments or accepting a design.
 ## In the Claude app
 
 When the assistant runs in a cloud session there is no local `serve` for
-your browser to open. The assistant can instead publish the viewer as an
-artifact in the Claude app, where you comment with the app's own comments.
+your browser to open. Ask the assistant to publish the review as an
+artifact in the Claude app instead.
 
-The assistant builds the page:
+Anyone with access to the artifact can read your current model and the
+last accepted version, including material you have since removed.
 
-```bash
-rustc4 build designs/checkout --review -o site
-```
+The assistant builds the page with
+`rustc4 build designs/checkout --review -o site` and publishes it. The
+[contributor guide](../CONTRIBUTING.md#a-review-inside-the-claude-app)
+says which files it publishes and how.
 
-It then publishes five files from `site/` as an artifact: `index.html`,
-`style.css`, `main.js`, `rustc4_bg.wasm` and `model.json`, which holds the
-model and the last accepted design. The artifact is declared with the
-`comments` capability and `customAnchors` so that the page may place
-comment pins itself.
-
-In the app's comment mode, click a box, a line or the empty canvas and
-write. Sending a comment to Claude wakes the session that published the
-page. The app draws the pins and threads. Each comment is kept under the
-view and id of what you clicked (`shop/node.shop.api`), so its pin stays
-on that box when the diagram is redrawn.
-
-The assistant then edits the model, runs `rustc4 build` again, publishes
-the new `model.json` and replies in the thread. Changes are marked the same
-way as under `serve`.
-
-Two things differ from `serve --review`:
-
-- **There is no Accept button**, because the page has nowhere to store a
-  baseline. Tell the assistant you accept the design, and it runs
+- **To comment**, use the app's comment mode: click a box, a line or the
+  empty canvas and write. Sending the comment to Claude wakes the session
+  that published the page. There are no drafts and no **Send** button.
+- **To see what changed**, wait for the reply in the thread. The assistant
+  edits the model and publishes the page again. Changes are marked the
+  same way as under `serve`.
+- **To accept**, tell the assistant that you accept the design. The page
+  has no **Accept** button. The assistant runs
   `rustc4 accept designs/checkout` before its next build.
-- **Send, drafts and `await_review` do not apply.** The app's own comment
-  sending replaces them.

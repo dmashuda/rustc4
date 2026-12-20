@@ -47,12 +47,7 @@
 <a href="{{ printf "docs/%s/" (index . 3) | relURL }}"><small>/ {{ index . 0 }}</small><h3>{{ index . 1 }} →</h3><p>{{ index . 2 }}</p></a>
 {{ end }}</section>
 <section class="split review"><div><small>Design review</small><h2>Review changes on the diagram.</h2>
-<p>Click a box or line to leave a comment, then click <strong>Send</strong>. Your AI assistant edits the model and replies in the thread. Check what it added, marked in green, before you click <strong>Accept</strong>.</p>
-<pre><code><span># Start a local review</span>
-rustc4 serve architecture/ --review
-
-<span># Add this server to your assistant</span>
-rustc4 mcp architecture/</code></pre>
+<p>Ask for changes directly on a diagram. Your assistant updates the model, and you review the differences before accepting them.</p>
 <a href="{{ "docs/review/" | relURL }}">Walk through a review →</a></div>
 <video src="{{ "review-loop.mp4" | relURL }}" width="960" height="540" muted loop playsinline controls preload="metadata"
        aria-label="Shop design review showing the comment, new Analytics service, assistant reply and acceptance">
@@ -62,7 +57,7 @@ rustc4 mcp architecture/</code></pre>
 <p>Download rustc4 for Linux, macOS or Windows, or run it with Docker.</p>
 <div class="actions"><a class="btn primary" href="{{ "docs/install/" | relURL }}">Install rustc4 →</a><a href="{{ "docs/compatibility/" | relURL }}">LikeC4 compatibility</a></div></div>
 <pre><code>rustc4 check architecture/
-rustc4 serve architecture/
 rustc4 export svg architecture/ -o images
-rustc4 build architecture/ -o dist</code></pre></section>
+rustc4 build architecture/ -o dist
+rustc4 serve architecture/</code></pre></section>
 {{ end }}

@@ -80,7 +80,6 @@ pre button {position:absolute;top:7px;right:8px;color:#eee;background:#343941;fo
 .features h3 {margin:14px 0}
 .split pre {padding:44px 24px 30px}
 .review {grid-template-columns:2fr 3fr}
-.review pre {padding:36px 16px 20px;margin-bottom:16px;font-size:clamp(12px,1.25vw,14px)}
 .review video,article img {display:block;max-width:100%;height:auto;border:1px solid var(--rule);border-radius:10px}
 footer {display:flex;justify-content:space-between;gap:22px;color:var(--soft);font-size:14px}
 .intro {padding:56px 0 20px}

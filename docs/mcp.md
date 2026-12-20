@@ -15,12 +15,8 @@ fed straight into the next question.
 
 You need `rustc4` [installed](install.md) where the assistant runs, and an
 assistant that can start an MCP server as a local command, as Claude Code
-can. `rustc4 mcp` does not listen on a network port, so an assistant that
-only connects to a server by URL cannot use it.
-
-Once connected, the assistant can read everything in the model, and may
-send it to its own service. None of the tools changes the model. The
-[design review](review.md) tools write only to the review file beside it.
+can. Once connected, the assistant can read everything in the model, and
+may send it to its own service.
 
 1. Register `rustc4 mcp <path>...` as an MCP server in your assistant.
    With Claude Code:
@@ -29,16 +25,14 @@ send it to its own service. None of the tools changes the model. The
    claude mcp add architecture -- /path/to/rustc4 mcp /path/to/model
    ```
 
-   `architecture` is a name you choose. Replace `/path/to/rustc4` and
-   `/path/to/model` with the full paths of the binary and of your model.
-   The path can be a file, a directory or a [bundle](cli.md#bundle), and
-   you can give several.
+   Replace the two paths with the full paths of the binary and of your
+   model: a file, a directory or a [bundle](cli.md#bundle). You can give
+   several.
 
 2. Ask the assistant what the model contains. For `examples/shop.c4` it
    should report 14 elements, 15 relationships and 7 views. If it cannot,
-   run `/path/to/rustc4 query /path/to/model -- overview` in a terminal,
-   with the same two paths. It prints the answer the assistant should have
-   been given, or says which path is wrong.
+   run `rustc4 query /path/to/model -- overview` in a terminal to see the
+   answer, or which path is wrong.
 
 The assistant starts `rustc4 mcp` itself, so you do not run it in a
 terminal. It reads the files again whenever they change, so it can stay

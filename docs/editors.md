@@ -16,17 +16,8 @@ Before you start:
 - The editor does not draw the diagrams. To see them, run
   [`rustc4 serve`](#see-the-diagrams-while-you-edit) beside it.
 
-| Editor | Know before you start |
-| --- | --- |
-| [Neovim](#neovim-011-or-later) | Needs 0.11 or later |
-| [Helix](#helix) | Shows no colors |
-| [Emacs](#emacs-29-or-later-with-eglot) | Needs 29 or later. Colors need Eglot 1.20 or later |
-| [VS Code](#vs-code) | You build the extension yourself. It is not on the Marketplace yet |
-| [JetBrains IDEs](#intellij-idea-and-other-jetbrains-ides) | Needs the LSP4IJ plugin |
-| [Sublime Text](#sublime-text) | Needs the LSP package |
-| [Claude Code](#claude-code) | Claude reads the problems each of its edits makes |
-| [Zed](#zed) | Not possible yet |
-| [Another editor](#another-editor) | Must be able to start a language server for a file type |
+The sections below cover Neovim, Helix, Emacs, VS Code, JetBrains IDEs,
+Sublime Text and Claude Code. [Zed](#zed) cannot use `rustc4 lsp` yet.
 
 To check a setup, open a `.c4` file and change the target of a
 relationship to a name the model does not have, such as `nowhere`. The
@@ -127,9 +118,6 @@ VS Code's `code` command.
    **Developer: Reload Window**.
 
 3. Open a `.c4` file to see problems as you type.
-
-Colors show whatever the theme: the extension turns on semantic
-highlighting for `.c4` files.
 
 To skip the build, use a generic LSP client extension instead. Set it up
 to run `rustc4 lsp`, and give `*.c4` a language id with

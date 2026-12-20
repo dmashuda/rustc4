@@ -221,6 +221,26 @@ the address bar, saving a file.
 Still to come: flows, which are behaviour tests written once in Rust and
 run through every renderer.
 
+### A review inside the Claude app
+
+Inside a host with comments of its own, the viewer draws no pins or
+threads. `rustc4 build <path> --review -o site` writes the page for such a
+host. To publish it as an artifact in the Claude app:
+
+1. Publish five files from `site/`: `index.html`, `style.css`, `main.js`,
+   `rustc4_bg.wasm` and `model.json`, which holds the model and the last
+   accepted design.
+2. Declare the artifact with the `comments` capability and
+   `customAnchors`, so that the page may place comment pins itself.
+3. After each edit to the model, run the build again and publish the new
+   `model.json`.
+
+The page tells the app what each click landed on and where each pin
+belongs. A comment is kept under the view and id of what was clicked, such
+as `shop/node.shop.api`, so its pin stays on that box when the diagram is
+redrawn. The page has nowhere to store a baseline: when the reviewer
+accepts the design, run `rustc4 accept <path>` before the next build.
+
 ## Releasing
 
 A push of a new version tag publishes a release. For a rehearsal, run
