@@ -41,7 +41,7 @@ for (const file of readdirSync(root, { recursive: true })) {
 }
 const playground = read("playground/index.html");
 assert.match(playground, dev ? /data-channel="?dev/ : /data-channel="?stable/);
-const examples = ["shop", "rustc4", "library", "delivery", "bigbank"];
+const examples = ["shop", "rustc4", "letsencrypt", "library", "delivery", "bigbank"];
 assert.equal(playground.match(/data-bundle=/g).length, examples.length);
 const pages = json("index.json");
 assert.ok(pages.length >= 10);

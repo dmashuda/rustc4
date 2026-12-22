@@ -1,0 +1,340 @@
+// Let's Encrypt: a real system, drawn from its public source code.
+// How a certificate is asked for, checked, signed and revoked.
+//
+//   bazel run //cli -- export png examples/letsencrypt -o out --background '#fff'
+//   bazel run //cli -- serve examples/letsencrypt
+//
+// Unofficial: not written or reviewed by Let's Encrypt. Every box and line
+// is in the source or in test/config of https://github.com/letsencrypt/boulder
+// at commit 99f7d7c (18 December 2026). docs/about.md says what is left out.
+
+specification {
+  element person {
+    notation 'Person'
+    style { shape person; color green }
+  }
+  element system {
+    notation 'The certificate authority'
+  }
+  element external {
+    notation 'Outside Boulder'
+    style { color muted }
+  }
+  element service {
+    notation 'Boulder service'
+    technology 'Go'
+  }
+  element job {
+    notation 'Runs on a schedule or by hand'
+    technology 'Go'
+    style { color sky }
+  }
+  element store {
+    notation 'Keeps data'
+    style { shape storage; color slate }
+  }
+  element vault {
+    notation 'Holds the signing keys'
+    style { shape storage; color red }
+  }
+
+  relationship grpc {
+    notation 'Call between Boulder services'
+    technology 'gRPC'
+    line solid
+  }
+  relationship public {
+    notation 'Crosses the internet'
+    line dashed
+    color amber
+    head open
+  }
+
+  deploymentNode setup
+  deploymentNode site {
+    notation 'Where most of Boulder runs'
+  }
+  deploymentNode perspective {
+    notation 'A network to check from'
+    style { color indigo }
+  }
+}
+
+model {
+  subscriber = person 'Subscriber' 'Runs a website that needs a certificate'
+  operator = person 'CA operator' 'Runs the certificate authority'
+  visitor = external 'Browser' 'Visits the website and checks its certificate' {
+    style { shape browser }
+  }
+
+  client = external 'ACME client' 'Gets and renews certificates, such as Certbot'
+  domain = external 'The domain' 'The web server and DNS records of the name on the certificate'
+  resolver = external 'DNS resolver' 'Looks up names for the validation authorities'
+  logs = external 'Certificate Transparency logs' 'Public records of the certificates issued'
+  cdn = external 'CDN' 'Serves the revocation lists to the world'
+
+  boulder = system 'Boulder' {
+    summary 'Checks who controls a domain and issues its certificate'
+    descriptionFile ./docs/about.md
+    link https://github.com/letsencrypt/boulder 'Source code'
+
+    wfe = service 'Web front end' 'Speaks ACME: checks the signature on every request' {
+      link https://www.rfc-editor.org/rfc/rfc8555 'ACME, RFC 8555'
+    }
+    sfe = service 'Self-service front end' 'Web pages where a paused account is started again'
+    nonces = service 'Nonce service' 'Gives out numbers that work once, so no request can be replayed'
+
+    ra = service 'Registration authority' 'Applies the rules and steers each order from start to finish'
+    va = service 'Validation authority' 'Checks that the applicant controls the domain'
+    rva = service 'Remote validation authorities' 'Make the same check from other networks' {
+      style { multiple true }
+    }
+    ca = service 'Certificate authority' 'Signs certificates and revocation lists'
+    publisher = service 'Publisher' 'Sends certificates to the public logs'
+    sa = service 'Storage authority' 'The way to the database for the other services'
+
+    crlUpdater = job 'CRL updater' 'Builds a fresh revocation list for each shard'
+    crlStorer = service 'CRL storer' 'Uploads signed lists, never an older one over a newer'
+    badKeys = job 'Bad key revoker' 'Revokes every certificate that uses a compromised key'
+    checker = job 'Certificate checker' 'Goes over issued certificates again, looking for mistakes'
+    admin = job 'Admin tool' 'What an operator uses to revoke or block'
+
+    keys = vault 'Signing keys' 'Used through PKCS#11, the way to a hardware security module' 'PKCS#11'
+    db = store 'Database' 'Accounts, orders, certificates and revocations' 'MariaDB'
+    limits = store 'Rate limits' 'How much each account has asked for' 'Redis'
+    lists = store 'Revocation lists' 'The signed lists, in shards' 'S3-compatible storage' {
+      style { shape bucket }
+    }
+
+    wfe -[grpc]-> nonces 'gets and redeems nonces'
+    wfe -[grpc]-> ra 'passes on orders'
+    wfe -[grpc]-> sa 'reads'
+    wfe -> limits 'counts requests'
+    sfe -[grpc]-> ra 'unpauses accounts'
+
+    ra -[grpc]-> va 'asks for checks'
+    ra -[grpc]-> ca 'asks for certificates' {
+      navigateTo issuance
+    }
+    ra -[grpc]-> publisher 'submits certificates'
+    ra -[grpc]-> sa 'reads and writes'
+    ra -> limits 'counts failures and certificates'
+    va -[grpc]-> rva 'asks for a second opinion' {
+      navigateTo validation
+    }
+
+    ca -[grpc]-> ra 'asks for log receipts' {
+      description 'The README draws this going straight to the publisher. The configuration says otherwise.'
+    }
+    ca -[grpc]-> sa 'records what it signs'
+    ca -> keys 'signs with'
+    sa -> db 'reads and writes' 'SQL'
+
+    crlUpdater -[grpc]-> sa 'reads revocations'
+    crlUpdater -[grpc]-> ca 'gets lists signed'
+    crlUpdater -[grpc]-> crlStorer 'hands over lists'
+    crlStorer -> lists 'uploads' 'S3 API'
+
+    badKeys -> db 'finds certificates by key' 'SQL'
+    badKeys -[grpc]-> ra 'revokes'
+    checker -> db 'reads' 'SQL'
+    admin -[grpc]-> ra 'revokes'
+    admin -[grpc]-> sa 'reads and blocks keys'
+  }
+
+  subscriber -> client 'runs'
+  subscriber -> domain 'owns'
+  subscriber -[public]-> boulder.sfe 'unpauses an account on' 'HTTPS'
+  operator -> boulder.admin 'runs'
+  client -> domain 'puts the proof on'
+  client -[public]-> boulder.wfe 'asks for a certificate' 'ACME over HTTPS' {
+    navigateTo order
+  }
+
+  boulder.va -[public]-> domain 'looks for the proof' 'HTTP or TLS'
+  boulder.rva -[public]-> domain 'looks for the proof' 'HTTP or TLS'
+  boulder.va -> resolver 'looks up names' 'DNS over HTTPS'
+  boulder.rva -> resolver 'looks up names' 'DNS over HTTPS'
+  resolver -[public]-> domain 'asks its name servers' 'DNS'
+  boulder.publisher -[public]-> logs 'submits certificates' 'HTTPS'
+
+  cdn -> boulder.lists 'reads the lists from'
+  visitor -[public]-> domain 'visits' 'HTTPS'
+  visitor -[public]-> cdn 'fetches revocation lists' 'HTTP' {
+    navigateTo after
+  }
+}
+
+// Boulder's test setup. It runs on one machine, where each perspective
+// stands for a network in another part of the world.
+deployment {
+  setup test 'Boulder test setup' {
+    site main 'Main site' {
+      instanceOf boulder.wfe
+      ra = instanceOf boulder.ra { style { multiple true } }
+      va = instanceOf boulder.va { style { multiple true } }
+    }
+    perspective dadaist 'North America (ARIN)' 'Called "dadaist" in the configuration' {
+      rva = instanceOf boulder.rva 'Remote validation authority' {
+        description 'Makes the same check from here'
+        style { multiple false }
+      }
+    }
+    perspective cubist 'North America (ARIN)' 'Called "cubist" in the configuration' {
+      rva = instanceOf boulder.rva 'Remote validation authority' {
+        description 'Makes the same check from here'
+        style { multiple false }
+      }
+    }
+    perspective surrealist 'Europe (RIPE)' 'Called "surrealist" in the configuration' {
+      rva = instanceOf boulder.rva 'Remote validation authority' {
+        description 'Makes the same check from here'
+        style { multiple false }
+      }
+    }
+    perspective impressionist 'Asia Pacific (APNIC)' 'Called "impressionist" in the configuration' {
+      rva = instanceOf boulder.rva 'Remote validation authority' {
+        description 'Makes the same check from here'
+        style { multiple false }
+      }
+    }
+    perspective absurdist 'Latin America (LACNIC)' 'Called "absurdist" in the configuration' {
+      rva = instanceOf boulder.rva 'Remote validation authority' {
+        description 'Makes the same check from here'
+        style { multiple false }
+      }
+    }
+  }
+}
+
+views {
+  view index {
+    title 'Landscape'
+    description 'Let\'s Encrypt and everyone it deals with'
+    include *
+  }
+
+  view boulder of boulder {
+    title 'Inside Boulder'
+    description 'The services an order passes through'
+    include *
+    exclude boulder.crlUpdater, boulder.crlStorer, boulder.lists, cdn, visitor
+    exclude boulder.badKeys, boulder.checker, boulder.admin, operator
+  }
+
+  view zones {
+    title 'Who can reach the internet'
+    description 'The parts most open to attack are kept away from the signing keys'
+    group 'Reaches the internet' {
+      color amber
+      include boulder.wfe, boulder.va, boulder.publisher, boulder.crlStorer
+    }
+    group 'Needs no internet' {
+      color green
+      include boulder.ra, boulder.crlUpdater
+    }
+    group 'Signs' {
+      color red
+      include boulder.ca, boulder.keys
+    }
+    autoLayout LeftRight
+  }
+
+  view after {
+    title 'After a certificate is issued'
+    description 'How one is revoked, and how browsers find out'
+    include client, boulder.wfe, operator, boulder.admin, boulder.badKeys, boulder.checker
+    include boulder.ra, boulder.sa, boulder.db, boulder.crlUpdater, boulder.ca
+    include boulder.crlStorer, boulder.lists, cdn, visitor
+    exclude boulder.ra -> boulder.ca, boulder.ca -> boulder.ra, boulder.ca -> boulder.sa
+    exclude boulder.wfe -> boulder.sa
+    include client -> boulder.wfe with { title 'asks to revoke' }
+    include boulder.wfe -> boulder.ra with { title 'passes it on' }
+  }
+}
+
+views 'Life of a certificate' {
+  dynamic view order {
+    title '1. Asking for a certificate'
+    description 'What an ACME client does, from the first request to the certificate'
+    variant sequence
+    client -> boulder.wfe 'orders a certificate for a name'
+    boulder.wfe -> boulder.ra 'creates the order'
+    client <- boulder.wfe 'the challenges to choose from'
+    client -> domain 'puts the proof in place'
+    client -> boulder.wfe 'says the proof is ready'
+    boulder.wfe -> boulder.ra 'starts the check'
+    boulder.ra -> boulder.va 'checks the domain' {
+      navigateTo validation
+    }
+    loop 'until the check is done' {
+      client -> boulder.wfe 'asks how it is going'
+    }
+    client -> boulder.wfe 'sends its public key to be signed'
+    boulder.wfe -> boulder.ra 'finalizes the order'
+    boulder.ra -> boulder.ca 'asks for the certificate' {
+      navigateTo issuance
+    }
+    client -> boulder.wfe 'downloads the certificate'
+  }
+
+  dynamic view validation {
+    title '2. Checking the domain'
+    description 'One look from here, then from five other networks'
+    variant sequence
+    boulder.ra -> boulder.va 'does the applicant control it?'
+    boulder.va -> domain 'looks for the proof'
+    alt {
+      when 'the proof is there' {
+        boulder.va -> boulder.rva 'asks all five to look too' {
+          notes 'Someone who hijacks the route to one network is unlikely to hijack them all. Four of the five must agree, from at least two regions.'
+        }
+        boulder.rva -> domain 'each looks for the proof'
+        boulder.va <- boulder.rva 'what each one saw'
+        boulder.ra <- boulder.va 'yes, if enough agree'
+        boulder.ra -> boulder.va 'may this CA issue for the name?' {
+          notes 'Reads the CAA records in DNS, where a domain can say which authorities it allows. The remote authorities check these too.'
+        }
+        boulder.ra <- boulder.va 'yes or no'
+      }
+      else 'it is not' {
+        boulder.ra <- boulder.va 'no, and why'
+      }
+    }
+    boulder.ra -> boulder.sa 'saves the result'
+  }
+
+  dynamic view issuance {
+    title '3. Signing the certificate'
+    description 'What will be signed is recorded first, so it can always be revoked'
+    variant sequence
+    boulder.ra -> boulder.ca 'asks for the certificate'
+    boulder.ca -> boulder.sa 'saves the serial number' {
+      notes 'So that no number is ever used twice.'
+    }
+    boulder.ca -> boulder.sa 'saves what it is about to sign' {
+      notes 'If everything fails after this point, there is still a record to revoke by.'
+    }
+    boulder.ca -> boulder.keys 'signs a precertificate'
+    boulder.ca -> boulder.ra 'asks for log receipts'
+    boulder.ra -> boulder.publisher 'submits the precertificate'
+    boulder.publisher -> logs 'to several logs'
+    boulder.publisher <- logs 'signed receipts'
+    boulder.ra <- boulder.publisher 'receipts'
+    boulder.ca <- boulder.ra 'two receipts' {
+      notes 'From logs run by two different operators.'
+    }
+    boulder.ca -> boulder.keys 'signs the certificate, receipts inside'
+    boulder.ca -> boulder.sa 'saves the certificate'
+    boulder.ra <- boulder.ca 'the certificate'
+    boulder.ra -> boulder.sa 'completes the order'
+  }
+}
+
+views {
+  deployment view perspectives {
+    title 'Checking from around the world'
+    description 'The test setup: five stand-ins, in four regions, for networks around the world'
+    include test.**
+  }
+}

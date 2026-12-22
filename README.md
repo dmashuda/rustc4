@@ -112,6 +112,8 @@ into one model, and `rustc4 check examples` fails with errors such as
 - [`rustc4.c4`](examples/rustc4.c4) shows how rustc4 draws itself. Run
   `rustc4 serve examples/rustc4.c4` and double-click either arrow from
   **Model author** to follow an SVG export or a playground edit.
+- [`letsencrypt/`](examples/letsencrypt) is a real system: how Let's Encrypt
+  checks a domain and signs its certificate, drawn from its public source.
 - [`bigbank.c4`](examples/bigbank.c4) is LikeC4's own example.
 - [`delivery/`](examples/delivery) has icons, sizes, `where` and legends.
 - [`library/`](examples/library) has relationship styles and Markdown

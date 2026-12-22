@@ -7,6 +7,7 @@ load(":model.bzl", "model")
 MODELS = {
     "shop": "shop.c4",
     "rustc4": "rustc4.c4",
+    "letsencrypt": "letsencrypt/letsencrypt.c4",
     "bigbank": "bigbank.c4",
     "delivery": "delivery/delivery.c4",
     "library": "library/library.c4",
