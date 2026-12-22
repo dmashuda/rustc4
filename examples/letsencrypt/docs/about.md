@@ -1,6 +1,6 @@
 The software that runs [Let's Encrypt](https://letsencrypt.org): it checks
-that you control a domain, then issues a certificate for it. No person is
-involved.
+that you control a domain, then issues a certificate for it. Certificate
+issuance is automated.
 
 Each part does one job and trusts the others as little as it can. The parts
 that need the internet are kept away from the one that signs. See

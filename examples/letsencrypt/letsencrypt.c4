@@ -67,7 +67,7 @@ model {
     style { shape browser }
   }
 
-  client = external 'ACME client' 'Gets and renews certificates, such as Certbot'
+  client = external 'ACME client' 'Gets and renews certificates. Certbot is one example.'
   domain = external 'The domain' 'The web server and DNS records of the name on the certificate'
   resolver = external 'DNS resolver' 'Looks up names for the validation authorities'
   logs = external 'Certificate Transparency logs' 'Public records of the certificates issued'
@@ -78,7 +78,7 @@ model {
     descriptionFile ./docs/about.md
     link https://github.com/letsencrypt/boulder 'Source code'
 
-    wfe = service 'Web front end' 'Speaks ACME: checks the signature on every request' {
+    wfe = service 'Web front end' 'Handles ACME requests and verifies signatures on POST requests' {
       link https://www.rfc-editor.org/rfc/rfc8555 'ACME, RFC 8555'
     }
     sfe = service 'Self-service front end' 'Web pages where a paused account is started again'
@@ -91,11 +91,11 @@ model {
     }
     ca = service 'Certificate authority' 'Signs certificates and revocation lists'
     publisher = service 'Publisher' 'Sends certificates to the public logs'
-    sa = service 'Storage authority' 'The way to the database for the other services'
+    sa = service 'Storage authority' 'Provides database access to Boulder services'
 
     crlUpdater = job 'CRL updater' 'Builds a fresh revocation list for each shard'
     crlStorer = service 'CRL storer' 'Uploads signed lists, never an older one over a newer'
-    badKeys = job 'Bad key revoker' 'Revokes every certificate that uses a compromised key'
+    badKeys = job 'Bad key revoker' 'Revokes valid certificates that use a blocked key'
     checker = job 'Certificate checker' 'Goes over issued certificates again, looking for mistakes'
     admin = job 'Admin tool' 'What an operator uses to revoke or block'
 
@@ -147,9 +147,7 @@ model {
   subscriber -[public]-> boulder.sfe 'unpauses an account on' 'HTTPS'
   operator -> boulder.admin 'runs'
   client -> domain 'puts the proof on'
-  client -[public]-> boulder.wfe 'asks for a certificate' 'ACME over HTTPS' {
-    navigateTo order
-  }
+  client -[public]-> boulder.wfe 'asks for a certificate' 'ACME over HTTPS'
 
   boulder.va -[public]-> domain 'looks for the proof' 'HTTP or TLS'
   boulder.rva -[public]-> domain 'looks for the proof' 'HTTP or TLS'
@@ -166,7 +164,8 @@ model {
 }
 
 // Boulder's test setup. It runs on one machine, where each perspective
-// stands for a network in another part of the world.
+// stands for a network in another part of the world, by the name the
+// configuration gives it.
 deployment {
   setup test 'Boulder test setup' {
     site main 'Main site' {
@@ -174,33 +173,33 @@ deployment {
       ra = instanceOf boulder.ra { style { multiple true } }
       va = instanceOf boulder.va { style { multiple true } }
     }
-    perspective dadaist 'North America (ARIN)' 'Called "dadaist" in the configuration' {
+    perspective dadaist 'dadaist (ARIN)' {
       rva = instanceOf boulder.rva 'Remote validation authority' {
-        description 'Makes the same check from here'
+        description 'Makes the same check from North America'
         style { multiple false }
       }
     }
-    perspective cubist 'North America (ARIN)' 'Called "cubist" in the configuration' {
+    perspective cubist 'cubist (ARIN)' {
       rva = instanceOf boulder.rva 'Remote validation authority' {
-        description 'Makes the same check from here'
+        description 'Makes the same check from North America'
         style { multiple false }
       }
     }
-    perspective surrealist 'Europe (RIPE)' 'Called "surrealist" in the configuration' {
+    perspective surrealist 'surrealist (RIPE)' {
       rva = instanceOf boulder.rva 'Remote validation authority' {
-        description 'Makes the same check from here'
+        description 'Makes the same check from Europe'
         style { multiple false }
       }
     }
-    perspective impressionist 'Asia Pacific (APNIC)' 'Called "impressionist" in the configuration' {
+    perspective impressionist 'impressionist (APNIC)' {
       rva = instanceOf boulder.rva 'Remote validation authority' {
-        description 'Makes the same check from here'
+        description 'Makes the same check from Asia Pacific'
         style { multiple false }
       }
     }
-    perspective absurdist 'Latin America (LACNIC)' 'Called "absurdist" in the configuration' {
+    perspective absurdist 'absurdist (LACNIC)' {
       rva = instanceOf boulder.rva 'Remote validation authority' {
-        description 'Makes the same check from here'
+        description 'Makes the same check from Latin America'
         style { multiple false }
       }
     }
@@ -212,12 +211,15 @@ views {
     title 'Landscape'
     description 'Let\'s Encrypt and everyone it deals with'
     include *
+    // Said here and not in the model: in `after` this line is a revocation.
+    include client -> boulder with { navigateTo order }
   }
 
   view boulder of boulder {
     title 'Inside Boulder'
     description 'The services an order passes through'
     include *
+    include client -> boulder.wfe with { navigateTo order }
     exclude boulder.crlUpdater, boulder.crlStorer, boulder.lists, cdn, visitor
     exclude boulder.badKeys, boulder.checker, boulder.admin, operator
   }
@@ -260,7 +262,9 @@ views 'Life of a certificate' {
     variant sequence
     client -> boulder.wfe 'orders a certificate for a name'
     boulder.wfe -> boulder.ra 'creates the order'
-    client <- boulder.wfe 'the challenges to choose from'
+    client <- boulder.wfe 'returns the authorization URL'
+    client -> boulder.wfe 'fetches the authorization'
+    client <- boulder.wfe 'lists the available challenges'
     client -> domain 'puts the proof in place'
     client -> boulder.wfe 'says the proof is ready'
     boulder.wfe -> boulder.ra 'starts the check'
@@ -270,7 +274,7 @@ views 'Life of a certificate' {
     loop 'until the check is done' {
       client -> boulder.wfe 'asks how it is going'
     }
-    client -> boulder.wfe 'sends its public key to be signed'
+    client -> boulder.wfe 'submits a certificate signing request (CSR)'
     boulder.wfe -> boulder.ra 'finalizes the order'
     boulder.ra -> boulder.ca 'asks for the certificate' {
       navigateTo issuance
