@@ -22,7 +22,7 @@ js_library(
         srcs = glob([model + "/**"], exclude = ["**/*.c4"]),
         visibility = ["//apps/website:__pkg__"],
     )
-    for model in ["delivery", "library"]
+    for model in ["delivery", "letsencrypt", "library"]
 ]
 
 exports_files(["LICENSE.likec4"])
