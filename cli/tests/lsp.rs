@@ -19,6 +19,7 @@ fn started() -> Server {
     let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {}, "rootUri": null }));
     assert_eq!(reply["result"]["capabilities"]["textDocumentSync"]["change"], 1);
     assert_eq!(reply["result"]["capabilities"]["documentSymbolProvider"], true);
+    assert_eq!(reply["result"]["capabilities"]["documentFormattingProvider"], true);
     assert!(note(&mut server, "initialized", json!({})).is_empty());
     server
 }
@@ -183,7 +184,7 @@ fn messages_are_framed() {
 #[test]
 fn an_unknown_request_is_an_error_and_an_unknown_notification_is_not() {
     let mut server = started();
-    let reply = request(&mut server, 9, "textDocument/formatting", json!({}));
+    let reply = request(&mut server, 9, "textDocument/unknown", json!({}));
     assert_eq!(reply["error"]["code"], -32601);
     assert!(note(&mut server, "$/cancelRequest", json!({ "id": 3 })).is_empty());
 }
@@ -395,4 +396,46 @@ fn assets_stay_under_the_workspace_roots() {
     server.rebuild();
     assert_eq!(server.sources.len(), 1);
     assert_eq!(server.workspace.wanted.len(), 1);
+}
+
+#[test]
+fn formatting_uses_the_unsaved_buffer_and_utf16_end() {
+    let mut server = started();
+    let params = json!({"textDocument":{"uri":URI},"options":{
+        "insertSpaces":false,"tabSize":4,"trimTrailingWhitespace":true,"insertFinalNewline":true
+    }});
+    let format = |s: &mut Server| request(s, 3, "textDocument/formatting", params.clone())["result"].clone();
+    assert_eq!(format(&mut server), json!([]));
+    open(&mut server, URI, TEXT);
+    let change = |s: &mut Server, text: &str| {
+        note(
+            s,
+            "textDocument/didChange",
+            json!({"textDocument":{"uri":URI},"contentChanges":[{"text":text}]}),
+        );
+    };
+    change(&mut server, "model{  \r\na=system 'A'\r\n} // 😀");
+    let expected = "model {\r\n\ta = system 'A'\r\n} // 😀\r\n";
+    assert_eq!(
+        format(&mut server),
+        json!([{
+            "range":{"start":{"line":0,"character":0},"end":{"line":2,"character":7}},
+            "newText":expected
+        }])
+    );
+    change(&mut server, expected);
+    assert_eq!(format(&mut server), json!([]));
+}
+
+#[test]
+fn formatting_preserves_one_final_newline_and_uses_the_requested_width() {
+    let mut server = started();
+    open(&mut server, URI, "model {\na=system\n}\n\n");
+    let params = json!({"textDocument":{"uri":URI},"options":{
+        "insertSpaces":true,"tabSize":4,"trimFinalNewlines":true
+    }});
+    let reply = request(&mut server, 4, "textDocument/formatting", params);
+    let edit = &reply["result"][0];
+    assert_eq!(edit["range"]["end"], json!({"line":4,"character":0}));
+    assert_eq!(edit["newText"], "model {\n    a = system\n}\n");
 }

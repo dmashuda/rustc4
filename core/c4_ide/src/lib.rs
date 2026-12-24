@@ -6,9 +6,11 @@
 //! file as the editor has it, which may not be what was saved.
 
 mod complete;
+mod format;
 mod tokens;
 
 pub use complete::{Completion, CompletionKind, completions};
+pub use format::{FormatOptions, format_document};
 pub use tokens::{Token, TokenKind, tokens};
 
 use c4_model::{Model, Reference, Severity, Target, Tree, TreeKind, Workspace};

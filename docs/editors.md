@@ -2,7 +2,7 @@
 
 Set up your editor to run `rustc4 lsp` for `.c4` and `.likec4` files. You
 get colors, problems as you type in every file of the model, an outline,
-hover, go to definition, completion, find references and rename.
+hover, go to definition, completion, find references, rename and formatting.
 [What you get](#what-you-get) describes each.
 
 Before you start:
@@ -246,6 +246,9 @@ from instead.
 - **Problems as you type**, in every file of the model, not only the one
   you are typing in: a name used in one file and defined in another is fine,
   and renaming it in one shows where the others now break.
+- **Format Document** uses your editor’s tabs or spaces to indent nested
+  blocks. It adjusts spacing around assignments, arrows and braces while
+  keeping your line breaks and the contents of multiline strings.
 - **An outline** of the elements and views a file defines, nested as
   written.
 - **Hover** over an element's name: its title, kind, technology and
