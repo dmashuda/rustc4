@@ -283,6 +283,40 @@ impl Server {
         json!({ "data": data })
     }
 
+    fn formatting(&self, uri: &str, options: &Value) -> Value {
+        let name = uri_name(uri);
+        let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
+        let text = &source.text;
+        let indent = if options["insertSpaces"] == false {
+            String::from("\t")
+        } else {
+            let width = options["tabSize"].as_u64().unwrap_or(2).clamp(1, 32);
+            " ".repeat(width as usize)
+        };
+        let mut formatted = c4_ide::format_document(text, &indent, options["trimTrailingWhitespace"] == true);
+        let newline =
+            if text.split_once('\n').is_some_and(|(line, _)| line.ends_with('\r')) { "\r\n" } else { "\n" };
+        if options["trimFinalNewlines"] == true && formatted.ends_with('\n') {
+            formatted.truncate(formatted.trim_end_matches(['\r', '\n']).len());
+            if !formatted.is_empty() {
+                formatted.push_str(newline);
+            }
+        }
+        if options["insertFinalNewline"] == true && !formatted.is_empty() && !formatted.ends_with('\n') {
+            formatted.push_str(newline);
+        }
+        if &formatted == text {
+            return json!([]);
+        }
+        // A final newline puts the end at column zero on the next line.
+        let line = text.bytes().filter(|&b| b == b'\n').count();
+        let character = text.rsplit('\n').next().unwrap_or_default().encode_utf16().count();
+        json!([{
+            "range": { "start": { "line": 0, "character": 0 }, "end": { "line": line, "character": character } },
+            "newText": formatted,
+        }])
+    }
+
     fn outline(&self, uri: &str) -> Value {
         let name = uri_name(uri);
         let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
@@ -356,6 +390,7 @@ impl Server {
             "capabilities": {
                 "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
                 "documentSymbolProvider": true,
+                "documentFormattingProvider": true,
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "referencesProvider": true,
@@ -397,6 +432,9 @@ impl Server {
     fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
         let document = &params["textDocument"];
         match method {
+            "textDocument/formatting" => {
+                Ok(self.formatting(document["uri"].as_str().unwrap_or_default(), &params["options"]))
+            }
             "textDocument/documentSymbol" => Ok(self.outline(document["uri"].as_str().unwrap_or_default())),
             "textDocument/hover" => {
                 Ok(self.hover(document["uri"].as_str().unwrap_or_default(), &params["position"]))
