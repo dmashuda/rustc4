@@ -293,18 +293,12 @@ impl Server {
             let width = options["tabSize"].as_u64().unwrap_or(2).clamp(1, 32);
             " ".repeat(width as usize)
         };
-        let mut formatted = c4_ide::format_document(text, &indent, options["trimTrailingWhitespace"] == true);
-        let newline =
-            if text.split_once('\n').is_some_and(|(line, _)| line.ends_with('\r')) { "\r\n" } else { "\n" };
-        if options["trimFinalNewlines"] == true && formatted.ends_with('\n') {
-            formatted.truncate(formatted.trim_end_matches(['\r', '\n']).len());
-            if !formatted.is_empty() {
-                formatted.push_str(newline);
-            }
-        }
-        if options["insertFinalNewline"] == true && !formatted.is_empty() && !formatted.ends_with('\n') {
-            formatted.push_str(newline);
-        }
+        let formatting = c4_ide::FormatOptions {
+            trim_trailing_whitespace: options["trimTrailingWhitespace"] == true,
+            trim_final_newlines: options["trimFinalNewlines"] == true,
+            insert_final_newline: options["insertFinalNewline"] == true,
+        };
+        let formatted = c4_ide::format_document(text, &indent, formatting);
         if &formatted == text {
             return json!([]);
         }
