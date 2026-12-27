@@ -141,6 +141,7 @@ fn line_changes(was: &ViewEdge, now: &ViewEdge) -> Vec<&'static str> {
     differing([
         (was.label == now.label || !now.step.is_empty(), "label"),
         (was.technology == now.technology, "technology"),
+        (was.description == now.description, "description"),
         (was.notes == now.notes, "notes"),
         (was.metadata == now.metadata, "metadata"),
         (was.style == now.style, "look"),

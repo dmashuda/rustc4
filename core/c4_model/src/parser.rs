@@ -1146,7 +1146,7 @@ impl Parser {
                                 "title" => step.title = Some(value.to_string()),
                                 "technology" => step.technology = Some(value.to_string()),
                                 "notes" => step.notes = Some(value),
-                                "description" if step.notes.is_none() => step.notes = Some(value),
+                                "description" => step.description = Some(value),
                                 _ => {}
                             }
                             Ok(())
@@ -1213,11 +1213,20 @@ impl Parser {
             });
         }
         let mut with = StyleProps::default();
+        let mut description = None;
         if self.is_word("with") && *self.peek_at(1) == Tok::LBrace {
             self.next();
-            self.block(|p| p.style_prop(&mut with))?;
+            self.block(|p| {
+                if p.eat_word("description") {
+                    p.eat(&Tok::Colon);
+                    description = Some(p.text("a string")?);
+                    Ok(())
+                } else {
+                    p.style_prop(&mut with)
+                }
+            })?;
         }
-        Ok(Predicate::Relation(rel, cond, with))
+        Ok(Predicate::Relation(rel, cond, with, description))
     }
 
     /// The arrow of a relationship predicate, if one is next: whether it

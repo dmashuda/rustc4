@@ -215,3 +215,17 @@ fn shared_deployment_arrows_report_technology_in_each_direction() {
         "{answer}"
     );
 }
+
+#[test]
+fn view_reports_a_relationship_override_and_separates_notes_from_descriptions() {
+    let source = "specification { element box }
+        model { a = box; b = box; a -> b 'calls' }
+        views {
+            view index { include a -> b with { description 'Local' } }
+            dynamic view flow { a -> b { notes 'Explain' description 'Details' } }
+        }";
+    let ws = load(&[Source { name: "m.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert!(view(&ws.model, "index").unwrap().ends_with("calls (description: Local)"));
+    assert!(view(&ws.model, "flow").unwrap().ends_with("calls (description: Details) (notes: Explain)"));
+}

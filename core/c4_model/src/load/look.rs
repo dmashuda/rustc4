@@ -6,6 +6,7 @@ use crate::lexer::Span;
 use crate::style::{
     Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, THEME_COLORS, one_of, parse_hex,
 };
+use crate::text::{Text, tidy_text};
 use crate::view::{ElementWith, RelationWith};
 
 use super::{Builder, tidy};
@@ -222,19 +223,24 @@ impl Builder<'_> {
     }
 
     /// What `include a -> b with { }` says of the lines it draws.
-    pub(super) fn relation_with(&mut self, props: &StyleProps) -> Option<RelationWith> {
-        if props.0.is_empty() {
+    pub(super) fn relation_with(
+        &mut self,
+        props: &StyleProps,
+        description: Option<&Text>,
+    ) -> Option<RelationWith> {
+        if props.0.is_empty() && description.is_none() {
             return None;
         }
-        let mut with = RelationWith::default();
+        let mut with = RelationWith {
+            description: description.map(|text| tidy_text(Some(text))),
+            ..RelationWith::default()
+        };
         for (key, value, span) in &props.0 {
             match key.as_str() {
                 "title" => with.title = Some(value.trim().to_string()),
                 "technology" => with.technology = Some(value.trim().to_string()),
                 "notation" => with.notation = Some(value.trim().to_string()),
                 "notes" => self.warn(*span, NOTES.into()),
-                // Read, and not drawn.
-                "description" => {}
                 _ => self.relation_prop(&mut with.look, key, value, *span),
             }
         }

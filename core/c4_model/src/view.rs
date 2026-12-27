@@ -62,6 +62,8 @@ pub struct ViewEdge {
     /// What a step says happens: what its label says after its number.
     /// Empty for any other line, whose label is all it says.
     pub title: String,
+    /// The description in this view, including any override on a line or step.
+    pub description: Text,
     /// What a step's `notes` say.
     pub notes: Text,
     /// A step's `metadata`; empty for any other line.
@@ -321,6 +323,7 @@ pub(crate) struct ElementWith {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RelationWith {
     pub look: RelationPatch,
+    pub description: Option<Text>,
     pub title: Option<String>,
     pub technology: Option<String>,
     pub notation: Option<String>,
@@ -755,6 +758,7 @@ impl<'a> Computing<'a> {
                 style: step.style.clone(),
                 step: step.number.clone(),
                 title: step.title.clone(),
+                description: step.description.clone(),
                 notes: step.notes.clone(),
                 metadata: step.metadata.clone(),
                 notation: step.notation.clone(),
@@ -825,11 +829,12 @@ impl<'a> Computing<'a> {
                 ..ViewEdge::default()
             };
             self.draw(&mut edge);
-            // LikeC4 draws reciprocal deployment links with the same caption
-            // as one two-headed arrow. Keep both declarations for inspection.
+            // Share a deployment arrow only if selecting it can show the
+            // same caption and description in both directions.
             if self.deployment {
                 if let Some(&i) = forward.get(&(b, a))
                     && links[i].label == edge.label
+                    && links[i].description == edge.description
                 {
                     let other = &mut links[i];
                     let forward = other.clone();
@@ -883,6 +888,9 @@ impl<'a> Computing<'a> {
         if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
             edge.technology = rels[0].technology.clone();
         }
+        if rels.iter().all(|r| r.description == lead.description) {
+            edge.description = lead.description.clone();
+        }
         // Then what the view says of this line: `include a -> b with { }`.
         for (filter, cond, with) in &self.restyled {
             if !rels.iter().any(|rel| self.filter_takes(filter, cond.as_ref(), rel)) {
@@ -891,6 +899,9 @@ impl<'a> Computing<'a> {
             with.look.apply(&mut style);
             said(&with.title, &mut edge.label);
             said(&with.technology, &mut edge.technology);
+            if let Some(description) = &with.description {
+                edge.description.clone_from(description);
+            }
             said(&with.notation, &mut edge.notation);
             if let Some(to) = with.navigate_to.as_ref().filter(|id| self.goes(id)) {
                 edge.navigate_to = Some(to.clone());

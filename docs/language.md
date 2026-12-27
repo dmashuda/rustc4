@@ -88,7 +88,7 @@ specification {
 
 | Statement | Meaning |
 | --- | --- |
-| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
+| `element <kind> { }` | A kind of element. Its `title`, `description` (or `descriptionFile`), `summary`, `technology`, `style`, tags, links, `metadata` and `notation` apply to every element of the kind |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color: a theme color, one declared here, `#hex` or `rgb(r, g, b)`. The viewer's panel shows the tag in that color |
@@ -412,9 +412,13 @@ include shop.api -> shop.worker with {
   color red
   line solid
   title 'everything goes through here'
+  description 'The worker processes each order in the background.'
   navigateTo reporting
 }
 ```
+
+Select the line to read its `description` in the viewer. Other views keep
+the relationship's original description.
 
 A `style` rule does the same for every element that matches an expression:
 
@@ -473,7 +477,8 @@ views {
     title 'Placing an order'
     customer -> shop.web 'presses Buy'
     shop.web -> shop.api 'places the order' {
-      notes 'The basket is priced again here.'
+      description 'The API recalculates the basket total.'
+      notes 'Explain how discounts affect the final price.'
     }
     shop.api -> payments -> bank          // a chain is one step after another
     shop.web <- shop.api 'order number'   // a reply
@@ -490,8 +495,11 @@ By default the steps are drawn as numbered lines on a diagram. Add
 containers group their participants across the top. Only elements that
 take part in steps get lifelines.
 
-A step can have `notes`, `metadata` (shown in the viewer's panel when the
-step is selected) and its own `navigateTo`. A step of a kind is
+Select a step to read its `description`, `notes` and `metadata`. A step
+can replace the description of the relationship it follows. Adding notes
+keeps the description. A step can also have its own `navigateTo`.
+
+A step of a kind is
 written `a -[async]-> b` or `a .async b`.
 
 Steps can be grouped into blocks. In a sequence diagram each block is drawn

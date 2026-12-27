@@ -515,11 +515,12 @@ model {
     ]);
     assert!(ws.diagnostics.is_empty(), "{:#?}", said(&ws));
     let (a, b) = (ws.model.element("a").unwrap(), ws.model.element("b").unwrap());
-    // What it says of itself is its own...
     assert_eq!((a.title.as_str(), a.description.as_str()), ("A", "Its own"));
-    // ...and its kind's title and description say what the kind is, not
-    // what each of its kind is: its technology is theirs.
-    assert_eq!((b.title.as_str(), b.description.as_str(), b.technology.as_str()), ("b", "", "Rust"));
+    assert_eq!(
+        (b.title.as_str(), b.description.as_str(), b.technology.as_str()),
+        ("A system", "A *system*.", "Rust")
+    );
+    assert!(b.description.is_markdown());
     // Links are both, the kind's first; a key of metadata its own replaces the kind's.
     let urls: Vec<&str> = b.links.iter().map(|(url, _)| url.as_str()).collect();
     assert_eq!(urls, ["https://example.com/systems", "https://example.com/b"]);
@@ -744,6 +745,7 @@ views {
             .into(),
         },
         Source { name: "a.md".into(), text: "From *a file*.".into() },
+        Source { name: "kind.md".into(), text: "From the kind.".into() },
     ]);
     assert_eq!(
         said(&ws),
@@ -752,7 +754,7 @@ views {
             "20:'c' has no instance of its own: in a deployment view, 'rank' puts an element's instances in a row. Name the instances to put in it, or deploy it with 'instanceOf'.",
         ]
     );
-    // A kind's description file is not read: it is not given to its elements.
+    assert_eq!(ws.model.element("c").unwrap().description, "From the kind.");
     assert!(ws.wanted.is_empty(), "{:?}", ws.wanted);
     assert_eq!(ws.model.element("a").unwrap().description.as_str(), "From *a file*.");
     assert_eq!(ws.model.element("b").unwrap().description.as_str(), "Said");
@@ -837,12 +839,10 @@ deployment {
 }"
             .into(),
         },
-        // Another repository says what the kind is in other words: that is
-        // no disagreement about what its elements are given.
         Source {
             name: "b.c4".into(),
             text: "specification {
-  element service { metadata { tier 'gold' } }
+  element service { description 'A service, as one repository puts it'; metadata { tier 'gold' } }
 }"
             .into(),
         },
@@ -1054,4 +1054,46 @@ fn malformed_icon_names_never_request_files() {
         }]);
         assert!(ws.wanted.is_empty() && !ws.diagnostics.is_empty(), "{value}");
     }
+}
+
+#[test]
+fn elements_and_deployment_nodes_inherit_each_word_separately() {
+    let ws = load(&[Source {
+        name: "defaults.c4".into(),
+        text: "specification {
+            element app { title 'Service' summary '''**Brief**''' description 'Full text' }
+            deploymentNode vm { title 'Server' summary 'Host' description 'Virtual machine' }
+        }
+        model { a = app; b = app 'Custom' { description 'Own' }; c = app { summary 'Short' } }
+        deployment { vm prod; vm dev 'Local' { description 'Laptop' } }
+        views { view index { include * } }"
+            .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let a = ws.model.element("a").unwrap();
+    assert_eq!((a.title.as_str(), a.description.as_str()), ("Service", "Full text"));
+    assert!(a.summary.is_markdown());
+    let b = ws.model.element("b").unwrap();
+    assert_eq!((b.title.as_str(), b.description.as_str()), ("Custom", "Own"));
+    let view = ws.model.compute_view("index").unwrap();
+    assert_eq!(
+        view.nodes.iter().map(|n| n.description.as_str()).collect::<Vec<_>>(),
+        ["Brief", "Brief", "Short"]
+    );
+    let prod = ws.model.deployment.element("prod").unwrap();
+    assert_eq!(
+        (prod.title.as_str(), prod.summary.as_str(), prod.description.as_str()),
+        ("Server", "Host", "Virtual machine")
+    );
+    let dev = ws.model.deployment.element("dev").unwrap();
+    assert_eq!((dev.title.as_str(), dev.description.as_str()), ("Local", "Laptop"));
+}
+
+#[test]
+fn different_default_descriptions_conflict_across_specifications() {
+    let ws = load(&["one", "two"].map(|name| Source {
+        name: format!("{name}.c4"),
+        text: format!("specification {{ element box {{ description '{name}' }} }}"),
+    }));
+    assert_eq!(said(&ws), ["1:The element kind 'box' is specified twice, and differently."]);
 }

@@ -636,8 +636,9 @@ fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge
     if !edge.technology.is_empty() {
         line.push_str(&format!(" [{}]", edge.technology));
     }
+    describe_line(&mut line, edge);
     if !edge.notes.is_empty() {
-        line.push_str(&format!(" ({})", edge.notes.replace('\n', " ")));
+        line.push_str(&format!(" (notes: {})", edge.notes.replace('\n', " ")));
     }
     if !edge.metadata.is_empty() {
         line.push_str(&format!(" (metadata: {})", pairs(&edge.metadata)));
@@ -666,6 +667,12 @@ fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge
     line
 }
 
+fn describe_line(line: &mut String, edge: &c4_model::ViewEdge) {
+    if !edge.description.is_empty() {
+        line.push_str(&format!(" (description: {})", edge.description.replace('\n', " ")));
+    }
+}
+
 /// A line of any other view. It may stand for several relationships: it
 /// says each.
 fn relation_line(tree: &c4_model::Tree, edge: &c4_model::ViewEdge) -> String {
@@ -677,6 +684,7 @@ fn relation_line(tree: &c4_model::Tree, edge: &c4_model::ViewEdge) -> String {
     if !unique.is_empty() {
         line.push_str(&format!(": {}", unique.join("; ")));
     }
+    describe_line(&mut line, edge);
     if let Some(more) = &edge.navigate_to {
         line.push_str(&format!(" (more: view {more})"));
     }

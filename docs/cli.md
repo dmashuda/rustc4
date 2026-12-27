@@ -69,6 +69,9 @@ before its title: `Payments / Checkout`.
 `export` writes each view to a file named `<view id>.<format>` and prints
 each path. The format is `svg`, `png` or `json`.
 
+JSON includes line descriptions and step notes when present. If you want
+to share only what appears in the drawing, export SVG or PNG.
+
 ```bash
 rustc4 export svg examples/shop.c4 -o out
 rustc4 export png examples/shop.c4 -o out --view shop --scale 2 --background '#fff'

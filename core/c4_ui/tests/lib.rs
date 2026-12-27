@@ -555,3 +555,25 @@ views {
     assert_eq!((details.title.as_str(), said(&details.description).as_str()), ("Bank", "**Not** Markdown"));
     assert_eq!(ui.tap("view.money").view, "money");
 }
+
+#[test]
+fn selecting_a_line_shows_its_description_and_any_step_notes() {
+    let source = "specification { element box }
+        model { a = box; b = box; a -> b 'calls' }
+        views {
+            view index { include a -> b with { description 'In this view' } }
+            dynamic view flow { a -> b { description 'Technical' notes 'For the reader' } }
+        }";
+    let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
+    let details = ui.tap("edge.a->b").details.unwrap();
+    assert_eq!(said(&details.description), "In this view");
+    let diagram = ui.tap("view.flow").diagram.unwrap();
+    let edge = &diagram.edges[0];
+    assert_eq!((edge.description.as_str(), edge.notes.as_str()), ("Technical", "For the reader"));
+    let details = ui.tap("edge.a->b#1").details.unwrap();
+    assert_eq!(said(&details.description[..2]), "calls\nTechnical");
+    assert!(
+        matches!(&details.description[2], Block::Heading { spans, .. } if spans == &[Span::Text { text: "Notes".into() }])
+    );
+    assert_eq!(said(&details.description[3..]), "For the reader");
+}

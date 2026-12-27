@@ -191,3 +191,21 @@ fn sharing_an_arrow_preserves_both_line_ids_and_changes() {
     assert_eq!(said(&changed.edges), pairs(&[("b->a", "changed: label")]));
     assert!(changed.view.edges.iter().any(|e| e.id == "b->a"));
 }
+
+#[test]
+fn a_step_description_and_its_notes_change_independently() {
+    let source = format!(
+        "{SPEC} model {{ a = box; b = box }} views {{
+        dynamic view flow {{
+            a -> b 'one' {{ description 'original' notes 'keep' }}
+            a -> b 'two' {{ description 'keep' notes 'original' }}
+        }}
+    }}"
+    );
+    let now = model(&source.replace("original", "new"));
+    let compared = now.compare_view(&model(&source), "flow").unwrap();
+    assert_eq!(
+        said(&compared.edges),
+        pairs(&[("a->b#1", "changed: description"), ("a->b#2", "changed: notes")])
+    );
+}
