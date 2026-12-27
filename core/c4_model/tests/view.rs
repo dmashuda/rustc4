@@ -2134,3 +2134,32 @@ fn a_description_belongs_to_the_view_or_step_that_overrides_it() {
     assert!(flow.edges[0].notes.is_markdown());
     assert!(flow.edges[1].description.is_markdown());
 }
+
+#[test]
+fn merged_lines_use_the_one_distinct_description_in_either_order() {
+    let ws = load(&[Source {
+        name: "merged.c4".into(),
+        text: "specification { element box }
+        model {
+            a = box; b = box; c = box
+            a -> b 'reads' { description 'Reads rows' }
+            a -> b 'writes'
+            b -> c 'writes'
+            b -> c 'reads' { description 'Reads rows' }
+            a -> c 'reads' { description 'Reads rows' }
+            a -> c 'writes' { description 'Writes rows' }
+        }
+        views {
+            view index { include * }
+            view custom { include a -> c with { description 'Both' } }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    assert_eq!(view.edges.len(), 3);
+    assert_eq!(view.edges[0].description, "Reads rows");
+    assert_eq!(view.edges[1].description, "Reads rows");
+    assert!(view.edges[2].description.is_empty());
+    assert_eq!(ws.model.compute_view("custom").unwrap().edges[0].description, "Both");
+}

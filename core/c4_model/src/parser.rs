@@ -387,18 +387,16 @@ impl Parser {
         Ok(())
     }
 
-    /// Up to three strings after a name or a target: title, description,
-    /// technology.
-    fn words_in_order(&mut self, words: &mut Words) {
+    /// Read the title and technology. The middle string is a summary on
+    /// elements and deployment nodes, a description on instances and lines.
+    fn words_in_order(&mut self, words: &mut Words) -> Option<Text> {
         words.title = self.opt_string();
-        if words.title.is_some() {
-            self.eat(&Tok::Comma);
-            words.description = self.opt_text();
-        }
-        if words.description.is_some() {
-            self.eat(&Tok::Comma);
-            words.technology = self.opt_string();
-        }
+        words.title.as_ref()?;
+        self.eat(&Tok::Comma);
+        let text = self.opt_text()?;
+        self.eat(&Tok::Comma);
+        words.technology = self.opt_string();
+        Some(text)
     }
 
     /// From the word `descriptionFile`: the path, and where it is written.
@@ -597,7 +595,10 @@ impl Parser {
         instance_of: Option<Ref>,
     ) -> Res<ElementDef> {
         let mut el = ElementDef { name, kind, span, kind_span, instance_of, ..Default::default() };
-        self.words_in_order(&mut el.words);
+        let mut summary = self.words_in_order(&mut el.words);
+        if el.instance_of.is_some() {
+            el.words.description = summary.take();
+        }
         // A fourth string is tags, as Structurizr writes them: LikeC4
         // reads it and ignores it, and so does this.
         if el.words.technology.is_some() {
@@ -606,6 +607,10 @@ impl Parser {
         }
         if *self.peek() == Tok::LBrace {
             self.block(|p| p.element_item(&mut el))?;
+        }
+        // LikeC4 takes a nonempty positional summary before one in the body.
+        if let Some(text) = summary.filter(|text| !text.is_empty()) {
+            el.words.summary = Some(text);
         }
         el.end = self.last_line();
         Ok(el)
@@ -691,7 +696,7 @@ impl Parser {
         };
         let target = self.reference()?;
         let mut rel = RelationDef { source, target, kind, span, both, ..Default::default() };
-        self.words_in_order(&mut rel.words);
+        rel.words.description = self.words_in_order(&mut rel.words);
         rel.named = rel.words.title.clone();
         self.tags(&mut rel.tags);
         if *self.peek() == Tok::LBrace {

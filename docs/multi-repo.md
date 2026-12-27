@@ -92,6 +92,13 @@ View ids are shared in the same way, so write `index` in one repository
 only. Each repository can repeat the `specification` its files use, as
 both files above do, as long as every copy says the same about a kind.
 
+Keep the default `title`, `summary` and `description` for each element or
+deployment node kind in sync, including text read from `descriptionFile`.
+Earlier versions ignored differences in these defaults. If `rustc4 check`
+reports that a kind is specified twice and differently, give it the same
+defaults in each repository. Put text that varies on the individual
+elements or nodes.
+
 ## Find where an element is defined
 
 ```bash

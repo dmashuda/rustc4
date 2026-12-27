@@ -290,7 +290,7 @@ fn three_quotes_and_a_file_are_markdown_and_one_quote_is_not() {
         name: "m.c4".into(),
         text: "specification { element box }
 model {
-  a = box 'A' '''**Short**''' {
+  a = box 'A' {
     summary '''
       Seen on the *box*, by [[b]]
     '''
@@ -326,11 +326,12 @@ views {
     let a = element("a");
     assert_eq!(a.description, "# A\n\n- one\n  - inside\n- two, see [[view:index|the view]]");
     assert!(a.description.is_markdown() && a.summary.is_markdown());
-    // Said in the block, it is that and not the string before it.
     assert_eq!(ws.model.words(&a.description), "A\n• one\n  • inside\n• two, see the view");
+    assert_eq!(element("b").description, "*from a file*");
+    assert!(element("b").description.is_markdown());
     // One quote says what it says, and so does a `.txt`.
     assert_eq!(
-        (element("b").description.as_str(), element("b").description.is_markdown()),
+        (element("b").summary.as_str(), element("b").summary.is_markdown()),
         ("**as written**", false)
     );
     assert_eq!(
@@ -499,7 +500,7 @@ fn a_kind_gives_every_one_of_its_kind_its_technology_links_and_metadata() {
   }
 }
 model {
-  a = system 'A' 'Its own'
+  a = system 'A' { description 'Its own' }
   b = system {
     link https://example.com/b
     metadata { tier 'a' }
@@ -540,7 +541,7 @@ fn an_extend_sets_only_what_is_missing_and_never_the_title() {
         name: "m.c4".into(),
         text: "specification { element box; tag audited }
 model {
-  a = box 'A' 'Said here'
+  a = box 'A' { description 'Said here' }
   b = box
   a -> b 'calls'
   extend a {
@@ -623,7 +624,7 @@ views {
         ]
     );
     let a = ws.model.element("a").unwrap();
-    assert_eq!((a.description.as_str(), a.technology.as_str()), ("What it does", "Rust"));
+    assert_eq!((a.summary.as_str(), a.technology.as_str()), ("What it does", "Rust"));
     let v = ws.model.views.iter().find(|v| v.id == "v").unwrap();
     assert_eq!(v.description.as_str(), "The *view*.");
     let d = ws.model.compute_view("d").unwrap();
@@ -1096,4 +1097,39 @@ fn different_default_descriptions_conflict_across_specifications() {
         text: format!("specification {{ element box {{ description '{name}' }} }}"),
     }));
     assert_eq!(said(&ws), ["1:The element kind 'box' is specified twice, and differently."]);
+}
+
+#[test]
+fn positional_text_sets_the_summary_and_leaves_the_description_independent() {
+    let ws = load(&[Source {
+        name: "summary.c4".into(),
+        text: "specification {
+            element service { summary 'Kind summary' description 'Kind description' }
+            deploymentNode vm { summary 'Host summary' description 'Host description' }
+        }
+        model {
+            pos = service 'Pos' 'Positional text'
+            body = service 'Body' { description 'Body description' }
+            service both 'Both' '''**Short**''' { summary 'Other' description 'Long' }
+            empty = service 'Empty' '' 'Rust'
+            ext = service 'Ext' 'Brief'
+            extend ext { description 'Extended' }
+        }
+        deployment { vm prod 'Production' 'Live' }
+        views { view index { include * } }"
+            .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    let boxes: Vec<_> = view.nodes.iter().map(|n| n.description.as_str()).collect();
+    assert_eq!(boxes, ["Positional text", "Kind summary", "Short", "Kind summary", "Brief"]);
+    let element = |id| ws.model.element(id).unwrap();
+    assert_eq!(element("pos").description, "Kind description");
+    assert_eq!(element("body").description, "Body description");
+    assert_eq!(element("both").description, "Long");
+    assert_eq!(element("empty").technology, "Rust");
+    assert_eq!(element("ext").description, "Extended");
+    let prod = ws.model.deployment.element("prod").unwrap();
+    assert_eq!(prod.summary, "Live");
+    assert_eq!(prod.description, "Host description");
 }

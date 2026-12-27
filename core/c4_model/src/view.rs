@@ -888,8 +888,12 @@ impl<'a> Computing<'a> {
         if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
             edge.technology = rels[0].technology.clone();
         }
-        if rels.iter().all(|r| r.description == lead.description) {
-            edge.description = lead.description.clone();
+        // A merged line can show a description if all those given agree.
+        let mut descriptions = rels.iter().map(|r| &r.description).filter(|text| !text.is_empty());
+        if let Some(first) = descriptions.next()
+            && descriptions.all(|text| text == first)
+        {
+            edge.description = first.clone();
         }
         // Then what the view says of this line: `include a -> b with { }`.
         for (filter, cond, with) in &self.restyled {

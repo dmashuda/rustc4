@@ -887,7 +887,7 @@ impl C4Ui {
                     detail = format!("{detail} · {}", rel.technology);
                 }
                 let row = Item::new("", text).detail(detail);
-                if edge.description == rel.description {
+                if edge.relations.len() == 1 && edge.description == rel.description {
                     row
                 } else {
                     row.hint(whole.words(&rel.description))

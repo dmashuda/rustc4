@@ -51,7 +51,7 @@ fn an_element_in_full() {
     let model = shop();
     let text = element(&model, "shop.api").unwrap();
     assert!(text.starts_with(
-            "shop.api (API, service)\nTechnology: Rust\nDescription: One front door for every client\nWritten in: shop/arch/shop.c4:"
+            "shop.api (API, service)\nTechnology: Rust\nSummary: One front door for every client\nWritten in: shop/arch/shop.c4:"
         ));
     assert!(text.contains("\nInside: shop (Shop, system)"));
     assert!(text.contains("\nIn views: shop, api, orders"), "{text}");

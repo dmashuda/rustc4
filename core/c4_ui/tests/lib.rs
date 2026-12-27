@@ -40,17 +40,21 @@ fn the_legend_shows_and_hides_where_there_is_one() {
 }
 
 #[test]
-fn a_line_shows_the_links_of_its_relationships() {
+fn a_line_shows_the_links_and_descriptions_of_its_relationships() {
     let source = "specification { element box }
             model {
                 a = box { inner = box }
                 b = box
-                a -> b 'one' { link https://example.com/one 'One' }
+                a -> b 'one' { description 'First only'; link https://example.com/one 'One' }
                 a.inner -> b 'two' { link https://example.com/two; link https://example.com/one }
             }
             views { view index { include a, b } }";
     let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
     let details = ui.tap("edge.a->b").details.unwrap();
+    assert_eq!(said(&details.description), "First only");
+    let rows = &details.sections[0].rows;
+    assert_eq!(rows[0].hint, "First only");
+    assert!(rows[1].hint.is_empty());
     let links: Vec<_> = details.links.iter().map(|l| (l.text.as_str(), l.url.as_str())).collect();
     assert_eq!(
         links,

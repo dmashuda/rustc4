@@ -129,9 +129,11 @@ model {
 }
 ```
 
-An element is `name = kind`, optionally followed by up to three strings:
-its title, description and technology. A fourth string is accepted and
-ignored, as in LikeC4: Structurizr writes an element's tags there. Elements
+An element is `name = kind`, optionally followed by its title, summary and
+technology in that order. A nonempty second string sets the box text even
+when the body or the kind also gives a summary. The description can still
+come from the body or the kind. LikeC4 and rustc4 ignore a fourth string,
+where Structurizr writes an element's tags. Elements
 nest to any depth, and an element is referred to by its full name,
 `shop.api`.
 
@@ -139,8 +141,8 @@ Inside the braces:
 
 | Property | Meaning |
 | --- | --- |
-| `title`, `description`, `technology` | The same as the three strings |
-| `summary` | The text shown in the box, when it should differ from the description. The viewer's panel still shows the description |
+| `title`, `summary`, `technology` | The same as the three strings |
+| `description` | The text shown in the viewer's panel. The box shows it when there is no summary |
 | `descriptionFile ./docs/api.md` | Read Markdown (`.md`, `.markdown` or `.mdx`) or plain text (`.txt`) relative to this source file |
 | `#tag` | A tag declared in the specification |
 | `link <url> 'label'` | A link shown in the viewer's panel |
@@ -418,7 +420,9 @@ include shop.api -> shop.worker with {
 ```
 
 Select the line to read its `description` in the viewer. Other views keep
-the relationship's original description.
+the relationship's original description. When a line represents several
+relationships, it shows their description if all the descriptions given
+agree. You can override it with `with` even when they differ.
 
 A `style` rule does the same for every element that matches an expression:
 
