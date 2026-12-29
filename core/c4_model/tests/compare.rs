@@ -209,3 +209,21 @@ fn a_step_description_and_its_notes_change_independently() {
         pairs(&[("a->b#1", "changed: description"), ("a->b#2", "changed: notes")])
     );
 }
+
+#[test]
+fn inserting_or_removing_a_split_line_only_changes_that_line() {
+    let source = format!(
+        "{SPEC} model {{
+        web = box; api = box
+        web -> api 'calls'
+        web -> api 'polls'
+        web -> api 'streams'
+    }} views {{ view index {{ include web -> api with {{ multiple true }} }} }}"
+    );
+    let before = model(&source);
+    let after = model(&source.replace("'calls'", "'calls'; web -> api 'pings'"));
+    let added = after.compare_view(&before, "index").unwrap();
+    assert_eq!(said(&added.edges), pairs(&[("web->api#pings", "added")]));
+    let removed = before.compare_view(&after, "index").unwrap();
+    assert_eq!(said(&removed.edges), pairs(&[("web->api#pings", "removed")]));
+}

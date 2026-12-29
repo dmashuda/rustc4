@@ -636,9 +636,7 @@ views {
         [
             "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
             "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
-            "7:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
-            "12:'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.",
             "14:'diff' blocks are not supported yet; this one is ignored.",
             "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
@@ -2345,4 +2343,184 @@ fn direct_queries_skip_pairs_where_one_end_contains_the_other() {
     let siblings = view("siblings");
     assert_eq!(summary(&siblings).0, ["app.api.client", "app.api.server"]);
     assert_eq!(summary(&siblings).1, ["app.api.client->app.api.server | uses"]);
+}
+
+#[test]
+fn rank_selectors_use_visible_boxes_once_and_do_not_expand_the_view() {
+    let ws = load(&[Source {
+        name: "ranks.c4".into(),
+        text: "
+    specification { element box; element db; tag hot }
+    model {
+        a = box { b = box { c = db { #hot } }; d = db }
+        e = box { #hot }
+        hidden = db { #hot }
+    }
+    views {
+        view index {
+            include a.**, e
+            rank same { a.*, e, a.b.c }
+            rank min { element.kind = db, a.d }
+            rank max { element.tag = #hot }
+            rank sink { e.*, e.** }
+            rank source { element.kind != db }
+        }
+        view narrow extends index { exclude a.d; rank same { * } }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let v = ws.model.compute_view("index").unwrap();
+    assert_eq!(v.ranks.len(), 4);
+    assert_eq!(v.ranks[0].nodes, ["a.b", "a.b.c", "a.d", "e"]);
+    assert_eq!(v.ranks[1].nodes, ["a.b.c", "a.d"]);
+    assert_eq!(v.ranks[2].nodes, ["a.b.c", "e"]);
+    assert_eq!(v.ranks[3].nodes, ["a.b", "e"]);
+    let narrow = ws.model.compute_view("narrow").unwrap();
+    assert_eq!(narrow.ranks[1].nodes, ["a.b.c"]);
+    assert_eq!(narrow.ranks[4].nodes, ["a.b", "a.b.c", "e"]);
+}
+
+#[test]
+fn multiple_splits_only_matching_relationships_and_false_wins_in_either_order() {
+    let ws = load(&[Source {
+        name: "multiple.c4".into(),
+        text: "
+    specification { element box; relationship event { multiple true; color amber }; relationship call }
+    model {
+        a = box
+        b = box
+        a .event b 'one'
+        a .call b 'two'
+        a .event b 'three'
+        a -> b 'four'
+    }
+    views {
+        view index { include * }
+        view some extends index { include a -[call]-> b with { multiple true; color red } }
+        view all { include a -> b with { multiple true } }
+        view merged extends all { include a -> b with { multiple false } }
+        view stillMerged extends merged { include a -> b with { multiple true } }
+        view filtered extends all { exclude a -[event]-> b }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    let index = view("index");
+    assert_eq!(summary(&index).1, ["a->b#one:event | one", "a->b | [...]", "a->b#three:event | three"]);
+    assert_eq!(index.edges[1].relations, [1, 3]);
+    let some = view("some");
+    assert_eq!(some.edges.len(), 4);
+    assert_eq!(some.edges[0].style.color, "amber");
+    assert_eq!(some.edges[1].style.color, "red");
+    assert_eq!(some.edges[3].style.color, "gray");
+    let all = view("all");
+    assert_eq!(
+        summary(&all).1,
+        ["a->b#one:event | one", "a->b#two:call | two", "a->b#three:event | three", "a->b#four | four"]
+    );
+    for (i, edge) in all.edges.iter().enumerate() {
+        assert_eq!(edge.relations, [i]);
+    }
+    for id in ["merged", "stillMerged"] {
+        assert_eq!(summary(&view(id)).1, ["a->b | [...]"]);
+    }
+    let filtered = view("filtered");
+    assert_eq!(filtered.edges.len(), 2);
+    assert_eq!(filtered.edges[0].relations, [1]);
+    assert_eq!(filtered.edges[1].relations, [3]);
+}
+
+#[test]
+fn deployment_ranks_and_separate_relationships_use_visible_instances() {
+    let ws = load(&[Source {
+        name: "instances.c4".into(),
+        text: "
+    specification { element box; relationship call { multiple true }; deploymentNode host }
+    model { a = box; b = box; a .call b 'one'; a .call b 'two' }
+    deployment { host one { host zone { instanceOf a }; instanceOf b } }
+    views {
+        deployment view prod {
+            include one.*, one.zone.*
+            rank same { one.* }
+            rank min { one.**, a }
+        }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let v = ws.model.compute_view("prod").unwrap();
+    assert_eq!(v.ranks[0].nodes, ["one.zone", "one.b"]);
+    assert_eq!(v.ranks[1].nodes, ["one.zone", "one.zone.a", "one.b"]);
+    assert_eq!(summary(&v).1, ["one.zone.a->one.b#one:call | one", "one.zone.a->one.b#two:call | two"]);
+}
+
+#[test]
+fn a_declaration_can_override_multiple_and_invalid_values_are_reported() {
+    let ws = load(&[Source {
+        name: "calls.c4".into(),
+        text: "
+    specification { element box; relationship event { multiple true } }
+    model {
+        a = box
+        b = box
+        a .event b 'one' { multiple false }
+        a -> b 'two'
+        a -> b 'three' { multiple true }
+    }
+    views { view index { include a -> b with { multiple maybe } } }"
+            .into(),
+    }]);
+    assert_eq!(ws.diagnostics.len(), 1);
+    assert_eq!(ws.diagnostics[0].message, "'maybe' is not true or false: write 'multiple true'.");
+    let v = ws.model.compute_view("index").unwrap();
+    assert_eq!(summary(&v).1, ["a->b | [...]", "a->b#three | three"]);
+}
+
+#[test]
+fn split_ids_disambiguate_equal_titles_before_filtering_and_view_overrides() {
+    let ws = load(&[Source {
+        name: "ids.c4".into(),
+        text: "
+    specification { element box; relationship async; tag hide }
+    model {
+        a = box { x = box; y = box }
+        b = box
+        a.x -> b 'send' { #hide }
+        a.x -> b 'send'
+        a.y -> b 'send'
+        a -> b 'send'
+        a .async b 'send'
+        a -> b 'send:async'
+        a -> b 'send~2'
+        a -> b 'a/b #1'
+        a -> b
+        a -> b
+    }
+    views {
+        view index { include a -> b with { multiple true; title 'same' } }
+        view filtered extends index { exclude a -> b where tag is #hide }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let ids = |id| ws.model.compute_view(id).unwrap().edges.into_iter().map(|e| e.id).collect::<Vec<_>>();
+    let all = ids("index");
+    assert_eq!(
+        all,
+        [
+            "a->b#send@a.x:b",
+            "a->b#send@a.x:b~2",
+            "a->b#send@a.y:b",
+            "a->b#send",
+            "a->b#send:async",
+            "a->b#send%3Aasync",
+            "a->b#send%7E2",
+            "a->b#a%2Fb%20%231",
+            "a->b#~",
+            "a->b#~~2",
+        ]
+    );
+    assert_eq!(ids("filtered"), all[1..]);
 }

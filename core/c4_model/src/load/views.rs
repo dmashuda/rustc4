@@ -522,6 +522,7 @@ impl Builder<'_> {
                 for target in targets {
                     // LikeC4 takes an element here to mean its instances.
                     if scope.tree == TreeKind::Deployment
+                        && let ast::ElementExpr::Ref(target) = target
                         && let Some(element) = self.ranks_element(target, scope)
                     {
                         self.refer(TreeKind::Logical, target, element);
@@ -535,10 +536,10 @@ impl Builder<'_> {
                                 ),
                             );
                         }
-                        named.extend(instances);
+                        named.extend(instances.into_iter().map(ast::ElementExpr::Ref));
                         continue;
                     }
-                    self.find(target, scope);
+                    self.named(target, scope);
                     named.push(target.clone());
                 }
                 Rule::Rank { rank: *rank, targets: named }

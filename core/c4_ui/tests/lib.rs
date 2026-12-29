@@ -581,3 +581,26 @@ fn selecting_a_line_shows_its_description_and_any_step_notes() {
     );
     assert_eq!(said(&details.description[3..]), "For the reader");
 }
+
+#[test]
+fn selecting_a_parallel_line_shows_only_its_own_relationship() {
+    let source = "specification { element box }
+            model {
+                a = box { x = box; y = box }
+                b = box
+                a.x -> b 'save' { description 'First'; link https://example.com/one }
+                a.y -> b 'send' { description 'Second'; link https://example.com/two }
+            }
+            views { view index { include a -> b with { multiple true } } }";
+    let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
+    for (id, description, url) in [
+        ("edge.a->b#save@a.x:b", "First", "https://example.com/one"),
+        ("edge.a->b#send@a.y:b", "Second", "https://example.com/two"),
+    ] {
+        let details = ui.tap(id).details.unwrap();
+        assert_eq!(said(&details.description), description);
+        assert_eq!(details.sections[0].rows.len(), 1);
+        assert_eq!(details.links.len(), 1);
+        assert_eq!(details.links[0].url, url);
+    }
+}

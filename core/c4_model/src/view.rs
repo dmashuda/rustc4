@@ -15,7 +15,9 @@ use crate::ast::{
 };
 use crate::model::{Model, Relation, Tree, View};
 use crate::style::words;
-use crate::style::{Arrow, ElementPatch, ElementStyle, Line, RelationPatch, RelationStyle};
+use crate::style::{ElementPatch, ElementStyle, Line, RelationPatch, RelationStyle};
+
+mod lines;
 
 /// One box of a view. The default is a plain one that says nothing.
 #[derive(Debug, Clone, Default)]
@@ -276,7 +278,7 @@ pub(crate) enum Rule {
     },
     Rank {
         rank: Rank,
-        targets: Vec<Ref>,
+        targets: Vec<ElementExpr>,
     },
     /// A frame around what `rules` include: its looks are `style`.
     Group {
@@ -768,163 +770,19 @@ impl<'a> Computing<'a> {
         edges
     }
 
-    /// Project selected relationships onto visible endpoints before merging
-    /// labels, styles and links. Stop at an explicitly excluded boundary.
-    fn lifted(&self) -> Vec<ViewEdge> {
-        let tree = self.model;
-        let mut by_ends: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-        for (r, selection) in self.selected.iter().enumerate() {
-            let Some(Connection { source, target }) = *selection else { continue };
-            if self.excluded[r]
-                || !self.visible[source]
-                || !self.visible[target]
-                || tree.is_ancestor_or_self(source, target)
-                || tree.is_ancestor(target, source)
-            {
-                continue;
-            }
-            by_ends.entry((source, target)).or_default().push(r);
-        }
-        if !self.deployment {
-            // An isolated child or a link between siblings does not replace
-            // the container's external links. Only a line across its border
-            // exposes detail, and declarations on the container itself stay.
-            let mut expanded = vec![false; self.visible.len()];
-            for &(a, b) in by_ends.keys() {
-                for (end, other) in [(a, b), (b, a)] {
-                    for p in self.boundaries(end, other) {
-                        expanded[p] = true;
-                    }
-                }
-            }
-            by_ends.retain(|&(a, b), relations| {
-                relations.retain(|&r| {
-                    let rel = &tree.relations[r];
-                    (!expanded[a] || a == rel.source) && (!expanded[b] || b == rel.target)
-                });
-                !relations.is_empty()
-            });
-            // A more specific connection replaces summaries in the same direction.
-            let lineage = |i| std::iter::once(i).chain(tree.ancestors(i));
-            for (a, b) in by_ends.keys().copied().collect::<Vec<_>>() {
-                for s in lineage(a) {
-                    for t in lineage(b) {
-                        if (s, t) != (a, b) {
-                            by_ends.remove(&(s, t));
-                        }
-                    }
-                }
-            }
-        }
-        let mut links: Vec<ViewEdge> = Vec::with_capacity(by_ends.len());
-        let mut forward = BTreeMap::<_, usize>::new();
-        for ((a, b), relations) in by_ends {
-            let source = tree.elements[a].fqn.clone();
-            let target = tree.elements[b].fqn.clone();
-            let mut edge = ViewEdge {
-                id: format!("{source}->{target}"),
-                source,
-                target,
-                relations,
-                ..ViewEdge::default()
-            };
-            self.draw(&mut edge);
-            // Share a deployment arrow only if selecting it can show the
-            // same caption and description in both directions.
-            if self.deployment {
-                if let Some(&i) = forward.get(&(b, a))
-                    && links[i].label == edge.label
-                    && links[i].description == edge.description
-                {
-                    let other = &mut links[i];
-                    let forward = other.clone();
-                    if other.style.tail == Arrow::None {
-                        other.style.tail = other.style.head;
-                    }
-                    other.relations.extend(&edge.relations);
-                    other.reciprocal = Some(Box::new([forward, edge]));
-                    other.relations.sort_unstable();
-                    continue;
-                }
-                if a < b {
-                    forward.insert((a, b), links.len());
-                }
-            }
-            links.push(edge);
-        }
-        // Keep the order of the first declaration behind each arrow.
-        links.sort_unstable_by_key(|e| e.relations[0]);
-        links
-    }
-
-    /// What a line says and how it looks, from the relationships it draws
-    /// and then from what the view says of it.
-    fn draw(&self, edge: &mut ViewEdge) {
-        let tree = self.model;
-        let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
-        // Drawn like the relationship written between exactly these two,
-        // if there is one; otherwise like the first.
-        let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
-        let lead =
-            rels.iter().find(|r| Some(r.source) == source && Some(r.target) == target).unwrap_or(&rels[0]);
-        let mut style = lead.style.clone();
-        edge.notation = lead.notation.clone();
-        // Where the one drawn goes, or else the first that goes anywhere.
-        edge.navigate_to = std::iter::once(lead)
-            .chain(&rels)
-            .filter_map(|r| r.navigate_to.as_ref())
-            .find(|id| self.goes(id))
-            .cloned();
-        let mut titles: Vec<&str> = rels.iter().map(|r| r.title.as_str()).filter(|t| !t.is_empty()).collect();
-        titles.dedup();
-        let unique = titles.iter().all(|t| *t == titles[0]);
-        edge.label = match titles.len() {
-            0 => String::new(),
-            _ if unique => titles[0].to_string(),
-            // Several different things go on between these two: say so,
-            // and leave the list to whoever asks for the details.
-            _ => "[...]".to_string(),
-        };
-        if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
-            edge.technology = rels[0].technology.clone();
-        }
-        // A merged line can show a description if all those given agree.
-        let mut descriptions = rels.iter().map(|r| &r.description).filter(|text| !text.is_empty());
-        if let Some(first) = descriptions.next()
-            && descriptions.all(|text| text == first)
-        {
-            edge.description = first.clone();
-        }
-        // Then what the view says of this line: `include a -> b with { }`.
-        for (filter, cond, with) in &self.restyled {
-            if !rels.iter().any(|rel| self.filter_takes(filter, cond.as_ref(), rel)) {
-                continue;
-            }
-            with.look.apply(&mut style);
-            said(&with.title, &mut edge.label);
-            said(&with.technology, &mut edge.technology);
-            if let Some(description) = &with.description {
-                edge.description.clone_from(description);
-            }
-            said(&with.notation, &mut edge.notation);
-            if let Some(to) = with.navigate_to.as_ref().filter(|id| self.goes(id)) {
-                edge.navigate_to = Some(to.clone());
-            }
-        }
-        edge.style = style;
-    }
-
     /// What each `rank` names, as far as it is still in the view.
     fn ranks(&self, rules: &[&Rule]) -> Vec<ViewRank> {
         let mut ranks: Vec<ViewRank> = Vec::new();
         for rule in rules {
             let Rule::Rank { rank, targets } = rule else { continue };
-            let mut named: Vec<String> = Vec::new();
+            let mut named = Vec::new();
+            let mut seen = vec![false; self.visible.len()];
             for target in targets {
-                let Some(i) = self.find(target).filter(|&i| self.visible[i]) else { continue };
-                let id = &self.model.elements[i].fqn;
-                if !named.contains(id) {
-                    named.push(id.clone());
+                for i in self.rank_targets(target) {
+                    if self.visible[i] && !seen[i] {
+                        named.push(self.model.elements[i].fqn.clone());
+                        seen[i] = true;
+                    }
                 }
             }
             if !named.is_empty() {
@@ -932,6 +790,28 @@ impl<'a> Computing<'a> {
             }
         }
         ranks
+    }
+
+    /// Rank selectors match the finished view. In an element rank both
+    /// `a.*` and `a.**` match visible descendants, never a leaf itself.
+    fn rank_targets(&self, target: &ElementExpr) -> Vec<usize> {
+        match target {
+            ElementExpr::Wildcard => (0..self.visible.len()).collect(),
+            ElementExpr::Children(r) if !self.deployment => {
+                self.find(r).map(|i| self.descendants(i)).unwrap_or_default()
+            }
+            ElementExpr::Descendants(r) => self.find(r).map(|i| self.descendants(i)).unwrap_or_default(),
+            ElementExpr::Expanded(r) if self.deployment => self
+                .find(r)
+                .map(|i| {
+                    let mut all = vec![i];
+                    all.extend(self.descendants(i));
+                    all
+                })
+                .unwrap_or_default(),
+            ElementExpr::Kind { .. } | ElementExpr::Tag { .. } if self.deployment => Vec::new(),
+            _ => self.elements(target),
+        }
     }
 
     fn find(&self, reference: &Ref) -> Option<usize> {

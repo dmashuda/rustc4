@@ -58,6 +58,12 @@ fn a_patch_of_a_line_changes_only_what_it_says() {
         .apply(&mut style);
     assert_eq!(
         style,
-        RelationStyle { color: "red".into(), line: Line::Dashed, head: Arrow::Crow, tail: Arrow::None }
+        RelationStyle {
+            color: "red".into(),
+            line: Line::Dashed,
+            head: Arrow::Crow,
+            tail: Arrow::None,
+            multiple: false
+        }
     );
 }

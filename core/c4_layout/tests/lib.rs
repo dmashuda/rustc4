@@ -1009,3 +1009,31 @@ fn descriptions_only_grow_the_card_when_the_end_fits() {
     assert!(long.labels.last().unwrap().text.ends_with('…'));
     assert!(long.height < five.height);
 }
+
+#[test]
+fn rank_selectors_align_connected_boxes_and_parallel_calls_have_distinct_paths() {
+    let d = drawn(
+        "
+        specification { element service; element db }
+        model {
+            a = service
+            b = service
+            c = db
+            a -> b 'calls'
+            b -> c 'writes'
+            b -> c 'reads'
+        }
+        views { view index {
+            include *
+            include b -> c with { multiple true }
+            rank same { element.kind = service }
+        } }",
+    );
+    let node = |id: &str| d.nodes.iter().find(|n| n.id == id).expect(id);
+    assert_eq!(node("a").y, node("b").y);
+    assert!(node("c").y > node("b").y);
+    let calls: Vec<_> = d.edges.iter().filter(|e| e.source == "b").collect();
+    assert_eq!(calls.len(), 2);
+    assert_ne!(calls[0].id, calls[1].id);
+    assert_ne!(calls[0].path, calls[1].path);
+}

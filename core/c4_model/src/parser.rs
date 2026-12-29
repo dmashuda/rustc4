@@ -915,7 +915,7 @@ impl Parser {
         self.expect(Tok::LBrace)?;
         let mut targets = Vec::new();
         while *self.peek() != Tok::RBrace {
-            targets.push(self.reference()?);
+            targets.push(self.element_expr()?);
             self.eat(&Tok::Comma);
         }
         self.next();

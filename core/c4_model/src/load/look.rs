@@ -84,6 +84,14 @@ impl Builder<'_> {
         patch
     }
 
+    fn multiple(&mut self, value: &str, span: Span, field: &mut Option<bool>) {
+        match value {
+            "true" => *field = Some(true),
+            "false" => *field = Some(false),
+            _ => self.error(span, format!("'{value}' is not true or false: write 'multiple true'.")),
+        }
+    }
+
     /// One property of a box's style, into what its block says.
     fn element_prop(&mut self, patch: &mut ElementPatch, key: &str, value: &str, span: Span) {
         let not_a_size = |value: &str| {
@@ -120,11 +128,7 @@ impl Builder<'_> {
                 }
                 None => self.error(span, not_a_size(value)),
             },
-            "multiple" => match value {
-                "true" => patch.multiple = Some(true),
-                "false" => patch.multiple = Some(false),
-                _ => self.error(span, format!("'{value}' is not true or false: write 'multiple true'.")),
-            },
+            "multiple" => self.multiple(value, span, &mut patch.multiple),
             "icon" => {
                 if let Some(icon) = self.icon(value, span) {
                     patch.icon = Some(icon);
@@ -188,14 +192,11 @@ impl Builder<'_> {
             "head" | "tail" => match Arrow::parse(value) {
                 Some(arrow) if key == "head" => patch.head = Some(arrow),
                 Some(arrow) => patch.tail = Some(arrow),
-                None => {
-                    self.error(span, format!("Unknown arrow '{value}': use {}.", one_of(Arrow::NAMES)))
-                }
+                None => self.error(span, format!("Unknown arrow '{value}': use {}.", one_of(Arrow::NAMES))),
             },
             // Not looks: what a legend says, and see `goes_to`.
             "notation" | "navigateTo" => {}
-            "multiple" => self.warn(span, "'multiple' on a relationship is not supported yet; relationships between the same two boxes are drawn as one line.".into(),
-            ),
+            "multiple" => self.multiple(value, span, &mut patch.multiple),
             _ => self.error(span, format!("Unknown relationship property '{key}'.")),
         }
     }

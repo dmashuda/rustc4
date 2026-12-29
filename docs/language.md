@@ -96,7 +96,7 @@ specification {
 | Statement | Meaning |
 | --- | --- |
 | `element <kind> { }` | A kind of element. Its `title`, `description` (or `descriptionFile`), `summary`, `technology`, `style`, tags, links, `metadata` and `notation` apply to every element of the kind |
-| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
+| `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, `multiple`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color: a theme color, one declared here, `#hex` or `rgb(r, g, b)`. The viewer's panel shows the tag in that color |
 | `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
@@ -188,6 +188,7 @@ Inside an element, `-> b` is a relationship from that element.
 | --- | --- |
 | `title`, `description`, `technology` | The same as the three strings |
 | `line` | `solid`, `dashed`, `dotted` |
+| `multiple true` | Draw this relationship on its own line |
 | `color` | A theme color or one declared in the specification |
 | `head`, `tail` | `normal`, `open`, `vee`, `crow`, `diamond`, `dot`, the hollow `onormal`, `odiamond` and `odot`, or `none` |
 | `descriptionFile ./docs/calls.md` | Read the description from a file, as for an element |
@@ -448,7 +449,27 @@ the relationship's original description. When a line represents several
 relationships, it shows their description if all the descriptions given
 agree. You can override it with `with` even when they differ.
 
-A `style` rule does the same for every element that matches an expression:
+By default, relationships in the same direction between two boxes share
+one line. To draw each call separately in this view, write
+
+```
+include shop.api -> shop.db with { multiple true }
+```
+
+Each line keeps its own label, description and links. To split just one
+kind of relationship in every view, write `relationship async { multiple true }`
+in the specification. Other relationships still share a line. A matching
+`with { multiple false }` keeps the relationships together, even when
+another rule asks to split them.
+
+For reviews and design comparisons, give each call a distinct title.
+A separate line keeps its identity when you reorder calls or filter out
+other lines. Its identity comes from the original endpoints, kind and
+title. A label set with `with` can change without moving the thread.
+Calls with the same endpoints, kind and title are distinguished by
+declaration order.
+
+Use `style` to change the look of all elements that match an expression.
 
 ```
 style shop.*, element.tag = #legacy {
@@ -470,6 +491,19 @@ rank same { customers, parcels }   // on one row
 rank min { sender }                // on the first row; max: on the last
 rank source { sender, driver }     // on the first row, with nothing else; sink: the last
 ```
+
+A rank can mix names and selectors. It only affects boxes already in the
+view and counts each box once.
+
+```
+rank same { shop.*, payments }
+rank min { element.kind = actor, element.tag = #external }
+```
+
+In an element view, both `shop.*` and `shop.**` in a rank match visible
+descendants at any depth. They select nothing if `shop` has no children.
+Use `shop._` for the box itself and its immediate children, or `*` for
+all visible boxes.
 
 Without an `autoLayout`, a view is laid out top to bottom, and a dynamic
 view left to right. A gap of zero keeps the default for that gap. For
@@ -630,7 +664,9 @@ elements.
 - `includeAncestors true` draws every enclosing node around whatever is
   shown.
 - In `rank`, an element's name means every instance of that element. Naming
-  an element that is deployed nowhere is a warning.
+  an element that is deployed nowhere is a warning. Use `prod.*` for its
+  immediate children or `prod.**` for all descendants. Kind and tag
+  selectors apply only to element views.
 - A deployment view takes no `global style` or `global predicate`, as in
   LikeC4. One written there is ignored, with a warning.
 
@@ -765,8 +801,6 @@ Styles:
 Model:
 
 - `diff` and `likec4lib` blocks (ignored)
-- `multiple` on a relationship (relationships between the same two boxes
-  are drawn as one line)
 - a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`
 
 Deployment:

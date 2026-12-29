@@ -190,11 +190,19 @@ pub struct RelationStyle {
     pub line: Line,
     pub head: Arrow,
     pub tail: Arrow,
+    /// Draw this relationship separately from others with the same ends.
+    pub multiple: bool,
 }
 
 impl Default for RelationStyle {
     fn default() -> Self {
-        RelationStyle { color: "gray".into(), line: Line::Dashed, head: Arrow::Normal, tail: Arrow::None }
+        RelationStyle {
+            color: "gray".into(),
+            line: Line::Dashed,
+            head: Arrow::Normal,
+            tail: Arrow::None,
+            multiple: false,
+        }
     }
 }
 
@@ -254,6 +262,7 @@ pub(crate) struct RelationPatch {
     pub line: Option<Line>,
     pub head: Option<Arrow>,
     pub tail: Option<Arrow>,
+    pub multiple: Option<bool>,
 }
 
 impl RelationPatch {
@@ -264,6 +273,7 @@ impl RelationPatch {
         style.line = self.line.unwrap_or(style.line);
         style.head = self.head.unwrap_or(style.head);
         style.tail = self.tail.unwrap_or(style.tail);
+        style.multiple = self.multiple.unwrap_or(style.multiple);
     }
 }
 

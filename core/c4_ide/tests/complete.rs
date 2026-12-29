@@ -101,6 +101,7 @@ fn a_property_is_followed_by_its_values() {
     assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { line | }")), ["solid", "dashed", "dotted"]);
     let relation = labels(&with("  shop.api", "  shop.api -> bank {\n    |\n  }"));
     assert!(relation.contains(&"technology".into()) && relation.contains(&"line".into()), "{relation:?}");
+    assert!(relation.contains(&"multiple".into()));
     assert!(!relation.contains(&"shop".into()));
 }
 
@@ -200,4 +201,13 @@ fn every_word_suggested_is_one_the_coloring_knows() {
             assert!(known, "'{}' in {place}", c.label);
         }
     }
+}
+
+#[test]
+fn rank_targets_suggest_elements_and_selector_values() {
+    let rank = |expr| labels(&with("  view index", &format!("  view v {{ rank same {{ {expr}| }} }}")));
+    assert_eq!(rank(""), ["shop", "shop.api", "shop.web", "bank", "element"]);
+    assert_eq!(rank("shop.*, "), rank(""));
+    assert_eq!(rank("element.kind = "), ["service", "system"]);
+    assert_eq!(rank("element.tag = #"), ["old"]);
 }

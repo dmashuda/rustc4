@@ -17,8 +17,9 @@
 //! | `node.<node>` | in a deployment view, selects the deployment node or instance |
 //! | `node.@group<n>` | the frame of a view's `group`: nothing |
 //! | `open.<element>` | goes to the closer view of that element |
-//! | `open.<source>-><target>` | goes to the view a line's `navigateTo` names (a step's: with its `#<step>`) |
+//! | `open.<source>-><target>` | goes to the view a line's `navigateTo` names (use the line's full id, including any suffix) |
 //! | `edge.<source>-><target>` | selects the line between two elements |
+//! | `edge.<source>-><target>#<relationship>` | selects an individual line drawn with `multiple true` |
 //! | `edge.<source>-><target>#<step>` | selects a step of a dynamic view |
 //! | `canvas` | selects nothing |
 //! | `back` | returns to the view before this one |
