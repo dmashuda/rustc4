@@ -1043,7 +1043,7 @@ impl Graph {
             lo = lo.min(x[left_border(n, child)]);
             hi = hi.max(x[right_border(n, child)]);
         }
-        let [left, right, ..] = self.turn.padding();
+        let [left, right, ..] = self.turn.padding(group.header);
         Interval { lo: lo - left, hi: hi + right }
     }
 
@@ -1150,18 +1150,20 @@ impl Graph {
         let n = self.nodes.len();
         let left_of = |c: usize| left_border(n, c);
         let right_of = |c: usize| right_border(n, c);
-        let [left, right, ..] = self.turn.padding();
+        let padding = |c: usize| self.turn.padding(self.clusters[c].header);
         let mut cons = Separations::new(n + 2 * self.clusters.len());
         for c in 1..self.clusters.len() {
             let cluster = &self.clusters[c];
             cons.push((left_of(c), right_of(c), cluster.min_w));
             if cluster.parent != ROOT {
+                let [left, right, ..] = padding(cluster.parent);
                 cons.push((left_of(cluster.parent), left_of(c), left));
                 cons.push((right_of(c), right_of(cluster.parent), right));
             }
         }
         for (i, node) in self.nodes.iter().enumerate() {
             if node.cluster != ROOT {
+                let [left, right, ..] = padding(node.cluster);
                 cons.push((left_of(node.cluster), i, left + node.wl));
                 cons.push((i, right_of(node.cluster), node.wr + right));
             }

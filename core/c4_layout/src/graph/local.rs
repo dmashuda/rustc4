@@ -84,10 +84,10 @@ impl Graph {
             }
         }
         // Padding stacks only where a child shares its parent's first or last row.
-        let [.., top, bottom] = self.turn.padding();
         let mut padding = vec![(0.0f64, 0.0f64); self.clusters.len()];
         for &c in &self.by_depth {
             let group = &self.clusters[c];
+            let [.., top, bottom] = self.turn.padding(group.header);
             let (above, below) = padding[c];
             padding[c] = (above + top, below + bottom);
             let grid = &mut rows[scope[c]];

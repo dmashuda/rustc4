@@ -1,4 +1,4 @@
-use super::super::{GROUP_PAD, tests::container};
+use super::super::{GROUP_PAD, GROUP_PAD_TITLE, tests::container};
 use super::*;
 use c4_model::Direction;
 

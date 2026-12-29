@@ -324,3 +324,19 @@ fn group_titles_follow_the_page_on_dark_exports() {
     assert!(svg.contains(r##"fill="#d1d9e6">Outer</text>"##), "{svg}");
     assert!(svg.contains(r##"fill="#ffffff">Inner</text>"##));
 }
+
+#[test]
+fn a_stacked_frame_has_a_second_outline_and_one_heading() {
+    let svg = render(
+        "
+        specification { element box }
+        model { a = box }
+        views { view index { group 'Copies' { multiple true; border dotted; include a } } }
+    ",
+        &SvgOptions::default(),
+    );
+    let frame = svg.split_once("data-id=\"@group1\"").unwrap().1.split_once("</g>").unwrap().0;
+    assert_eq!(frame.matches("stroke-dasharray=\"1.5 4\"").count(), 2);
+    assert_eq!(frame.matches("fill-opacity").count(), 2);
+    assert_eq!(frame.matches("<text").count(), 1);
+}

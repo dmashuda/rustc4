@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use c4_model::{
-    Arrow, Direction, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Rank, Shape, Size, StepWord,
-    THEME_COLORS, Tree, TreeKind, Variant, Workspace, lexemes,
+    Arrow, Direction, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Rank, Shape, Size, Sizing,
+    StepWord, THEME_COLORS, Tree, TreeKind, Variant, Workspace, lexemes,
 };
 
 /// What a suggestion is, for an editor's icon beside it.
@@ -52,6 +52,7 @@ enum Block {
     Style,
     Views,
     ViewBody,
+    Group,
     DynamicBody,
     DeploymentViewBody,
     Rank,
@@ -70,6 +71,7 @@ const STYLE: &[&str] = &[
     "border",
     "opacity",
     "size",
+    "sizing",
     "textSize",
     "padding",
     "multiple",
@@ -117,18 +119,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
 
     // `shop.`: what is inside it.
     if let Some(dot) = last.filter(|l| l.kind == LexemeKind::Dot && !l.spaced) {
-        let path = dotted(statement, dot);
-        match path.as_slice() {
-            [] => {}
-            ["element" | "source" | "target"] => out.words(&["kind", "tag"], CompletionKind::Property),
-            ["metadata"] => {}
-            _ => {
-                // An instance is of an element of the model, wherever it
-                // is written.
-                let instance_of = statement.iter().any(|l| word(l) == Some("instanceOf"));
-                out.inside(if instance_of { TreeKind::Logical } else { of }, &path.join("."));
-            }
-        }
+        out.after_dot(statement, dot, of);
         return out.found;
     }
     // `a .async b`, `a -[async]-> b`: a relationship kind.
@@ -139,7 +130,10 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         return out.found;
     }
 
-    let in_view = matches!(block, Some(Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody));
+    let in_view = matches!(
+        block,
+        Some(Block::Group | Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody)
+    );
     let first = statement.first().and_then(|l| word(l));
     if let Some(values) = prev.and_then(values) {
         out.words(values, CompletionKind::Value);
@@ -156,6 +150,11 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         Some("of") => out.elements(&model.logical),
         Some("instanceOf") => out.elements(&model.logical),
         Some("extend") => out.elements(tree),
+        Some("global") if block == Some(Block::Group) => {
+            if !deployed {
+                out.words(&["predicate"], CompletionKind::Keyword);
+            }
+        }
         Some("global") if in_view => out.words(&["style", "predicate"], CompletionKind::Keyword),
         Some("style") if prev2 == Some("global") => out.globals(GlobalKind::Style),
         Some("predicate") if prev2 == Some("global") => out.globals(GlobalKind::Predicate),
@@ -186,7 +185,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         // `name = `: what kind it is.
         _ if statement.len() == 2 && last.is_some_and(|l| operator(l, "=")) => out.named(block),
         // A statement begins.
-        _ if statement.is_empty() => out.begins(block, tree),
+        _ if statement.is_empty() => out.begins(block, of),
         // `view index `, `shop.api `: what a view is of, what an element
         // does.
         Some(_) if first == Some("view") && statement.len() == 2 => {
@@ -250,6 +249,7 @@ fn values(word: &str) -> Option<&'static [&'static str]> {
         "head" | "tail" => Arrow::NAMES,
         "size" | "textSize" | "padding" | "iconSize" => Size::NAMES,
         "iconPosition" => IconPosition::NAMES,
+        "sizing" => Sizing::NAMES,
         "multiple" => &["true", "false"],
         "icon" => &["none"],
         "autoLayout" => Direction::NAMES,
@@ -340,8 +340,8 @@ fn block(parent: Option<Block>, words: &[&str], arrow: bool) -> Block {
         (Some(Block::Views), "deployment") => Block::DeploymentViewBody,
         (Some(Block::Views), "view") => Block::ViewBody,
         (Some(Block::ViewBody | Block::DeploymentViewBody), "rank") => Block::Rank,
-        (Some(inside @ (Block::ViewBody | Block::DeploymentViewBody)), "group") => inside,
-        (Some(Block::ViewBody | Block::DeploymentViewBody | Block::DynamicBody), _)
+        (Some(Block::Group | Block::ViewBody | Block::DeploymentViewBody), "group") => Block::Group,
+        (Some(Block::Group | Block::ViewBody | Block::DeploymentViewBody | Block::DynamicBody), _)
             if words.last() == Some(&"with") =>
         {
             Block::With
@@ -366,6 +366,21 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
+    fn after_dot(&mut self, statement: &[&Lexeme], dot: &Lexeme, of: TreeKind) {
+        let path = dotted(statement, dot);
+        match path.as_slice() {
+            [] => {}
+            ["element" | "source" | "target"] => self.words(&["kind", "tag"], CompletionKind::Property),
+            ["metadata"] => {}
+            _ => {
+                // An instance is of an element of the model, wherever it
+                // is written.
+                let instance_of = statement.iter().any(|l| word(l) == Some("instanceOf"));
+                self.inside(if instance_of { TreeKind::Logical } else { of }, &path.join("."));
+            }
+        }
+    }
+
     /// Inside a rank block, each comma starts another selector.
     fn rank(&mut self, text: &str, statement: &[&Lexeme], of: TreeKind) {
         if statement.is_empty() || statement.last().is_some_and(|l| is_punctuation(text, l, &[','])) {
@@ -395,7 +410,8 @@ impl Out<'_> {
     }
 
     /// What a statement in a block can begin with.
-    fn begins(&mut self, block: Option<Block>, tree: &Tree) {
+    fn begins(&mut self, block: Option<Block>, of: TreeKind) {
+        let tree = self.model.tree(of);
         match block {
             None => self
                 .words(&["specification", "model", "deployment", "views", "global"], CompletionKind::Keyword),
@@ -444,6 +460,16 @@ impl Out<'_> {
             }
             Some(Block::Style) => self.words(STYLE, CompletionKind::Property),
             Some(Block::Views) => self.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
+            Some(Block::Group) => {
+                self.words(
+                    &["title", "color", "border", "opacity", "multiple", "size", "padding", "textSize"],
+                    CompletionKind::Property,
+                );
+                self.words(&["include", "exclude", "group"], CompletionKind::Keyword);
+                if of == TreeKind::Logical {
+                    self.words(&["global"], CompletionKind::Keyword);
+                }
+            }
             Some(Block::ViewBody | Block::DeploymentViewBody) => {
                 self.words(
                     &["title", "description", "descriptionFile", "link", "order"],
@@ -468,11 +494,8 @@ impl Out<'_> {
                     &["title", "description", "notes", "technology", "notation"],
                     CompletionKind::Property,
                 );
-                self.words(
-                    &["navigateTo", "color", "shape", "border", "opacity", "icon"],
-                    CompletionKind::Property,
-                );
-                self.words(&["multiple", "line", "head", "tail"], CompletionKind::Property);
+                self.words(STYLE, CompletionKind::Property);
+                self.words(&["navigateTo", "line", "head", "tail"], CompletionKind::Property);
             }
             Some(Block::Global) => self.words(
                 &["style", "styleGroup", "predicate", "predicateGroup", "dynamicPredicateGroup"],

@@ -40,8 +40,8 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
     let title = Label {
         x: header.x,
         y: header.baseline,
-        text: text::fit(&node.title, header.room, GROUP_TITLE_SIZE, true),
-        size: GROUP_TITLE_SIZE,
+        text: text::fit(&node.title, header.room, header.font, true),
+        size: header.font,
         bold: true,
         color: theme::heading(&swatch.stroke).to_owned(),
         anchor: Anchor::Start,
@@ -78,11 +78,20 @@ pub(crate) fn node(
     depth: u32,
     colors: &BTreeMap<String, String>,
 ) -> Node {
+    let stack = match sized {
+        Measured::Group(header) => header.stack,
+        Measured::Box(s) => s.stack,
+    };
     let mut behind = Vec::new();
+    if stack > 0.0 {
+        behind.push(Point { x: round(rect.x + stack), y: round(rect.y + stack) });
+    }
     let swatch = theme::element(&node.style.color, colors);
     let (labels, icon, fill_opacity, stroke) = match sized {
         Measured::Group(header) => {
             let (labels, icon) = group_title(node, header.place(rect), &swatch);
+            rect.w -= header.stack;
+            rect.h -= header.stack;
             // A tint, so what is inside stays the subject.
             let tint = if node.style.opacity < 1.0 {
                 node.style.opacity
@@ -95,9 +104,6 @@ pub(crate) fn node(
         }
         Measured::Box(s) => {
             (rect.w, rect.h) = (s.w, s.h);
-            if s.stack > 0.0 {
-                behind.push(Point { x: round(rect.x + s.stack), y: round(rect.y + s.stack) });
-            }
             // Side icons and their text form two columns. Keep the whole
             // block centered, with a shared leading edge for its lines.
             let centre = rect.x + s.centre;

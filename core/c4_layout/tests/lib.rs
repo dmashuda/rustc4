@@ -1087,3 +1087,126 @@ fn third_distance_applies_to_sibling_view_groups() {
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[1].x - groups[0].x - groups[0].width, 95.0);
 }
+
+#[test]
+fn fixed_boxes_fit_the_contents_to_the_outline() {
+    for position in ["top", "bottom", "left", "right"] {
+        let d = drawn(&format!(
+            "
+            specification {{ element box {{ style {{ sizing fixed; shape browser }} }} }}
+            model {{
+                a = box 'A'
+                b = box 'A very long title that needs wrapping even when the font is small'
+                    'A description spanning several lines of text' 'Rust' {{
+                    icon 'data:image/svg+xml;base64,PHN2Zy8+'
+                    style {{ iconPosition {position}; iconSize xl; textSize xl; padding xl; multiple true }}
+                }}
+                c = box 'A very long title that needs wrapping' {{ style {{ sizing auto }} }}
+                d = box 'A' {{ style {{ size lg }} }}
+            }}
+            views {{ view index {{ include * }} }}"
+        ));
+        let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
+        let (a, b) = (node("a"), node("b"));
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        assert!(node("c").width > a.width && node("d").width > a.width);
+        assert_eq!(b.behind.len(), 1);
+        assert!(b.title.ends_with("small"));
+        // An oversized vertical icon leaves room for just the title.
+        let vertical = matches!(position, "top" | "bottom");
+        assert!(b.labels.iter().any(|l| l.role == TextRole::Title && l.text.ends_with('…')));
+        assert_eq!(b.labels.iter().any(|l| l.role == TextRole::Technology), !vertical);
+        assert!(!b.labels.iter().any(|l| l.role == TextRole::Description));
+        let icon = b.icon.as_ref().unwrap();
+        let top = b.y + shape::BROWSER_BAR;
+        assert!(icon.y >= top && icon.y + icon.height <= b.y + b.height);
+        assert!(icon.x >= b.x && icon.x + icon.width <= b.x + b.width);
+        for l in &b.labels {
+            assert!(l.size >= if l.role == TextRole::Title { 12.0 } else { 10.0 });
+            let width = text::width(&l.text, l.size, l.bold);
+            let left = if l.anchor == Anchor::Middle { l.x - width / 2.0 } else { l.x };
+            assert!(left >= b.x && left + width <= b.x + b.width);
+            assert!(l.y - l.size >= top && l.y < b.y + b.height);
+            assert!(
+                left >= icon.x + icon.width
+                    || left + width <= icon.x
+                    || l.y - l.size >= icon.y + icon.height
+                    || l.y + l.size * 0.25 <= icon.y,
+                "{position}: {l:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_text_stays_readable_and_uses_available_space() {
+    let d = drawn("
+        specification { element service { style { sizing fixed } } }
+        model {
+            worker = service 'Order fulfillment and verification worker for the whole warehouse'
+                'Handles paid orders, refunds, partial shipments and the rest of the backlog that accumulates overnight'
+                'Rust, Tokio, Postgres'
+            api = service 'API' { style { size xl } }
+            free = service 'Free' { style { size xl; sizing auto } }
+        }
+        views { view index { include * } }");
+    let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
+    let worker = node("worker");
+    assert_eq!((worker.width, worker.height), (150.0, 76.0));
+    assert!(worker.title.ends_with("warehouse"));
+    let labels = &worker.labels;
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[2].role, TextRole::Technology);
+    assert_eq!(labels[3].role, TextRole::Description);
+    assert!(labels[1].text.ends_with('…') && labels[3].text.ends_with('…'));
+    for l in labels {
+        assert!(l.size >= if l.role == TextRole::Title { 12.0 } else { 10.0 });
+        assert!(text::width(&l.text, l.size, l.bold) <= worker.width - 2.0 * measure::PAD_X);
+    }
+
+    let (fixed, auto) = (node("api"), node("free"));
+    assert_eq!((fixed.width, fixed.height), (auto.width, auto.height));
+    assert_eq!(fixed.labels[0].size, auto.labels[0].size);
+    assert_eq!(fixed.labels[0].size, 16.8);
+}
+
+#[test]
+fn nested_stacks_keep_their_padding_on_every_side_after_turning() {
+    for direction in ["TopBottom", "BottomTop", "LeftRight", "RightLeft"] {
+        let d = drawn(&format!(
+            "
+            specification {{ element box; deploymentNode vm }}
+            model {{ a = box; b = box; a -> b }}
+            deployment {{ vm host {{ instanceOf a; instanceOf b }} }}
+            views {{ deployment view index {{
+                group 'Outer' {{
+                    size lg; padding lg; multiple true; textSize xl
+                    group 'A long title that must still fit inside the smaller frame' {{
+                        padding xs; multiple true; textSize sm; include host.a
+                    }}
+                }}
+                include host.b
+                autoLayout {direction}
+            }} }}"
+        ));
+        let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
+        let (outer, inner, child) = (node("@group1"), node("@group2"), node("host.a"));
+        assert!(outer.labels[0].size > inner.labels[0].size);
+        assert_eq!(d.edges.len(), 1);
+        for (frame, member, pad) in [(outer, inner, 47.0), (inner, child, 12.0)] {
+            let back = frame.behind[0];
+            assert_eq!((back.x, back.y), (frame.x + STACK, frame.y + STACK));
+            let last = member.behind.last().copied().unwrap_or(Point { x: member.x, y: member.y });
+            assert!(member.x >= frame.x + pad, "{direction} {}", frame.id);
+            assert!(last.x + member.width <= frame.x + frame.width - pad + 0.01, "{direction} {}", frame.id);
+            assert!(
+                last.y + member.height <= frame.y + frame.height - pad + 0.01,
+                "{direction} {}",
+                frame.id
+            );
+            let title = &frame.labels[0];
+            assert!(title.y + title.size * 0.3 < member.y);
+            assert!(title.x + text::width(&title.text, title.size, true) <= frame.x + frame.width);
+        }
+    }
+}

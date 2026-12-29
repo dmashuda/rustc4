@@ -26,7 +26,7 @@ pub use model::{
     Diagnostic, Diff, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree,
     TreeKind, View, Workspace, compare_folder_names, named,
 };
-pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, THEME_COLORS};
+pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, Sizing, THEME_COLORS};
 pub use text::{Linked, Text};
 pub use view::{Branch, ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
