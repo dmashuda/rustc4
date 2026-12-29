@@ -27,8 +27,10 @@ fn the_same_view_twice_differs_in_nothing() {
     assert_eq!(compared.view.nodes.len(), 2);
     // A view only one of them has is not compared.
     let other = model(&format!("{SPEC} model {{ a = box }} views {{ view other {{ include * }} }}"));
-    assert!(model(&text).compare_view(&other, "index").is_none());
-    assert!(other.compare_view(&model(&text), "index").is_none());
+    assert!(model(&text).compare_view(&other, "other").is_none());
+    assert!(other.compare_view(&model(&text), "other").is_none());
+    // The generated landscape can be compared to an authored index.
+    assert!(model(&text).compare_view(&other, "index").is_some());
 }
 
 #[test]

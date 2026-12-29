@@ -50,17 +50,17 @@ dropped (Dropped) is gone: the view was removed."
 #[test]
 fn one_thing_and_whole_views_alone_are_said_plainly() {
     let one =
-        model("specification { element box } model { a = box 'App' } views { view same { include a } }");
+        model("specification { element box } model { a = box 'App' } views { view index { include a } }");
     let other =
-        model("specification { element box } model { a = box 'Apps' } views { view same { include a } }");
+        model("specification { element box } model { a = box 'Apps' } views { view index { include a } }");
     assert_eq!(
         changes(&one, &other),
-        "1 thing differs from what it was, in 1 view:\n- changed: a (Apps): title. In view same."
+        "1 thing differs from what it was, in 1 view:\n- changed: a (Apps): title. In view index."
     );
     // Nothing differs in any view both have: only that one is new.
     let more = model(
         "specification { element box } model { a = box 'App' }
-         views { view same { include a }; view again { title 'Again'; include a } }",
+         views { view index { include a }; view again { title 'Again'; include a } }",
     );
     assert_eq!(changes(&one, &more), "again (Again) is a new view.");
     assert_eq!(changes(&more, &one), "again (Again) is gone: the view was removed.");
@@ -74,8 +74,8 @@ fn a_thing_in_many_views_names_a_few_and_counts_the_rest() {
     };
     assert_eq!(
         changes(&views("App"), &views("Apps")),
-        "1 thing differs from what it was, in 9 views:
-- changed: a (Apps): title. In views v1, v2, v3, v4, v5, v6 and 3 more."
+        "1 thing differs from what it was, in 10 views:
+- changed: a (Apps): title. In views index, v1, v2, v3, v4, v5 and 4 more."
     );
     // The same thing differing another way in one view is another thing to say.
     let looks = model(
@@ -88,8 +88,8 @@ fn a_thing_in_many_views_names_a_few_and_counts_the_rest() {
     );
     assert_eq!(
         changes(&plain, &looks),
-        "2 things differ from what they were, in 2 views:
-- changed: a (Apps): title. In view v1.
+        "2 things differ from what they were, in 3 views:
+- changed: a (Apps): title. In views index, v1.
 - changed: a (Apps): title, look. In view v2."
     );
 }

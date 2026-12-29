@@ -112,9 +112,12 @@ impl Builder<'_> {
         let mut omitted = BTreeSet::new();
         for file in files {
             let mut views = Vec::new();
+            let mut positions = vec![0; file.views_blocks.len()];
             for def in &file.views {
+                let position = positions[def.block];
+                positions[def.block] += 1;
                 let folder = &file.views_blocks[def.block].folder;
-                if let Some(at) = self.view(def, folder) {
+                if let Some(at) = self.view(def, folder, position) {
                     if !def.has_body {
                         omitted.insert(self.model.views[at].id.clone());
                     }
@@ -141,44 +144,21 @@ impl Builder<'_> {
         self.model.views.retain(|view| !omitted.contains(&view.id));
     }
 
-    /// The views nobody wrote: a landscape if there is no view at all, and
-    /// one of each element that has something inside it and no view.
-    pub(super) fn generated_views(&mut self) {
-        if self.model.views.is_empty() && !self.model.elements.is_empty() {
-            self.model.views.push(View::of_everything("index".into(), "Landscape".into(), None));
-        }
-        // Anything with something inside it can be looked into, whether or not
-        // someone wrote a view of it: a model scraped together from a hundred
-        // repositories is explored by going in, one level at a time.
-        for i in 0..self.model.elements.len() {
-            let el = &self.model.elements[i];
-            if el.children.is_empty() || self.model.views.iter().any(|v| v.of == Some(i)) {
-                continue;
-            }
-            let mut id = el.fqn.replace('.', "_");
-            while self.model.view_def(&id).is_some() {
-                id.push('_');
-            }
-            let view = View::of_everything(id, el.title.clone(), Some(i));
-            self.model.generated_views.push(view);
-        }
-    }
-
     /// A view as it is written, but for its rules (see `view_rules`): its
     /// place among the views, unless it cannot be one of them. `folder` is
     /// that of the `views` block it is in.
-    fn view(&mut self, def: &ViewDef, folder: &str) -> Option<usize> {
+    fn view(&mut self, def: &ViewDef, folder: &str, position: usize) -> Option<usize> {
         let of = match &def.of {
             Some(reference) => Some(self.find(reference, Scope::ELEMENTS)?),
             None => None,
         };
-        let id = match (&def.id, of) {
-            (Some(id), _) => id.clone(),
-            // Only a diagram needs an inferred id.
-            (None, _) if !def.has_body => return None,
-            // An unnamed view is named after what it shows.
-            (None, Some(i)) => self.model.elements[i].fqn.replace('.', "_"),
-            (None, None) => "index".to_string(),
+        let id = match &def.id {
+            Some(id) => id.clone(),
+            None if !def.has_body => return None,
+            None => {
+                let scope = of.map_or("", |i| self.model.elements[i].fqn.as_str());
+                self.anonymous_id(def, position, scope)
+            }
         };
         if self.model.views.iter().any(|v| v.id == id) {
             self.error(def.span, format!("There is already a view '{id}'."));

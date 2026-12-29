@@ -219,7 +219,7 @@ views {
             "12:'ortho' routing is not supported yet; lines are drawn as curves.",
         ]
     );
-    assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 1));
+    assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 2));
 }
 
 #[test]
@@ -936,10 +936,11 @@ views {
     assert_eq!(
         views,
         [
+            ("index", folder(&[]), "Landscape view"),
             ("one", folder(&["Payments", "Cards"]), "Checkout"),
             ("two", folder(&["Payments", "Cards", "Refunds"]), "Partial and whole"),
-            // Named after what it is of, in its block's folder.
-            ("a", folder(&["Payments", "Cards"]), "A"),
+            // The anonymous view keeps its scope title and block folder.
+            ("view_19q15q4", folder(&["Payments", "Cards"]), "A"),
             ("three", folder(&["Read / Write"]), "Both"),
             // A title of nothing but slashes names nothing.
             ("four", folder(&[]), "four"),
@@ -949,8 +950,8 @@ views {
         ]
     );
     let paths: Vec<_> = ws.model.views.iter().map(View::path).collect();
-    assert_eq!(paths[1], "Payments / Cards / Refunds / Partial and whole");
-    assert_eq!(paths[3], r"Read \/ Write / Both");
+    assert_eq!(paths[2], "Payments / Cards / Refunds / Partial and whole");
+    assert_eq!(paths[4], r"Read \/ Write / Both");
 }
 
 #[test]
@@ -972,6 +973,7 @@ views {
     assert_eq!(
         views,
         [
+            (vec![], "Landscape view"),
             (vec!["Say 'hi' / bye".to_string()], "Area  2"),
             (vec!["Ops / live".to_string()], "Prod"),
             (vec!["No".to_string()], "slash here"),
@@ -1001,6 +1003,7 @@ views 'Elsewhere' {
     assert_eq!(
         paths,
         [
+            ("index", "Landscape view"),
             ("base", "Payments / Base"),
             ("child", "Payments / Base"),
             ("grandchild", "Payments / Base"),

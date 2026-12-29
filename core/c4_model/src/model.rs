@@ -137,8 +137,7 @@ pub struct View {
     pub links: Vec<(String, String)>,
     /// The element this is a view *of*, if any.
     pub of: Option<usize>,
-    /// Where it is written; `None` for a view nobody wrote (an element's
-    /// generated view, or the landscape of a model with no views).
+    /// Where it is written. Generated views have no origin.
     pub origin: Option<Origin>,
     /// What the `views` block it is in says of all its views.
     pub(crate) shared: Vec<Rule>,
@@ -237,8 +236,9 @@ pub struct Model {
     /// between them, then those the elements' relationships make between
     /// their instances.
     pub deployment: Tree,
+    /// Listed views, including the default landscape and any implicit views.
     pub views: Vec<View>,
-    /// A view of each element that has children and no written view of it.
+    /// A view of each element that has children and no listed view of it.
     /// Reached by going into the element, and by id; not listed.
     pub generated_views: Vec<View>,
     /// `specification { color name #hex }`
@@ -368,7 +368,7 @@ impl Model {
         self.globals.keys().filter(move |(k, _)| *k == kind).map(|(_, name)| name.as_str())
     }
 
-    /// How big it is: its elements, its relationships and its written
+    /// How big it is: its elements, its relationships and its listed
     /// views, each counted (`3 elements`, `1 view`).
     pub fn counts(&self) -> [String; 3] {
         [
@@ -378,8 +378,8 @@ impl Model {
         ]
     }
 
-    /// The written views of a tree that show what is called `fqn` in it,
-    /// in the order written. Each is computed to find out.
+    /// The listed views of a tree that show what is called `fqn` in it,
+    /// in listing order. Each is computed to find out.
     pub fn views_showing(&self, tree: TreeKind, fqn: &str) -> Vec<&View> {
         self.views
             .iter()
@@ -388,7 +388,7 @@ impl Model {
             .collect()
     }
 
-    /// Every view there is: the written ones, then the generated.
+    /// All listed views followed by the unlisted drill-downs.
     pub fn all_views(&self) -> impl Iterator<Item = &View> {
         self.views.iter().chain(&self.generated_views)
     }

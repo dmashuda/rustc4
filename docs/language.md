@@ -116,8 +116,8 @@ needs an explicit include to appear in a landscape view.
 Both `import { a, b } from 'payments'` and `import a, b from 'payments'`
 work. A missing project or root is an error, as is importing a name
 already used for another root. Each project needs a unique name.
-rustc4 reads the JSON fields `name` and `imageAliases`. It does not run
-JavaScript or TypeScript configurations.
+rustc4 reads the JSON fields `name`, `imageAliases` and `implicitViews`.
+It does not run JavaScript or TypeScript configurations.
 
 ### Image aliases
 
@@ -364,11 +364,28 @@ A view's description can be kept in a file:
 `descriptionFile ./views/index.md`. A view's links are shown under its
 title in the viewer, and by `rustc4 query`.
 
-An element that has children and no view of its own gets a
-[generated view](cli.md#generated-views), so that the viewer can always
-open it. Its id is the element's full name with `_` in place of `.`:
-`shop_api` for `shop.api`. A model with no views at all also gets an
-`index` view of its top-level elements.
+### Generated views
+
+Unless a diagram already has the id `index`, rustc4 lists a landscape
+first. It has the title `Landscape view` and the rule `include *`. This
+also applies when the only other views are dynamic or deployment views.
+Write `view index { ... }` to supply your own landscape.
+
+An anonymous view such as `view { include shop }` or
+`view of shop { include * }` gets a separate `view_…` id. LikeC4 derives
+it from the document URI, the view's position and the element it is of.
+rustc4 uses LikeC4's in-memory URIs, with `source.c4` for one file and
+paths relative to the files' common directory for multiple files. LikeC4
+tools using absolute file URIs can produce different ids. Give a view an
+explicit id to keep links and export filenames stable when moving files
+or reordering views.
+
+Set `"implicitViews": true` in the project's JSON configuration to list
+views in the `Auto` folder for local elements without their own views,
+including leaves. For example, `shop.api` gets `__shop_api` unless that
+id is already taken. By default this setting is off. Containers without
+a listed view still open in the viewer through an
+[unlisted view](cli.md#generated-views).
 
 ### Folders
 
@@ -491,6 +508,18 @@ expression, `kind`, `tag` and `metadata.<key>` test the relationship
 itself. Put `source.` or `target.` in front to test the element at that
 end: `source.kind is app`. A metadata list matches when any of its values
 does.
+
+As in LikeC4, `not` negates the rest of the condition within the current
+parentheses or to the end of the filter. Both `not A and B` and
+`not (A) and B` mean
+`not (A and B)`. Likewise, `not A or B` means `not (A or B)`.
+To negate only the first test, write `(not A) and B` or use `is not`.
+These two filters select the same elements.
+
+```
+include * where (not kind is app) and tag is #pii
+include * where kind is not app and tag is #pii
+```
 
 ### Overriding in one view
 

@@ -14,6 +14,7 @@ pub(super) struct Config {
     pub file: String,
     name: String,
     pub aliases: BTreeMap<String, String>,
+    pub implicit_views: bool,
 }
 
 impl Config {
@@ -40,7 +41,11 @@ impl Config {
                 aliases.insert(key.clone(), path.into());
             }
         }
-        Ok(Self { file: source.name.clone(), name: name.into(), aliases })
+        let implicit_views = match json.get("implicitViews") {
+            None => false,
+            Some(value) => value.as_bool().ok_or("Use true or false for implicitViews.")?,
+        };
+        Ok(Self { file: source.name.clone(), name: name.into(), aliases, implicit_views })
     }
 }
 
@@ -148,9 +153,10 @@ impl<'a> Projects<'a> {
     }
 
     fn declarations(&self, project: Option<usize>) -> (Builder<'_>, Vec<ast::File>) {
-        let mut b = Builder::new(self.sources, project.and_then(|i| self.configs.get(&i)));
+        let members = self.members.get(&project).map_or(&[][..], Vec::as_slice);
+        let mut b = Builder::new(self.sources, members, project.and_then(|i| self.configs.get(&i)));
         let mut files = Vec::new();
-        for &i in self.members.get(&project).into_iter().flatten() {
+        for &i in members {
             let (file, errors) = parser::parse(i, &self.sources[i].text);
             for e in errors {
                 b.report(e.span, e.severity, e.message);

@@ -334,16 +334,16 @@ fn a_selected_project_survives_bundling_with_its_imports_and_icons() {
     .unwrap();
     assert_eq!(
         rustc4(&["check", path, "--project", "shop"]),
-        (0, "ok: 2 elements, 1 relationship, 1 view\n".into(), String::new())
+        (0, "ok: 2 elements, 1 relationship, 2 views\n".into(), String::new())
     );
     assert_eq!(rustc4(&["check", path, "--project", "missing"]).0, 2);
     assert_eq!(
         rustc4(&["check", path]).1,
-        "lib: 2 elements, 0 relationships, 1 view\nshop: 2 elements, 1 relationship, 1 view\n"
+        "lib: 2 elements, 0 relationships, 2 views\nshop: 2 elements, 1 relationship, 2 views\n"
     );
     assert_eq!(rustc4(&["bundle", path, "--project", "shop", "-o", bundle]).0, 0);
-    assert!(rustc4(&["views", bundle]).1.starts_with("store\t"));
-    assert!(rustc4(&["views", bundle, "--project", "lib"]).1.starts_with("library\t"));
+    assert!(rustc4(&["views", bundle]).1.starts_with("index\tLandscape view\nstore\t"));
+    assert!(rustc4(&["views", bundle, "--project", "lib"]).1.starts_with("index\tLandscape view\nlibrary\t"));
     let sources = read_sources(&[bundle.into()]).unwrap();
     let ws = c4_model::load(&sources);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
@@ -390,11 +390,12 @@ fn multiple_projects_require_a_choice_before_publishing_or_querying() {
         assert!(!dir.join("shop/rustc4-baseline.json").exists());
     }
     assert_eq!(rustc4(&["export", "json", shop, pay, "--project", "payments", "-o", dest]).0, 0);
+    assert!(out.join("index.json").exists());
     assert!(out.join("payments.json").exists());
     assert!(!out.join("shop.json").exists());
     assert_eq!(rustc4(&["build", shop, pay, "--project", "payments", "-o", dest]).0, 0);
     assert!(out.join("views/payments.svg").exists());
-    assert!(rustc4(&["views", bundle.to_str().unwrap()]).1.starts_with("payments\t"));
+    assert!(rustc4(&["views", bundle.to_str().unwrap()]).1.starts_with("index\tLandscape view\npayments\t"));
 }
 
 #[test]
@@ -407,10 +408,10 @@ fn a_mixed_workspace_can_select_its_unconfigured_files() {
     let model = "specification { element box } model { a = box } views { view local { include * } }";
     std::fs::write(root.join("main.c4"), model).unwrap();
     // An empty project directory cannot hide the only model.
-    assert!(rustc4(&["views", path]).1.starts_with("local\t"));
+    assert!(rustc4(&["views", path]).1.starts_with("index\tLandscape view\nlocal\t"));
     std::fs::write(provider.join("lib.c4"), model.replace("local", "library")).unwrap();
     let (code, _, err) = rustc4(&["views", path]);
     assert_eq!(code, 2);
     assert!(err.contains("default, lib"));
-    assert!(rustc4(&["views", path, "--project", "default"]).1.starts_with("local\t"));
+    assert!(rustc4(&["views", path, "--project", "default"]).1.starts_with("index\tLandscape view\nlocal\t"));
 }

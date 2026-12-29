@@ -92,8 +92,13 @@ The first command writes seven files, `out/index.svg` to
 
 ### Generated views
 
-An element that has children but no view written for it gets a generated
-one. It is what [the viewer](#the-viewer) opens when you double-click the
+`views` and `export` include the default `index` landscape when no diagram
+has that id. They also include anonymous views under their generated ids
+and any views enabled by [`implicitViews`](language.md#generated-views).
+Use `--view` to limit the export to specific diagrams.
+
+An element that has children but no listed view of its own gets an
+unlisted view. It is what [the viewer](#the-viewer) opens when you double-click the
 element's box. `views` does not list it, and `export` writes it only when
 you ask for it with `--view`. Its id is the element's full name with `_`
 in place of each `.`: for an element `shop.api`, `--view shop_api`.

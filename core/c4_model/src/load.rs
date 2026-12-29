@@ -11,6 +11,7 @@ use crate::parser;
 
 mod extend;
 mod files;
+mod generated;
 mod look;
 mod projects;
 pub use projects::{CONFIG_FILES, Projects, is_config};
@@ -45,6 +46,7 @@ impl Scope {
 struct Builder<'a> {
     sources: &'a [Source],
     config: Option<&'a projects::Config>,
+    view_root: Option<usize>,
     model: Model,
     diagnostics: Vec<Diagnostic>,
     kinds: BTreeMap<String, KindSpec>,
@@ -68,10 +70,11 @@ pub fn load(sources: &[Source]) -> Workspace {
 }
 
 impl<'a> Builder<'a> {
-    fn new(sources: &'a [Source], config: Option<&'a projects::Config>) -> Self {
+    fn new(sources: &'a [Source], members: &[usize], config: Option<&'a projects::Config>) -> Self {
         Self {
             sources,
             config,
+            view_root: generated::view_root(sources, members),
             model: Model::default(),
             diagnostics: Vec::new(),
             kinds: BTreeMap::new(),
@@ -88,7 +91,9 @@ impl<'a> Builder<'a> {
         self.trees(files);
         self.globals(files);
         self.views(files);
-        self.generated_views();
+        if !files.is_empty() {
+            self.generated_views();
+        }
         self.check_goes_to();
         self.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
         // A name checked once for each view that uses it is noted once.

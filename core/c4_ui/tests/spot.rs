@@ -62,7 +62,7 @@ fn a_tap_names_a_place_to_comment() {
         said("flow/edge.api->app#2", "API → App · A flow", "The step api->app#2 in view flow.")
     );
     // With no view showing there is nowhere to comment.
-    assert!(C4Ui::new(sources("model {}"), false).spot("canvas").is_none());
+    assert!(C4Ui::new(Vec::new(), false).spot("canvas").is_none());
 }
 
 #[test]

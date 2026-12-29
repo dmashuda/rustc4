@@ -1315,7 +1315,9 @@ impl Parser {
 
     fn cond_not(&mut self) -> Res<Condition> {
         if self.eat_word("not") {
-            return Ok(Condition::Not(Box::new(self.cond_not()?)));
+            // LikeC4 negates the remaining expression up to the enclosing
+            // parenthesis. Only parentheses around the negation shorten it.
+            return Ok(Condition::Not(Box::new(self.cond_or()?)));
         }
         if self.eat(&Tok::LParen) {
             let inner = self.cond_or()?;

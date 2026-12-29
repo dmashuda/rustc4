@@ -227,7 +227,9 @@ fn editing_redraws_and_reports() {
 
     // Nothing left at all.
     let screen = ui.set_source(0, "");
-    assert!(screen.diagram.is_none() && screen.views.is_empty() && screen.exports.is_empty());
+    assert_eq!(screen.view, "index");
+    assert!(screen.diagram.unwrap().nodes.is_empty());
+    assert!(screen.exports.is_empty());
     assert!(screen.empty.starts_with("Nothing to draw yet."));
     assert_eq!(screen.selected, "");
     let screen = ui.set_source(0, "model {");

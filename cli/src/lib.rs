@@ -338,7 +338,7 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
         }
     }
     std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
-    // Every written view, or just those asked for (which may be
+    // Every listed view, or just those asked for (which may be
     // the generated view of an element nobody wrote one for).
     let ids: Vec<&str> =
         if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
