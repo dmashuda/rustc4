@@ -1,7 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # The language and the model: source text in, computed views out. No layout,
-# no drawing. Project configuration is plain JSON.
+# no drawing. The CLI and the wasm editor share the JSON config parser.
 rust_library(
     name = "c4_model",
     # tests/ holds each file's unit tests, compiled only into the test below.
