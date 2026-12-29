@@ -417,7 +417,7 @@ pub enum ViewRule {
     /// `rank same { a, b }`: which row the boxes named are put in.
     Rank {
         rank: Rank,
-        targets: Vec<Ref>,
+        targets: Vec<ElementExpr>,
     },
     /// `group 'Title' { color amber; include a, b; group { } }`: a frame
     /// drawn around what its rules include. `rules` holds includes,

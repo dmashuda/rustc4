@@ -54,6 +54,7 @@ enum Block {
     ViewBody,
     DynamicBody,
     DeploymentViewBody,
+    Rank,
     /// `include a with { }`
     With,
     Global,
@@ -161,6 +162,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         Some("dynamic" | "deployment") if block == Some(Block::Views) => {
             out.words(&["view"], CompletionKind::Keyword)
         }
+        _ if block == Some(Block::Rank) => out.rank(text, statement, of),
         // `where kind is ...`
         Some("kind") => out.words(&["is"], CompletionKind::Keyword),
         Some("is") | Some("not") if statement.iter().rev().take(3).any(|l| word(l) == Some("kind")) => {
@@ -178,9 +180,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
             out.elements(tree);
             out.words(&["element"], CompletionKind::Keyword);
         }
-        _ if last.is_some_and(|l| is_punctuation(text, l, &[','])) && (in_view || first == Some("rank")) => {
-            out.elements(tree)
-        }
+        _ if last.is_some_and(|l| is_punctuation(text, l, &[','])) && in_view => out.elements(tree),
         // `a -> `, in the model or as a step or in what a view includes.
         _ if last.is_some_and(|l| is_arrow(text, l)) => out.elements(tree),
         // `name = `: what kind it is.
@@ -339,6 +339,7 @@ fn block(parent: Option<Block>, words: &[&str], arrow: bool) -> Block {
         (Some(Block::Views), _) if words.contains(&"dynamic") => Block::DynamicBody,
         (Some(Block::Views), "deployment") => Block::DeploymentViewBody,
         (Some(Block::Views), "view") => Block::ViewBody,
+        (Some(Block::ViewBody | Block::DeploymentViewBody), "rank") => Block::Rank,
         (Some(inside @ (Block::ViewBody | Block::DeploymentViewBody)), "group") => inside,
         (Some(Block::ViewBody | Block::DeploymentViewBody | Block::DynamicBody), _)
             if words.last() == Some(&"with") =>
@@ -365,6 +366,22 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
+    /// Inside a rank block, each comma starts another selector.
+    fn rank(&mut self, text: &str, statement: &[&Lexeme], of: TreeKind) {
+        if statement.is_empty() || statement.last().is_some_and(|l| is_punctuation(text, l, &[','])) {
+            self.elements(self.model.tree(of));
+            if of == TreeKind::Logical {
+                self.words(&["element"], CompletionKind::Keyword);
+            }
+        } else if let [.., kind, op] = statement
+            && of == TreeKind::Logical
+            && word(kind) == Some("kind")
+            && matches!(written(text, op), "=" | "!=" | "!==")
+        {
+            self.kinds(of);
+        }
+    }
+
     /// After `name =`: what kind it is.
     fn named(&mut self, block: Option<Block>) {
         match block {
@@ -423,7 +440,7 @@ impl Out<'_> {
                     &["navigateTo", "link", "metadata", "style", "descriptionFile"],
                     CompletionKind::Property,
                 );
-                self.words(&["color", "line", "head", "tail"], CompletionKind::Property);
+                self.words(&["color", "line", "head", "tail", "multiple"], CompletionKind::Property);
             }
             Some(Block::Style) => self.words(STYLE, CompletionKind::Property),
             Some(Block::Views) => self.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
@@ -452,7 +469,7 @@ impl Out<'_> {
                 &["style", "styleGroup", "predicate", "predicateGroup", "dynamicPredicateGroup"],
                 CompletionKind::Keyword,
             ),
-            Some(Block::Other) => {}
+            Some(Block::Rank | Block::Other) => {}
         }
     }
 

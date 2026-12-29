@@ -1,0 +1,199 @@
+//! How the selected relationships of an element or deployment view
+//! become lines between the boxes it shows.
+
+use std::collections::BTreeMap;
+
+use super::{Computing, Connection, ViewEdge, said};
+use crate::model::Relation;
+use crate::style::Arrow;
+
+impl Computing<'_> {
+    /// Project selected relationships onto visible endpoints before merging
+    /// labels, styles and links. Stop at an explicitly excluded boundary.
+    pub(super) fn lifted(&self) -> Vec<ViewEdge> {
+        let tree = self.model;
+        let mut by_ends: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (r, selection) in self.selected.iter().enumerate() {
+            let Some(Connection { source, target }) = *selection else { continue };
+            if self.excluded[r]
+                || !self.visible[source]
+                || !self.visible[target]
+                || tree.is_ancestor_or_self(source, target)
+                || tree.is_ancestor(target, source)
+            {
+                continue;
+            }
+            by_ends.entry((source, target)).or_default().push(r);
+        }
+        if !self.deployment {
+            // An isolated child or a link between siblings does not replace
+            // the container's external links. Only a line across its border
+            // exposes detail, and declarations on the container itself stay.
+            let mut expanded = vec![false; self.visible.len()];
+            for &(a, b) in by_ends.keys() {
+                for (end, other) in [(a, b), (b, a)] {
+                    for p in self.boundaries(end, other) {
+                        expanded[p] = true;
+                    }
+                }
+            }
+            by_ends.retain(|&(a, b), relations| {
+                relations.retain(|&r| {
+                    let rel = &tree.relations[r];
+                    (!expanded[a] || a == rel.source) && (!expanded[b] || b == rel.target)
+                });
+                !relations.is_empty()
+            });
+            // A more specific connection replaces summaries in the same direction.
+            let lineage = |i| std::iter::once(i).chain(tree.ancestors(i));
+            for (a, b) in by_ends.keys().copied().collect::<Vec<_>>() {
+                for s in lineage(a) {
+                    for t in lineage(b) {
+                        if (s, t) != (a, b) {
+                            by_ends.remove(&(s, t));
+                        }
+                    }
+                }
+            }
+        }
+        self.lines(by_ends)
+    }
+
+    /// A matching `multiple false` vetoes expansion, even if another rule
+    /// or the relationship kind asks for a separate line.
+    fn separate(&self, rel: &Relation) -> bool {
+        let mut separate = rel.style.multiple;
+        for (filter, cond, with) in &self.restyled {
+            if let Some(multiple) = with.look.multiple
+                && self.filter_takes(filter, cond.as_ref(), rel)
+            {
+                if !multiple {
+                    return false;
+                }
+                separate = true;
+            }
+        }
+        separate
+    }
+
+    fn lines(&self, by_ends: BTreeMap<(usize, usize), Vec<usize>>) -> Vec<ViewEdge> {
+        let mut links: Vec<ViewEdge> = Vec::with_capacity(by_ends.len());
+        let mut forward = BTreeMap::<_, usize>::new();
+        for ((a, b), mut relations) in by_ends {
+            let source = &self.model.elements[a].fqn;
+            let target = &self.model.elements[b].fqn;
+            let line = |id, relations| {
+                let mut edge = ViewEdge {
+                    id,
+                    source: source.clone(),
+                    target: target.clone(),
+                    relations,
+                    ..ViewEdge::default()
+                };
+                self.draw(&mut edge);
+                edge
+            };
+            let id = format!("{source}->{target}");
+            // Split after projection and exclusions. Only declarations that
+            // stay together share a caption or a reciprocal deployment arrow.
+            if relations.len() > 1 {
+                let mut number = 0;
+                relations.retain(|&r| {
+                    number += 1;
+                    if self.separate(&self.model.relations[r]) {
+                        links.push(line(format!("{id}#{number}"), vec![r]));
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if relations.is_empty() {
+                    continue;
+                }
+            }
+            let edge = line(id, relations);
+            // Share a deployment arrow only if selecting it can show the
+            // same caption and description in both directions.
+            if self.deployment {
+                if let Some(&i) = forward.get(&(b, a))
+                    && links[i].label == edge.label
+                    && links[i].description == edge.description
+                {
+                    let other = &mut links[i];
+                    let forward = other.clone();
+                    if other.style.tail == Arrow::None {
+                        other.style.tail = other.style.head;
+                    }
+                    other.relations.extend(&edge.relations);
+                    other.reciprocal = Some(Box::new([forward, edge]));
+                    other.relations.sort_unstable();
+                    continue;
+                }
+                if a < b {
+                    forward.insert((a, b), links.len());
+                }
+            }
+            links.push(edge);
+        }
+        // Keep the order of the first declaration behind each arrow.
+        links.sort_unstable_by_key(|e| e.relations[0]);
+        links
+    }
+
+    /// What a line says and how it looks, from the relationships it draws
+    /// and then from what the view says of it.
+    fn draw(&self, edge: &mut ViewEdge) {
+        let tree = self.model;
+        let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
+        // Drawn like the relationship written between exactly these two,
+        // if there is one; otherwise like the first.
+        let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
+        let lead =
+            rels.iter().find(|r| Some(r.source) == source && Some(r.target) == target).unwrap_or(&rels[0]);
+        let mut style = lead.style.clone();
+        edge.notation = lead.notation.clone();
+        // Where the one drawn goes, or else the first that goes anywhere.
+        edge.navigate_to = std::iter::once(lead)
+            .chain(&rels)
+            .filter_map(|r| r.navigate_to.as_ref())
+            .find(|id| self.goes(id))
+            .cloned();
+        let mut titles: Vec<&str> = rels.iter().map(|r| r.title.as_str()).filter(|t| !t.is_empty()).collect();
+        titles.dedup();
+        let unique = titles.iter().all(|t| *t == titles[0]);
+        edge.label = match titles.len() {
+            0 => String::new(),
+            _ if unique => titles[0].to_string(),
+            // Several different things go on between these two: say so,
+            // and leave the list to whoever asks for the details.
+            _ => "[...]".to_string(),
+        };
+        if rels.len() == 1 || rels.iter().all(|r| r.technology == rels[0].technology) {
+            edge.technology = rels[0].technology.clone();
+        }
+        // A merged line can show a description if all those given agree.
+        let mut descriptions = rels.iter().map(|r| &r.description).filter(|text| !text.is_empty());
+        if let Some(first) = descriptions.next()
+            && descriptions.all(|text| text == first)
+        {
+            edge.description = first.clone();
+        }
+        // Then what the view says of this line: `include a -> b with { }`.
+        for (filter, cond, with) in &self.restyled {
+            if !rels.iter().any(|rel| self.filter_takes(filter, cond.as_ref(), rel)) {
+                continue;
+            }
+            with.look.apply(&mut style);
+            said(&with.title, &mut edge.label);
+            said(&with.technology, &mut edge.technology);
+            if let Some(description) = &with.description {
+                edge.description.clone_from(description);
+            }
+            said(&with.notation, &mut edge.notation);
+            if let Some(to) = with.navigate_to.as_ref().filter(|id| self.goes(id)) {
+                edge.navigate_to = Some(to.clone());
+            }
+        }
+        edge.style = style;
+    }
+}
