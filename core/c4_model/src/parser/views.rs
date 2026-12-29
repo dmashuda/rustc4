@@ -15,13 +15,25 @@ impl Parser {
         }
         // Where this block's folder comes among the others.
         if self.is_word("order") && matches!(self.peek_at(1), Tok::Num(_)) {
-            self.warn_here("'order' is not supported yet; views are listed in the order they are written.");
+            self.warn_here("Put 'order' inside each view to set its position in the folder.");
             self.next();
             self.next();
             return Ok(());
         }
         let view = self.view_def(self.out.views_blocks.len() - 1)?;
         self.out.views.push(view);
+        Ok(())
+    }
+
+    pub(super) fn view_order(&mut self, view: &mut ViewDef) -> Res<()> {
+        let at = self.span();
+        let Tok::Num(text) = self.peek() else { return self.unexpected("a non-negative integer") };
+        // LikeC4 reads the first order and uses JavaScript safe integers.
+        let Ok(n @ 0..=9_007_199_254_740_991) = text.parse::<u64>() else {
+            return self.fail(at, "View order must be an integer from 0 to 9007199254740991.");
+        };
+        self.next();
+        view.order.get_or_insert(n);
         Ok(())
     }
 

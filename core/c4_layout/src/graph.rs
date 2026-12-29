@@ -259,6 +259,7 @@ struct Graph {
     caption_pad: f64,
     spread: bool,
     node_sep: f64,
+    compound_sep: Option<f64>,
     /// For each node, the one it shares a row with because a `rank` says
     /// so: all of a set name the same node. Itself, for most.
     set: Vec<usize>,
@@ -1170,7 +1171,15 @@ impl Graph {
         for row in &self.ranks {
             for pair in row.windows(2) {
                 let (a, b) = (&self.nodes[pair[0]], &self.nodes[pair[1]]);
-                let gap = if a.cluster == b.cluster { (sep(a.kind) + sep(b.kind)) / 2.0 } else { GROUP_SEP };
+                let gap = if a.cluster == b.cluster {
+                    (sep(a.kind) + sep(b.kind)) / 2.0
+                } else if let Some(gap) = self.compound_sep
+                    && self.common(a.cluster, b.cluster) == ROOT
+                {
+                    gap
+                } else {
+                    GROUP_SEP
+                };
                 cons.push(self.separate(pair[0], pair[1], gap));
             }
         }

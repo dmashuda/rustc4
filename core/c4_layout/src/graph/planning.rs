@@ -151,7 +151,8 @@ pub(crate) fn plan(
 ) -> Diagram {
     let draw = |draft: &Draft<'_>| render(draft.output(), view.direction.is_horizontal());
     // Pairwise conflict tests are deliberately limited to small graphs.
-    let ranked = Ranked::new(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks);
+    let mut ranked = Ranked::new(nodes, edges, view.direction, view.rank_gap, view.node_gap, ranks);
+    ranked.graph.compound_sep = view.compound_gap;
     let links = edges.len();
     if links > quality::MAX_EDGES {
         return draw(&ranked.flow(Ports::Direct));

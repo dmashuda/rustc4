@@ -637,7 +637,6 @@ views {
             "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
             "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
-            "18:'order' is not supported yet; views are listed in the order they are written.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
         ]
     );

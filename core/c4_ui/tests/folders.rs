@@ -113,7 +113,7 @@ fn a_closed_folder_says_a_view_in_it_differs() {
 #[test]
 fn names_are_in_natural_order() {
     let mut names = ["b", "Area 10", "area 9", "A", "x007", "x7a", "x08"];
-    names.sort_by(|a, b| natural(a, b));
+    names.sort_by(|a, b| compare_folder_names(a, b));
     assert_eq!(names, ["A", "area 9", "Area 10", "b", "x007", "x7a", "x08"]);
 }
 
@@ -219,4 +219,21 @@ fn a_title_typed_a_letter_at_a_time_leaves_the_folders_it_passes_as_they_were() 
     // was opened by hand, and stays open though the view passed through.
     assert_eq!(list(&screen), ["- Ops", "  ops", "+ Pay", "Mine"]);
     assert_eq!(ui.open.iter().map(String::as_str).collect::<Vec<_>>(), ["Ops"]);
+}
+
+#[test]
+fn order_sorts_each_folder_without_changing_the_open_view() {
+    let mut ui = ui("specification { element box } model { a = box }
+        views 'Team' {
+            view last { include * }
+            view second { order 5 include * }
+        }
+        views {
+            view first { title 'Team / First' order 0 include * }
+            view index { title 'Home' include * }
+            view intro { order 1 include * }
+        }");
+    let screen = ui.tap("folder.Team");
+    assert_eq!(screen.view, "index");
+    assert_eq!(list(&screen), ["- Team", "  First", "  second", "  last", "intro", "Home"]);
 }

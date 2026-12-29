@@ -445,14 +445,20 @@ impl Out<'_> {
             Some(Block::Style) => self.words(STYLE, CompletionKind::Property),
             Some(Block::Views) => self.words(&["view", "dynamic", "deployment"], CompletionKind::Keyword),
             Some(Block::ViewBody | Block::DeploymentViewBody) => {
-                self.words(&["title", "description", "descriptionFile", "link"], CompletionKind::Property);
+                self.words(
+                    &["title", "description", "descriptionFile", "link", "order"],
+                    CompletionKind::Property,
+                );
                 self.words(
                     &["include", "exclude", "style", "autoLayout", "group", "rank", "global"],
                     CompletionKind::Keyword,
                 );
             }
             Some(Block::DynamicBody) => {
-                self.words(&["title", "description", "descriptionFile", "link"], CompletionKind::Property);
+                self.words(
+                    &["title", "description", "descriptionFile", "link", "order"],
+                    CompletionKind::Property,
+                );
                 self.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);
                 self.words(StepWord::NAMES, CompletionKind::Keyword);
                 self.elements(tree);

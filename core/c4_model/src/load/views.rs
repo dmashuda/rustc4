@@ -190,6 +190,7 @@ impl Builder<'_> {
         self.model.views.push(View {
             id,
             title,
+            order: def.order,
             folder,
             description: tidy_text(description.as_ref()),
             links: links(&def.links).collect(),
@@ -464,9 +465,12 @@ impl Builder<'_> {
                 }
                 Rule::Style { targets, style }
             }
-            ViewRule::AutoLayout { direction, rank_gap, node_gap } => {
-                Rule::AutoLayout { direction: *direction, rank_gap: *rank_gap, node_gap: *node_gap }
-            }
+            ViewRule::AutoLayout { direction, rank_gap, node_gap, compound_gap } => Rule::AutoLayout {
+                direction: *direction,
+                rank_gap: *rank_gap,
+                node_gap: *node_gap,
+                compound_gap: *compound_gap,
+            },
             ViewRule::Group { title, style, rules } => {
                 if let Some((.., span)) =
                     style.0.iter().find(|(key, value, _)| key == "multiple" && value == "true")

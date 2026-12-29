@@ -1,12 +1,11 @@
 //! The list of views, in folders as LikeC4 has them: those of a
 //! `views "Payments" { }` block, and those a title names, `Cards / Refunds`.
 //! In each folder its folders come first, in the order of their names, then
-//! its views, in the order they are written.
+//! its views in navigation order.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use c4_model::{View, plural};
+use c4_model::{View, compare_folder_names, plural};
 use serde::Serialize;
 
 use crate::{C4Ui, Item};
@@ -35,43 +34,6 @@ fn folder_ids(folder: &[String]) -> Vec<String> {
     (1..=folder.len()).map(|n| folder_id(&folder[..n])).collect()
 }
 
-/// `Area 2` before `Area 10`: a run of digits by the number it is, the rest
-/// letter by letter, whatever their case.
-fn natural(a: &str, b: &str) -> Ordering {
-    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        let order = match (a.peek(), b.peek()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
-                let (n, m) = (number(&mut a), number(&mut b));
-                n.len().cmp(&m.len()).then(n.cmp(&m))
-            }
-            (Some(x), Some(y)) => {
-                let order = x.to_lowercase().cmp(y.to_lowercase());
-                a.next();
-                b.next();
-                order
-            }
-        };
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-}
-
-/// The digits from here on, without the zeros they start with.
-fn number(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
-    let mut digits = String::new();
-    while let Some(c) = chars.next_if(char::is_ascii_digit) {
-        if !(digits.is_empty() && c == '0') {
-            digits.push(c);
-        }
-    }
-    digits
-}
-
 impl C4Ui {
     /// What the list holds at the top: its folders, then the views in none.
     pub(crate) fn listed(&self) -> (Vec<Folder>, Vec<Item>) {
@@ -83,8 +45,7 @@ impl C4Ui {
     /// is looked at once, however many folders there are.
     fn level(&self, views: &[&View], depth: usize) -> (Vec<Folder>, Vec<Item>) {
         let mut here = Vec::new();
-        // The folders this deep, by name, each with its views in the order
-        // they are written.
+        // The folders this deep, by name, each with its views in navigation order.
         let mut folders: BTreeMap<&str, Vec<&View>> = BTreeMap::new();
         for &view in views {
             match view.folder.get(depth) {
@@ -93,7 +54,7 @@ impl C4Ui {
             }
         }
         let mut folders: Vec<(&str, Vec<&View>)> = folders.into_iter().collect();
-        folders.sort_by(|(a, _), (b, _)| natural(a, b).then_with(|| a.cmp(b)));
+        folders.sort_by(|(a, _), (b, _)| compare_folder_names(a, b).then_with(|| a.cmp(b)));
         let folders = folders.iter().map(|(_, inside)| self.folder(inside, depth)).collect();
         (folders, here)
     }
