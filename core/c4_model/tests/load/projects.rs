@@ -109,3 +109,21 @@ fn invalid_project_definitions_are_reported_at_the_config() {
         assert_eq!(ws.model.elements.len(), 1);
     }
 }
+
+#[test]
+fn imported_icon_and_fill_keep_the_providers_color() {
+    let mut sources = shop(
+        "import { pay } from 'lib'
+        specification { color brand #abcdef }
+        views { view index { include pay.** } }",
+    );
+    sources[3].text = sources[3].text.replace(
+        "element service { style { color green } }",
+        "color brand #12345680 element service { style { color brand; iconColor brand } }",
+    );
+    let ws = load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let api = ws.model.element("@lib.pay.api").unwrap();
+    assert_eq!(api.style.color, "#12345680");
+    assert_eq!(api.style.icon_color.as_deref(), Some("#12345680"));
+}

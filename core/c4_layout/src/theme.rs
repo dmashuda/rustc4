@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 pub struct Swatch {
     pub fill: String,
     pub stroke: String,
+    /// Apply to the complete shape, so overlapping parts share one alpha.
+    pub opacity: f64,
     /// Text on the fill: a title, and smaller print.
     pub text: String,
     pub text_soft: String,
@@ -34,9 +36,47 @@ pub fn label_gray(background: Option<&str>) -> &'static str {
 /// Black and white have equal contrast at sqrt(1.05 * 0.05) - 0.05.
 const INK_THRESHOLD: f64 = 0.179;
 
-/// Use the higher-contrast of black and white on a solid caption.
+/// A transparent export is displayed on a light page by default.
+fn page(background: Option<&str>) -> (u8, u8, u8) {
+    match background {
+        Some(bg) if bg.eq_ignore_ascii_case("black") => (0, 0, 0),
+        _ => background.and_then(c4_model::parse_hex).unwrap_or((255, 255, 255)),
+    }
+}
+
+fn surface(fill: &str, opacity: f64, background: Option<&str>) -> f64 {
+    let Some((r, g, b, a)) = c4_model::parse_rgba(fill) else { return 0.0 };
+    luminance(mix(page(background), (r, g, b), opacity * f64::from(a) / 255.0))
+}
+
+fn contrast(a: f64, b: f64) -> f64 {
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Keep the group's heading color when it reads clearly against the tint.
+pub fn group_ink<'a>(preferred: &'a str, fill: &str, opacity: f64, background: Option<&str>) -> &'a str {
+    let light = surface(fill, opacity, background);
+    if c4_model::parse_hex(preferred).is_some_and(|rgb| contrast(luminance(rgb), light) >= 4.5) {
+        preferred
+    } else if light > INK_THRESHOLD {
+        "#000"
+    } else {
+        "#fff"
+    }
+}
+
+/// Contrast for captions and boxes when the export specifies a background.
+pub fn ink_on(fill: &str, opacity: f64, background: Option<&str>) -> &'static str {
+    if surface(fill, opacity, background) > INK_THRESHOLD { "#000" } else { "#fff" }
+}
+
+/// Whether a caption's ink depends on the export background.
+pub fn translucent(fill: &str) -> bool {
+    c4_model::parse_rgba(fill).is_some_and(|(_, _, _, a)| a < 255)
+}
+
 pub fn caption_ink(fill: &str) -> &'static str {
-    if c4_model::parse_hex(fill).is_some_and(|rgb| luminance(rgb) > INK_THRESHOLD) { "#000" } else { "#fff" }
+    ink_on(fill, 1.0, None)
 }
 
 /// A header sits on a pale tint. Very light borders need darker type.
@@ -44,9 +84,9 @@ pub(crate) fn heading(stroke: &str) -> &str {
     if c4_model::parse_hex(stroke).is_some_and(|rgb| luminance(rgb) > 0.14) { LABEL_GRAY } else { stroke }
 }
 
-pub(crate) fn rgb(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8) {
+pub(crate) fn rgba(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8, u8) {
     const PRIMARY: (u8, u8, u8) = (0x24, 0x5d, 0xb5);
-    match name {
+    let (r, g, b) = match name {
         "secondary" | "sky" => (0x03, 0x65, 0x96),
         "muted" | "slate" => (0x50, 0x62, 0x7a),
         "indigo" => (0x51, 0x47, 0xb5),
@@ -55,29 +95,44 @@ pub(crate) fn rgb(name: &str, custom: &BTreeMap<String, String>) -> (u8, u8, u8)
         "amber" => (0x93, 0x49, 0x1e),
         "gray" => (0x60, 0x62, 0x66),
         "primary" | "blue" => PRIMARY,
-        other => c4_model::parse_hex(custom.get(other).map_or(other, String::as_str)).unwrap_or(PRIMARY),
-    }
+        other => {
+            if let Some(color) = c4_model::parse_rgba(custom.get(other).map_or(other, String::as_str)) {
+                return color;
+            }
+            PRIMARY
+        }
+    };
+    (r, g, b, 255)
+}
+
+/// A single CSS paint for tags, icons, group borders and captions.
+pub fn paint(name: &str, custom: &BTreeMap<String, String>) -> String {
+    let (r, g, b, a) = rgba(name, custom);
+    let rgb = hex((r, g, b));
+    if a == 255 { rgb } else { format!("{rgb}{a:02x}") }
 }
 
 pub fn element(name: &str, custom: &BTreeMap<String, String>) -> Swatch {
-    from_rgb(rgb(name, custom))
+    let (r, g, b, a) = rgba(name, custom);
+    swatch((r, g, b), f64::from(a) / 255.0)
 }
 
-/// Neutral captions are darker than their strokes. Colored relationships
-/// use the same solid color for both.
-fn relationship(name: &str, custom: &BTreeMap<String, String>, neutral: &str) -> String {
+/// LikeC4 keeps the line and arrowheads solid even when its caption is translucent.
+pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
     match name {
-        "gray" | "muted" | "slate" => neutral.to_owned(),
-        _ => hex(rgb(name, custom)),
+        "gray" | "muted" | "slate" => LINE_GRAY.to_owned(),
+        _ => {
+            let (r, g, b, _) = rgba(name, custom);
+            hex((r, g, b))
+        }
     }
 }
 
-pub fn line(name: &str, custom: &BTreeMap<String, String>) -> String {
-    relationship(name, custom, LINE_GRAY)
-}
-
 pub fn caption_fill(name: &str, custom: &BTreeMap<String, String>) -> String {
-    relationship(name, custom, LABEL_GRAY)
+    match name {
+        "gray" | "muted" | "slate" => LABEL_GRAY.to_owned(),
+        _ => paint(name, custom),
+    }
 }
 
 /// The color that says how something differs from what it was. Each reads
@@ -109,18 +164,19 @@ fn luminance(rgb: (u8, u8, u8)) -> f64 {
 
 /// A swatch around a color someone picked: a darker border, and text in
 /// whichever of light and dark stands out against it.
-fn from_rgb(rgb: (u8, u8, u8)) -> Swatch {
-    let background = luminance(rgb);
+fn swatch(rgb: (u8, u8, u8), opacity: f64) -> Swatch {
+    let visible = mix(page(None), rgb, opacity);
+    let background = luminance(visible);
     let ink = if background > INK_THRESHOLD { (0, 0, 0) } else { (255, 255, 255) };
     // Subdue metadata only when small print still has 4.5:1 contrast.
-    let soft = mix(rgb, ink, 0.85);
+    let soft = mix(visible, ink, 0.85);
     let foreground = luminance(soft);
-    let contrast = (foreground.max(background) + 0.05) / (foreground.min(background) + 0.05);
     Swatch {
         fill: hex(rgb),
+        opacity,
         stroke: hex(mix(rgb, (0, 0, 0), 0.25)),
         text: hex(ink),
-        text_soft: hex(if contrast >= 4.5 { soft } else { ink }),
+        text_soft: hex(if contrast(foreground, background) >= 4.5 { soft } else { ink }),
     }
 }
 

@@ -242,6 +242,11 @@ impl Builder<'_> {
         if let Some(hex) = provider.colors.get(&element.style.color) {
             element.style.color.clone_from(hex);
         }
+        if let Some(color) = &mut element.style.icon_color
+            && let Some(hex) = provider.colors.get(color)
+        {
+            color.clone_from(hex);
+        }
         let children = std::mem::take(&mut element.children);
         let tree = &mut self.model.logical;
         let i = tree.elements.len();

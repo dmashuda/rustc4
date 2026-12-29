@@ -211,7 +211,6 @@ views {
             "1:No local SVG for 'tech:rust'. Supply './icons/tech/rust.svg' beside this source.",
             "2:'likec4lib' blocks are not supported yet; this one is ignored.",
             "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
-            "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
             "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
@@ -1205,4 +1204,58 @@ fn url_templates_keep_their_braces_and_leave_the_block_closer() {
     assert!(svc.style.icon.is_some());
     assert_eq!(ws.model.element("other").unwrap().links[0].0, "/users/{id}/orders/{orderId}");
     assert_eq!(ws.model.compute_view("index").unwrap().edges.len(), 1);
+}
+
+#[test]
+fn alpha_is_normalized_for_named_colors_and_tags() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification {
+          color brand rgba(18,52,86,0.5)
+          color same #12345680
+          color solid #FEDCBAFF
+          color clear rgba(0,0,0,0)
+          tag mixed { color rgba(18,52,86,50%) }
+          tag mixed { color #12345680 }
+          color bad rgba(0,0,0,1.2)
+          tag over { color rgba(0,0,0,101%) }
+        }"
+        .into(),
+    }]);
+    assert_eq!(ws.model.colors["brand"], "#12345680");
+    assert_eq!(ws.model.colors["brand"], ws.model.colors["same"]);
+    assert_eq!(ws.model.colors["solid"], "#fedcba");
+    assert_eq!(ws.model.colors["clear"], "#00000000");
+    assert_eq!(ws.model.tag_colors["mixed"], "#12345680");
+    assert_eq!(ws.diagnostics.len(), 2);
+    assert!(ws.diagnostics.iter().all(|d| d.message.contains("alpha from 0 to 1")));
+    assert!(!ws.model.colors.contains_key("bad"));
+    assert!(!ws.model.tag_colors.contains_key("over"));
+}
+
+#[test]
+fn icon_color_follows_kind_element_and_view_overrides() {
+    let ws = load(&[Source {
+        name: "m.c4".into(),
+        text: "specification { color ink #12345680 element service { style { iconColor ink } } }
+        model { a = service b = service { style { iconColor green } } }
+        views {
+          view index { include * }
+          view override { include a with { iconColor red }; include b; style b { iconColor missing } }
+        }"
+        .into(),
+    }]);
+    assert_eq!(ws.diagnostics.len(), 1, "{:?}", ws.diagnostics);
+    assert!(ws.diagnostics[0].message.contains("Unknown color 'missing'"));
+    let colors = |id| {
+        ws.model
+            .compute_view(id)
+            .unwrap()
+            .nodes
+            .into_iter()
+            .map(|n| n.style.icon_color.unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colors("index"), ["ink", "green"]);
+    assert_eq!(colors("override"), ["red", "green"]);
 }

@@ -350,7 +350,28 @@ fn faces(out: &mut String, node: &Node) {
     shape(out, node, rect(node.x, node.y), false);
 }
 
-fn node(out: &mut String, node: &Node, gray: &str) {
+/// The viewer can change its page color without asking for another SVG.
+fn dark_ink(fill: &str, opacity: f64, background: Option<&str>) -> &'static str {
+    if background.is_none() && c4_layout::theme::ink_on(fill, opacity, Some("black")) == "#fff" {
+        r#" data-neutral="true""#
+    } else {
+        ""
+    }
+}
+
+/// Composite the complete silhouette once. Overlapping parts (for example
+/// the screen inside a browser) must not build up layers of the same tint.
+fn painted(out: &mut String, opacity: f64, draw: impl FnOnce(&mut String)) {
+    if opacity < 1.0 {
+        let _ = write!(out, r#"<g class="faces" opacity="{opacity}">"#);
+    }
+    draw(out);
+    if opacity < 1.0 {
+        out.push_str("</g>");
+    }
+}
+
+fn node(out: &mut String, node: &Node, gray: &str, background: Option<&str>) {
     let class = if node.group { "node group" } else { "node" };
     let _ = write!(out, r#"<g class="{class}" data-id="{}" data-kind="{}""#, esc(&node.id), esc(&node.kind));
     if let Some(view) = &node.navigate_to {
@@ -377,7 +398,7 @@ fn node(out: &mut String, node: &Node, gray: &str) {
                 r#"<path d="{edge} H{} q8 0 8 -8 Z" fill="{}" fill-opacity="{}"/><path d="{edge}" fill="none" stroke="{}" stroke-opacity="0.42" stroke-width="1.5"{}/>"#,
                 n(node.x + node.width - 8.0),
                 esc(&node.fill),
-                n(node.fill_opacity),
+                node.fill_opacity,
                 esc(&node.stroke),
                 dash(node.border),
             );
@@ -390,12 +411,12 @@ fn node(out: &mut String, node: &Node, gray: &str) {
             n(node.width),
             n(node.height),
             esc(&node.fill),
-            n(node.fill_opacity),
+            node.fill_opacity,
             esc(&node.stroke),
             dash(node.border),
         );
     } else {
-        faces(out, node);
+        painted(out, node.fill_opacity, |out| faces(out, node));
     }
     if let Some(icon) = &node.icon {
         let _ = write!(
@@ -408,10 +429,20 @@ fn node(out: &mut String, node: &Node, gray: &str) {
             n(icon.height),
         );
     }
+    let ink = (!node.group && node.fill_opacity < 1.0)
+        .then(|| c4_layout::theme::ink_on(&node.fill, node.fill_opacity, background));
+    let neutral =
+        if node.group || ink.is_some() { dark_ink(&node.fill, node.fill_opacity, background) } else { "" };
     for label in &node.labels {
-        // Group headings sit on a tint of the page, unlike solid boxes.
-        let fill = if node.group && gray != c4_layout::theme::LABEL_GRAY { gray } else { &label.color };
-        write_text(out, label, fill, "");
+        let fill = if node.group {
+            let preferred = if gray == c4_layout::theme::LABEL_GRAY { &label.color } else { gray };
+            c4_layout::theme::group_ink(preferred, &node.fill, node.fill_opacity, background)
+        } else if background.is_some() {
+            ink.unwrap_or(&label.color)
+        } else {
+            &label.color
+        };
+        write_text(out, label, fill, neutral);
     }
     if let Some(center) = node.navigation_center() {
         // A magnifying glass in the corner: there is a closer view. Under
@@ -419,7 +450,7 @@ fn node(out: &mut String, node: &Node, gray: &str) {
         // strokes.
         let (cx, cy) = (center.x, center.y);
         let side = Node::NAVIGATION_SIZE;
-        let color = if node.group { esc(&node.stroke) } else { "#fff".to_string() };
+        let color = if node.group { esc(&node.stroke) } else { ink.unwrap_or("#fff").to_string() };
         let _ = write!(
             out,
             r#"<g class="open" fill="none" stroke="{color}" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"><rect class="hit" x="{}" y="{}" width="{side}" height="{side}" fill="{color}" fill-opacity="0" stroke="none"/><circle cx="{}" cy="{}" r="4.5"/><path d="M{} {}l4 4"/></g>"#,
@@ -469,7 +500,7 @@ fn legend(out: &mut String, legend: &Legend, gray: &str) {
         out.push_str(r#"<g transform="scale(0.5)">"#);
         for node in &legend.nodes {
             let rect = [node.x, node.y, node.width, node.height];
-            shape(out, node, rect.map(|v| v * 2.0), false);
+            painted(out, node.fill_opacity, |out| shape(out, node, rect.map(|v| v * 2.0), false));
         }
         out.push_str("</g>");
     }
@@ -536,7 +567,7 @@ fn line(out: &mut String, edge: &Edge, hit: bool) {
     }
 }
 
-fn edge_caption(out: &mut String, item: &Edge) {
+fn edge_caption(out: &mut String, item: &Edge, background: Option<&str>) {
     if let (Some(fill), Some([left, top, right, bottom])) = (&item.caption_fill, item.label_bounds()) {
         let _ = write!(out, r#"<g class="edge-label" data-id="{}""#, esc(&item.id));
         marked(out, item.mark.as_ref());
@@ -550,8 +581,11 @@ fn edge_caption(out: &mut String, item: &Edge) {
             n(bottom - top + 3.0),
             esc(fill)
         );
+        let translucent = c4_layout::theme::translucent(fill);
+        let ink = translucent.then(|| c4_layout::theme::ink_on(fill, 1.0, background));
+        let neutral = if translucent { dark_ink(fill, 1.0, background) } else { "" };
         for label in &item.labels {
-            write_text(out, label, &label.color, "");
+            write_text(out, label, ink.unwrap_or(&label.color), neutral);
         }
         out.push_str("</g>");
     }
@@ -625,18 +659,18 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
     }
     // Groups at the back, then lines, then boxes, then the words on lines.
     for item in diagram.nodes.iter().filter(|x| x.group) {
-        node(&mut out, item, gray);
+        node(&mut out, item, gray, options.background.as_deref());
         outline(&mut out, item);
     }
     for item in &diagram.edges {
         edge(&mut out, item);
     }
     for item in diagram.nodes.iter().filter(|x| !x.group) {
-        node(&mut out, item, gray);
+        node(&mut out, item, gray, options.background.as_deref());
         outline(&mut out, item);
     }
     for item in &diagram.edges {
-        edge_caption(&mut out, item);
+        edge_caption(&mut out, item, options.background.as_deref());
     }
     if let Some(item) = &diagram.legend {
         legend(&mut out, item, gray);

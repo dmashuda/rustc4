@@ -45,7 +45,7 @@ fn a_patch_changes_only_what_it_says() {
         ..Default::default()
     };
     patch.apply(&mut style);
-    assert_eq!((style.shape, style.opacity, &style.icon), (Shape::Queue, 0.3, &None));
+    assert_eq!((style.shape, style.opacity, &style.icon), (Shape::Queue, Some(0.3), &None));
     assert_eq!((style.icon_size, style.notation.as_deref()), (Some(Size::Large), Some("Old")));
     // What it is silent about is as it was.
     assert_eq!((style.color.as_str(), style.border, style.size), ("green", Line::Solid, Size::Medium));

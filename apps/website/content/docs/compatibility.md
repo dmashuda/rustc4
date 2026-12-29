@@ -35,6 +35,6 @@ Keep the original model in version control as you make adjustments.
 
 - **A view you arranged by hand is laid out automatically.** Check crowded views. A layout saved in a `.likec4.snap` file is ignored without a warning.
 - **A box is missing its icon.** rustc4 does not include LikeC4's icon packs. For `tech:rust`, save an SVG you are allowed to use as `icons/tech/rust.svg` beside the file that names it. See [local icons](cli.md#icons-and-description-files).
-- **A color with transparency is drawn solid.** Check labels and contrast.
+- **An icon keeps its original colors.** `iconColor` tints SVG parts painted with `currentColor`. Fixed SVG colors and raster images stay unchanged.
 
 See the [full list of unsupported features](language.md#not-supported-yet).

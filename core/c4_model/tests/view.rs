@@ -640,12 +640,12 @@ views {
     assert_eq!(
         messages,
         [
-            "2:A see-through color ('rgba(0,0,0,50%)') is not supported yet; it is drawn solid.",
-            "3:A see-through color ('#00000080') is not supported yet; it is drawn solid.",
             "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
             "19:'ortho' routing is not supported yet; lines are drawn as curves.",
         ]
     );
+    assert_eq!(ws.model.colors["glass"], "#00000080");
+    assert_eq!(ws.model.colors["glass2"], ws.model.colors["glass"]);
     // And what could be drawn is: every step of every block, in order.
     assert_eq!(shows(&ws, "v"), "@group1 a b");
     let steps = ws.model.compute_view("d").unwrap();
@@ -1386,14 +1386,14 @@ fn a_group_is_a_frame_around_what_it_includes() {
     let ours = frame("@group1");
     assert_eq!(
         (ours.style.color.as_str(), ours.style.opacity, ours.style.border),
-        ("green", 0.3, crate::Line::Solid)
+        ("green", Some(0.3), crate::Line::Solid)
     );
     assert_eq!((ours.kind.as_str(), &ours.navigate_to, ours.notation.as_str()), ("group", &None, ""));
     // One that says nothing of its looks is a quiet dashed frame.
     let front = frame("@group2");
     assert_eq!(
         (front.style.color.as_str(), front.style.opacity, front.style.border),
-        ("gray", 1.0, crate::Line::Dashed)
+        ("gray", None, crate::Line::Dashed)
     );
     // The lines are between the elements, as ever.
     let lines: Vec<&str> = frames.edges.iter().map(|e| e.id.as_str()).collect();
@@ -1714,7 +1714,7 @@ views {
     let a = view.nodes.iter().find(|n| n.id == "a").unwrap();
     assert_eq!(
         (a.style.shape, a.style.opacity, a.style.multiple, a.style.color.as_str()),
-        (crate::Shape::Queue, 0.4, true, "red")
+        (crate::Shape::Queue, Some(0.4), true, "red")
     );
     assert_eq!(view.nodes.iter().find(|n| n.id == "b").unwrap().style.color, "red");
     assert_eq!((view.edges[0].style.head, view.edges[0].style.line), (Arrow::Crow, crate::Line::Dashed));

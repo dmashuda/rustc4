@@ -5,39 +5,37 @@ use crate::ast::{StyleProps, WithProps};
 use crate::lexer::Span;
 use crate::style::{
     Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, Sizing, THEME_COLORS, one_of,
-    parse_hex,
+    parse_rgba,
 };
 use crate::text::tidy_text;
 use crate::view::{ElementWith, RelationWith};
 
 use super::{Builder, tidy};
 
-/// A color as `#rrggbb`, and whether it is solid: from `#rgb`, `#rrggbb`,
-/// `#rrggbbaa`, `rgb(r,g,b)` or `rgba(r,g,b,a)` (as the parser leaves them).
-pub(super) fn parse_color(value: &str) -> Option<(String, bool)> {
-    if let Some(hex) = value.strip_prefix('#') {
-        if hex.len() == 8 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-            return Some((format!("#{}", &hex[..6]), hex[6..].eq_ignore_ascii_case("ff")));
+/// Store opaque colors as six digits so equivalent spellings compare equal.
+pub(super) fn parse_color(value: &str) -> Option<String> {
+    let (r, g, b, a) = if value.starts_with('#') {
+        parse_rgba(value)?
+    } else {
+        let inside = value.strip_prefix("rgba(").or(value.strip_prefix("rgb("))?.strip_suffix(')')?;
+        let mut parts = inside.split(',');
+        let mut rgb = [0u8; 3];
+        for channel in &mut rgb {
+            *channel = parts.next()?.parse::<f64>().ok().filter(|n| (0.0..=255.0).contains(n))?.round() as u8;
         }
-        return parse_hex(value).map(|(r, g, b)| (format!("#{r:02x}{g:02x}{b:02x}"), true));
-    }
-    let inside = value.strip_prefix("rgba(").or(value.strip_prefix("rgb("))?.strip_suffix(')')?;
-    let parts: Vec<&str> = inside.split(',').collect();
-    if !(3..=4).contains(&parts.len()) {
-        return None;
-    }
-    let mut rgb = [0u8; 3];
-    for (channel, part) in rgb.iter_mut().zip(&parts) {
-        *channel = part.parse::<f64>().ok().filter(|n| (0.0..=255.0).contains(n))?.round() as u8;
-    }
-    let solid = match parts.get(3) {
-        None => true,
-        Some(a) => match a.strip_suffix('%') {
-            Some(percent) => percent.parse::<f64>().ok()? >= 100.0,
-            None => a.parse::<f64>().ok()? >= 1.0,
-        },
+        let alpha = match parts.next() {
+            None => 1.0,
+            Some(a) => match a.strip_suffix('%') {
+                Some(percent) => percent.parse::<f64>().ok()? / 100.0,
+                None => a.parse::<f64>().ok()?,
+            },
+        };
+        if parts.next().is_some() || !(0.0..=1.0).contains(&alpha) {
+            return None;
+        }
+        (rgb[0], rgb[1], rgb[2], (alpha * 255.0).round() as u8)
     };
-    Some((format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), solid))
+    Some(if a == 255 { format!("#{r:02x}{g:02x}{b:02x}") } else { format!("#{r:02x}{g:02x}{b:02x}{a:02x}") })
 }
 
 impl Builder<'_> {
@@ -138,13 +136,9 @@ impl Builder<'_> {
                     self.error(span, format!("'{value}' is not a side: use {}.", one_of(IconPosition::NAMES)))
                 }
             },
-            // Only some of the icons LikeC4 bundles take a color.
             "iconColor" => {
-                if self.color(value, span).is_some() {
-                    self.warn(
-                        span,
-                        "'iconColor' is not supported yet; an icon is drawn in its own colors.".into(),
-                    );
+                if let Some(color) = self.color(value, span) {
+                    patch.icon_color = Some(color);
                 }
             }
             "sizing" => match Sizing::parse(value) {

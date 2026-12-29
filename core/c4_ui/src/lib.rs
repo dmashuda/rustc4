@@ -171,7 +171,7 @@ impl Tag {
         let (fill, text) = match model.tag_colors.get(name) {
             Some(color) => {
                 let swatch = c4_layout::theme::element(color, &model.colors);
-                (swatch.fill, swatch.text)
+                (c4_layout::theme::paint(color, &model.colors), swatch.text)
             }
             None => (String::new(), String::new()),
         };

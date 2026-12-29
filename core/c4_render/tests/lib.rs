@@ -340,3 +340,25 @@ fn a_stacked_frame_has_a_second_outline_and_one_heading() {
     assert_eq!(frame.matches("fill-opacity").count(), 2);
     assert_eq!(frame.matches("<text").count(), 1);
 }
+
+#[test]
+fn transparent_paints_keep_text_readable_on_each_page() {
+    let source = "specification { color fog #00000040 element part { style { color fog } } }
+        model { a = part 'Front' b = part 'Back' a -> b 'calls' { style { color fog } } }
+        views { view index { include * } }";
+    for (bg, ink) in [("#fff", "#000"), ("#111", "#fff")] {
+        let svg = render(source, &SvgOptions { background: Some(bg.into()) });
+        assert!(svg.contains(&format!(r#"fill="{ink}">Front</text>"#)), "{svg}");
+        assert!(svg.contains(&format!(r#"fill="{ink}">calls</text>"#)), "{svg}");
+        assert!(svg.contains(r##"fill="#00000040""##));
+    }
+}
+
+#[test]
+fn a_dark_group_with_explicit_full_opacity_keeps_a_visible_heading() {
+    let source = "specification { color ink #000000dd element part }
+        model { a = part }
+        views { view index { group 'Night' { color ink; opacity 100%; include a } } }";
+    let svg = render(source, &SvgOptions { background: Some("#fff".into()) });
+    assert!(svg.contains(r##"fill="#fff">Night</text>"##), "{svg}");
+}

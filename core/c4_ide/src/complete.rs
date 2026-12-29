@@ -77,6 +77,7 @@ const STYLE: &[&str] = &[
     "multiple",
     "icon",
     "iconSize",
+    "iconColor",
     "iconPosition",
 ];
 const DESCRIBED: &[&str] = &["title", "description", "summary", "technology", "notation"];
@@ -140,7 +141,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         return out.found;
     }
     match prev {
-        Some("color") if block != Some(Block::Specification) => out.colors(),
+        Some("color" | "iconColor") if block != Some(Block::Specification) => out.colors(),
         // A relationship always has a line.
         Some("line") => {
             let drawn: Vec<&str> = Line::NAMES.iter().copied().filter(|l| *l != "none").collect();

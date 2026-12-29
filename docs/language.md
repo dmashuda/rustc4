@@ -8,7 +8,7 @@ differences produce no warning, so compare your diagrams before migrating.
 A feature that `check` does catch is reported as a warning and skipped:
 
 ```
-shop.c4:3:13: warning: 'iconColor' is not supported yet; an icon is drawn in its own colors.
+shop.c4:3:13: warning: 'ortho' routing is not supported yet; lines are drawn as curves.
 ```
 
 The rest of the model is still drawn.
@@ -158,6 +158,8 @@ specification {
 
   color brand #6d28d9
   color paper rgb(120, 113, 108)
+  color glass rgba(18, 111, 201, 50%)
+  color mist #126fc980
 }
 ```
 
@@ -166,8 +168,15 @@ specification {
 | `element <kind> { }` | A kind of element. Its `title`, `description` (or `descriptionFile`), `summary`, `technology`, `style`, tags, links, `metadata` and `notation` apply to every element of the kind |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, `multiple`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
-| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color: a theme color, one declared here, `#hex` or `rgb(r, g, b)`. The viewer's panel shows the tag in that color |
-| `color <name> <value>` | A custom color, as `#hex` or `rgb(r, g, b)`, usable wherever a theme color is |
+| `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` accepts a theme color, a declared name or a literal color. The viewer's panel shows the tag in that color |
+| `color <name> <value>` | A custom color written as `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb(r, g, b)` or `rgba(r, g, b, a)` |
+
+The last two hex digits give the alpha channel, from `00` (transparent)
+to `ff` (opaque). In `rgba`, write alpha as a fraction from 0 to 1 or a
+percentage. The examples `glass` and `mist` above give the same tint.
+Group fills multiply the color's alpha by the group's opacity. On
+relationships the caption background takes the alpha, while lines and
+arrowheads stay solid.
 
 A value that an element or relationship sets itself replaces the value from
 its kind. Tags and links are combined instead: the kind's come first, then
@@ -935,11 +944,12 @@ a view.
 | `shape` | `rectangle`, `person`, `browser`, `mobile`, `cylinder`, `storage`, `queue`, `component`, `document`, `bucket`, `agent` |
 | `color` | `primary`, `secondary`, `muted`, `slate`, `blue`, `indigo`, `sky`, `red`, `gray`, `green`, `amber`, or a color declared in the specification |
 | `border` | `solid`, `dashed`, `dotted`, `none` |
-| `opacity` | A percentage, such as `40%` |
+| `opacity` | Opacity of a group or expanded container fill, such as `40%` |
 | `size`, `padding`, `textSize` | `xsmall`, `small`, `medium`, `large`, `xlarge`, or `xs`, `sm`, `md`, `lg`, `xl` |
 | `sizing` | `auto` (default) or `fixed` |
 | `multiple true` | Draw the box as a stack, for something that runs as several copies |
 | `icon` | A quoted `data:image/…` URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an [image alias](#image-aliases), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
+| `iconColor` | A theme or custom color for SVG paints that use `currentColor` |
 | `iconSize` | As `size` |
 | `iconPosition` | `left`, `right`, `top`, `bottom` |
 
@@ -957,6 +967,12 @@ An element or view can set `sizing auto` to override a fixed kind.
 `icon` can also be written directly in an element, outside `style`. See
 [Icons and description files](cli.md#icons-and-description-files) for how
 image files are found and bundled.
+
+For example, `style { icon ./service.svg; iconColor green }` colors the
+parts of the SVG drawn with `fill="currentColor"` or `stroke="currentColor"`.
+This works with local SVGs and SVG data URLs. Explicit paint colors and
+raster images retain their original colors. A view can override the tint
+without changing the source image.
 
 ## Markdown
 
@@ -1016,8 +1032,6 @@ Views:
 
 Styles:
 
-- colors with transparency (drawn solid)
-- `iconColor`
 - HTTP and HTTPS icons. Save the image locally or use a
   [data URL](cli.md#icons-and-description-files). Ordinary links still
   open when clicked.

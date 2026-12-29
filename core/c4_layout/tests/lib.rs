@@ -1210,3 +1210,38 @@ fn nested_stacks_keep_their_padding_on_every_side_after_turning() {
         }
     }
 }
+
+#[test]
+fn transparent_paints_reach_groups_boxes_captions_and_legend_samples() {
+    let d = drawn(
+        "specification {
+        color mist rgba(0,0,0,50%)
+        color solid #000000
+        element service { notation 'Service' }
+    }
+    model {
+        a = service { style { color mist } }
+        b = service { style { color solid } }
+        a -> b 'uses' { style { color mist } }
+    }
+    views { view index {
+        group 'Half' { color mist; opacity 50%; include a }
+        group 'Full' { color mist; opacity 100%; include b }
+    } }",
+    );
+    let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
+    let alpha = 128.0 / 255.0;
+    assert_eq!(node("a").fill_opacity, alpha);
+    assert_eq!(node("b").fill_opacity, 1.0);
+    assert_eq!(node("a").labels[0].color, "#000000");
+    assert_eq!(node("b").labels[0].color, "#ffffff");
+    assert_eq!(node("@group1").fill_opacity, 0.5 * alpha);
+    assert_eq!(node("@group2").fill_opacity, alpha);
+    assert_eq!(node("@group1").stroke, "#00000080");
+    assert_eq!(d.edges[0].color, "#000000");
+    assert_eq!(d.edges[0].caption_fill.as_deref(), Some("#00000080"));
+    assert_eq!(d.edges[0].labels[0].color, "#000");
+    let samples = d.legend.unwrap().nodes;
+    assert_eq!(samples.len(), 2);
+    assert_ne!(samples[0].fill_opacity, samples[1].fill_opacity);
+}

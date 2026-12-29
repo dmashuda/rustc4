@@ -106,6 +106,7 @@ fn a_property_is_followed_by_its_values() {
     assert_eq!(style("shape person; iconPosition "), ["left", "right", "top", "bottom"]);
     // The theme's colors, then the specification's.
     let colors = labels(&with("    api", "    style { color | }"));
+    assert_eq!(labels(&with("    api", "    style { iconColor | }")), colors);
     assert_eq!(colors.len(), 12);
     assert_eq!(colors.last().unwrap(), "brand");
     assert_eq!(labels(&with("  view index", "  view v { autoLayout | }")), Direction::NAMES);

@@ -12,6 +12,7 @@ use crate::parser;
 mod diff;
 mod extend;
 mod files;
+pub use files::tinted_svg;
 mod generated;
 mod look;
 mod projects;

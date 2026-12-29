@@ -37,25 +37,21 @@ impl Builder<'_> {
     pub(super) fn colors(&mut self, files: &[ast::File]) {
         for file in files {
             for spec in &file.specs {
-                if let SpecItem::Color { name, value, span } = spec {
-                    match parse_color(value) {
-                        Some((hex, solid)) => {
-                            if !solid {
-                                self.warn(*span, format!(
-                                        "A see-through color ('{value}') is not supported yet; it is drawn solid."
-                                    ),
-                                );
-                            }
-                            self.model.colors.insert(name.clone(), hex);
-                        }
-                        None => self.error(
-                            *span,
-                            format!("'{value}' is not a color: write it as #rrggbb, or rgb(r, g, b)."),
-                        ),
-                    }
+                if let SpecItem::Color { name, value, span } = spec
+                    && let Some(hex) = self.literal_color(value, *span)
+                {
+                    self.model.colors.insert(name.clone(), hex);
                 }
             }
         }
+    }
+
+    fn literal_color(&mut self, value: &str, span: Span) -> Option<String> {
+        let hex = parse_color(value);
+        if hex.is_none() {
+            self.error(span, format!("'{value}' is not a color: use #rrggbb, #rrggbbaa, rgb(r, g, b) or rgba(r, g, b, a) with alpha from 0 to 1 or 0% to 100%."));
+        }
+        hex
     }
 
     pub(super) fn kinds(&mut self, files: &[ast::File]) {
@@ -77,26 +73,7 @@ impl Builder<'_> {
     fn tag_color(&mut self, name: &str, value: &str, span: Span) {
         // As `color_value` leaves one written out: `#f00`, `rgb(255,0,0)`.
         let color = if value.starts_with('#') || value.starts_with("rgb(") || value.starts_with("rgba(") {
-            match parse_color(value) {
-                Some((hex, solid)) => {
-                    if !solid {
-                        self.warn(
-                            span,
-                            format!(
-                                "A see-through color ('{value}') is not supported yet; it is drawn solid."
-                            ),
-                        );
-                    }
-                    Some(hex)
-                }
-                None => {
-                    self.error(
-                        span,
-                        format!("'{value}' is not a color: write it as #rrggbb, or rgb(r, g, b)."),
-                    );
-                    None
-                }
-            }
+            self.literal_color(value, span)
         } else {
             self.color(value, span)
         };
