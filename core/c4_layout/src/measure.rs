@@ -19,6 +19,9 @@ pub(crate) const PAD_X: f64 = 18.0;
 pub(crate) const PAD_Y: f64 = 16.0;
 pub(crate) const MIN_W: f64 = 150.0;
 pub(crate) const MIN_H: f64 = 76.0;
+const FIXED_MIN_TITLE: f64 = 12.0;
+const FIXED_MIN_DETAIL: f64 = 10.0;
+const FIXED_LEADING: f64 = 1.25;
 
 const GROUP_BASELINE: f64 = 27.0;
 pub(crate) const GROUP_TITLE_SIZE: f64 = 14.0;
@@ -115,7 +118,18 @@ impl TextBlock {
         block
     }
 
-    fn resize(&mut self, scale: f64) {
+    /// Enlarge default type by up to 12%, spending at most half of each
+    /// default inset and staying inside any fixed content area.
+    fn enlarge(&mut self, width: f64, height: f64) {
+        if self.w == 0.0 {
+            return;
+        }
+        let scale = 1.12_f64
+            .min(1.0 + PAD_X / self.w)
+            .min(1.0 + PAD_Y / self.h)
+            .min(width / self.w)
+            .min(height / self.h)
+            .max(1.0);
         self.w *= scale;
         self.h *= scale;
         for line in &mut self.lines {
@@ -139,21 +153,14 @@ impl TextBlock {
 }
 
 fn box_text(node: &ViewNode, width: f64, scale: f64) -> TextBlock {
-    let fixed = node.style.sizing == Sizing::Fixed;
-    let mut block = TextBlock::default();
-    let title = text::wrap(&node.title, width, TITLE_SIZE * scale, true);
-    let limit = if fixed { 2 } else { 3 };
-    for line in text::clamp_lines(title, limit) {
-        block.push(line, TextRole::Title, TITLE_SIZE * scale, TITLE_LINE * scale, 0.0);
-    }
+    let mut block =
+        TextBlock::wrapped(&node.title, TextRole::Title, width, TITLE_SIZE * scale, TITLE_LINE * scale);
     if node.style.size != Size::XSmall {
         let tech = text::fit(node.technology.trim(), width, TECH_SIZE * scale, false);
         block.push(tech, TextRole::Technology, TECH_SIZE * scale, TECH_LINE * scale, 2.0);
         let size = DESC_SIZE * scale;
         let mut lines = text::wrap(&node.description, width, size, false);
-        if fixed {
-            lines = text::clamp_lines(lines, 1);
-        } else if lines.len() > 5 {
+        if lines.len() > 5 {
             // Grow a little only if the whole description then fits.
             let wider = text::wrap(&node.description, width * 1.1, size, false);
             lines = if wider.len() <= 5 { wider } else { text::clamp_lines(lines, 4) };
@@ -161,6 +168,50 @@ fn box_text(node: &ViewNode, width: f64, scale: f64) -> TextBlock {
         for (i, line) in lines.into_iter().enumerate() {
             block.push(line, TextRole::Description, size, DESC_LINE * scale, if i == 0 { 6.0 } else { 0.0 });
         }
+    }
+    block
+}
+
+/// Try the requested type first, then the smaller theme steps. At the
+/// smallest step keep the title and only the secondary lines that fit.
+fn fixed_text(node: &ViewNode, width: f64, height: f64) -> TextBlock {
+    let mut block = TextBlock::default();
+    for step in [Size::XLarge, Size::Large, Size::Medium, Size::Small, Size::XSmall] {
+        let scale = text_scale(step);
+        if scale > text_scale(node.style.text_size) {
+            continue;
+        }
+        let smallest = step == Size::XSmall;
+        let title = (TITLE_SIZE * scale).max(FIXED_MIN_TITLE);
+        let limit = if smallest && height < 2.0 * FIXED_LEADING * title { 1 } else { 2 };
+        let lines = text::wrap(&node.title, width, title, true);
+        block = TextBlock::default();
+        for line in text::clamp_lines(lines, limit) {
+            // The ellipsis added by clamp_lines also needs to fit.
+            let line = text::fit(&line, width, title, true);
+            block.push(line, TextRole::Title, title, FIXED_LEADING * title, 0.0);
+        }
+        if node.style.size != Size::XSmall {
+            for (role, value, size, gap) in [
+                (TextRole::Technology, node.technology.as_str(), TECH_SIZE, 2.0),
+                (TextRole::Description, node.description.as_str(), DESC_SIZE, 3.0),
+            ] {
+                let size = (size * scale).max(FIXED_MIN_DETAIL);
+                if smallest && block.h + gap + FIXED_LEADING * size > height {
+                    break;
+                }
+                let lines = text::wrap(value, width, size, false);
+                if let Some(line) = text::clamp_lines(lines, 1).first() {
+                    block.push(text::fit(line, width, size, false), role, size, FIXED_LEADING * size, gap);
+                }
+            }
+        }
+        if block.h <= height {
+            break;
+        }
+    }
+    if node.style.text_size == Size::Medium {
+        block.enlarge(width, height);
     }
     block
 }
@@ -201,19 +252,14 @@ fn size(node: &ViewNode) -> Sized {
         let inner_h = h - 2.0 * (PAD_Y * pad / 2.0).min(h * 0.2);
         let along = if dx == 0.0 { inner_h } else { inner_w };
         gap = gap.min(along * 0.1);
-        side = side.map(|s| s.min(along * 0.4).min(inner_h));
+        // Leave space for at least one 12 px title line, even with a
+        // vertical icon on the smallest box.
+        let icon_limit = (along * 0.4).min(inner_h).min(along - gap - FIXED_LEADING * FIXED_MIN_TITLE);
+        side = side.map(|s| s.min(icon_limit));
         let reserved = side.map_or(0.0, |s| s + gap);
         let room_w = inner_w - if dx == 0.0 { 0.0 } else { reserved };
         let room_h = inner_h - if dy == 0.0 { 0.0 } else { reserved };
-        let font = text_scale(look.text_size);
-        let mut words = box_text(node, room_w, font);
-        if words.h > room_h {
-            // Rewrap at the smaller size before cutting off the title.
-            words = box_text(node, room_w, font * room_h / words.h);
-        }
-        let scale = 1.0_f64.min(room_w / words.w.max(1.0)).min(room_h / words.h.max(1.0));
-        words.resize(scale);
-        (w, h, words)
+        (w, h, fixed_text(node, room_w, room_h))
     } else {
         let font = text_scale(look.text_size);
         let mut words = box_text(node, TEXT_MAX * big * font, font);
@@ -226,9 +272,8 @@ fn size(node: &ViewNode) -> Sized {
         // changes the font. Spend at most half of each inset on the words.
         let default_w = extent(words.w, dx) + 2.0 * PAD_X;
         let default_h = extent(words.h, dy) + 2.0 * PAD_Y;
-        if look.text_size == Size::Medium && words.w > 0.0 {
-            let scale = 1.12_f64.min(1.0 + PAD_X / words.w).min(1.0 + PAD_Y / words.h);
-            words.resize(scale);
+        if look.text_size == Size::Medium {
+            words.enlarge(default_w, default_h);
         }
         // Scale the space left around the enlarged text and icon together.
         let padded = |content: f64, default: f64| content + (default - content) * pad;

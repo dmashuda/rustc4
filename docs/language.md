@@ -948,7 +948,10 @@ With `sizing auto`, the box can grow to fit its contents. With
 For example, `style { size lg; sizing fixed }` gives a row of services equal
 space even when their descriptions differ. The icon and text fit inside
 the box. A title can take two lines, technology and description one each.
-Longer text ends in an ellipsis. The full title stays available in the SVG.
+When space is tight, the title stays at least 12 px and the other lines
+at least 10 px. Long lines end in an ellipsis. If there is still too little
+room, the box omits the description first, then the technology. The full
+title stays available in the SVG.
 An element or view can set `sizing auto` to override a fixed kind.
 
 `icon` can also be written directly in an element, outside `style`. See

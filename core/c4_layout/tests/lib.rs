@@ -1112,12 +1112,17 @@ fn fixed_boxes_fit_the_contents_to_the_outline() {
         assert!(node("c").width > a.width && node("d").width > a.width);
         assert_eq!(b.behind.len(), 1);
         assert!(b.title.ends_with("small"));
-        assert_eq!(b.labels.iter().filter(|l| l.role == TextRole::Description).count(), 1);
+        // An oversized vertical icon leaves room for just the title.
+        let vertical = matches!(position, "top" | "bottom");
+        assert!(b.labels.iter().any(|l| l.role == TextRole::Title && l.text.ends_with('…')));
+        assert_eq!(b.labels.iter().any(|l| l.role == TextRole::Technology), !vertical);
+        assert!(!b.labels.iter().any(|l| l.role == TextRole::Description));
         let icon = b.icon.as_ref().unwrap();
         let top = b.y + shape::BROWSER_BAR;
         assert!(icon.y >= top && icon.y + icon.height <= b.y + b.height);
         assert!(icon.x >= b.x && icon.x + icon.width <= b.x + b.width);
         for l in &b.labels {
+            assert!(l.size >= if l.role == TextRole::Title { 12.0 } else { 10.0 });
             let width = text::width(&l.text, l.size, l.bold);
             let left = if l.anchor == Anchor::Middle { l.x - width / 2.0 } else { l.x };
             assert!(left >= b.x && left + width <= b.x + b.width);
@@ -1131,6 +1136,38 @@ fn fixed_boxes_fit_the_contents_to_the_outline() {
             );
         }
     }
+}
+
+#[test]
+fn fixed_text_stays_readable_and_uses_available_space() {
+    let d = drawn("
+        specification { element service { style { sizing fixed } } }
+        model {
+            worker = service 'Order fulfillment and verification worker for the whole warehouse'
+                'Handles paid orders, refunds, partial shipments and the rest of the backlog that accumulates overnight'
+                'Rust, Tokio, Postgres'
+            api = service 'API' { style { size xl } }
+            free = service 'Free' { style { size xl; sizing auto } }
+        }
+        views { view index { include * } }");
+    let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
+    let worker = node("worker");
+    assert_eq!((worker.width, worker.height), (150.0, 76.0));
+    assert!(worker.title.ends_with("warehouse"));
+    let labels = &worker.labels;
+    assert_eq!(labels.len(), 4);
+    assert_eq!(labels[2].role, TextRole::Technology);
+    assert_eq!(labels[3].role, TextRole::Description);
+    assert!(labels[1].text.ends_with('…') && labels[3].text.ends_with('…'));
+    for l in labels {
+        assert!(l.size >= if l.role == TextRole::Title { 12.0 } else { 10.0 });
+        assert!(text::width(&l.text, l.size, l.bold) <= worker.width - 2.0 * measure::PAD_X);
+    }
+
+    let (fixed, auto) = (node("api"), node("free"));
+    assert_eq!((fixed.width, fixed.height), (auto.width, auto.height));
+    assert_eq!(fixed.labels[0].size, auto.labels[0].size);
+    assert_eq!(fixed.labels[0].size, 16.8);
 }
 
 #[test]
