@@ -30,7 +30,8 @@ pub struct Server {
     /// The sources as saved.
     disk: Vec<Source>,
     /// Files the editor has open, by name, and the URI it calls each by.
-    open: BTreeMap<String, (String, String)>,
+    open: BTreeMap<String, (String, String, Option<i64>)>,
+    document_changes: bool,
     /// The files the sources name (icons, descriptions), read once each;
     /// `None` for one that is not there.
     assets: BTreeMap<String, Option<Source>>,
@@ -47,6 +48,7 @@ impl Server {
             roots,
             disk: Vec::new(),
             open: BTreeMap::new(),
+            document_changes: false,
             assets: BTreeMap::new(),
             sources: Vec::new(),
             owners: BTreeMap::new(),
@@ -83,11 +85,11 @@ impl Server {
             .disk
             .iter()
             .map(|s| match self.open.get(&s.name) {
-                Some((_, text)) => Source { name: s.name.clone(), text: text.clone() },
+                Some((_, text, _)) => Source { name: s.name.clone(), text: text.clone() },
                 None => s.clone(),
             })
             .collect();
-        for (name, (_, text)) in &self.open {
+        for (name, (_, text, _)) in &self.open {
             if !self.disk.iter().any(|s| &s.name == name) {
                 sources.push(Source { name: name.clone(), text: text.clone() });
             }
@@ -174,7 +176,7 @@ impl Server {
     /// The URI the editor knows a file by.
     fn uri(&self, name: &str) -> String {
         match self.open.get(name) {
-            Some((uri, _)) => uri.clone(),
+            Some((uri, _, _)) => uri.clone(),
             None => path_uri(name),
         }
     }
@@ -364,6 +366,76 @@ impl Server {
         }])
     }
 
+    fn code_actions(&self, params: &Value) -> Value {
+        use c4_model::DiffAction::{Apply, Discard};
+        let name = uri_name(params["textDocument"]["uri"].as_str().unwrap_or_default());
+        let Some(file) = self.sources.iter().position(|s| s.name == name) else { return json!([]) };
+        if let Some(only) = params["context"]["only"].as_array()
+            && !only
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|kind| matches!(kind, "refactor" | "refactor.rewrite" | ""))
+        {
+            return json!([]);
+        }
+        let lines: Vec<_> = self.sources[file].text.lines().collect();
+        let start = from_position(&lines, &params["range"]["start"]);
+        let end = from_position(&lines, &params["range"]["end"]);
+        let mut actions = Vec::new();
+        let ws = self.workspace(&name);
+        if ws.diffs.is_empty() {
+            return json!([]);
+        }
+        let mut sources = self.sources.clone();
+        for asset in &ws.wanted {
+            if let Some(Some(source)) = self.assets.get(asset) {
+                sources.push(source.clone());
+            }
+        }
+        let projects = c4_model::Projects::new(&sources);
+        for (id, diff) in &ws.diffs {
+            if !diff.intersects(file, start, end) {
+                continue;
+            }
+            for (title, action) in [("Apply", Apply), ("Discard", Discard)] {
+                let mut item = json!({"title":format!("{title} diff '{id}'"),"kind":"refactor.rewrite"});
+                match projects.diff_edits(self.owners[&name], id, action) {
+                    Ok(edits) => item["edit"] = self.workspace_edit(edits),
+                    Err(reason) => item["disabled"] = json!({"reason":reason}),
+                }
+                actions.push(item);
+            }
+        }
+        json!(actions)
+    }
+
+    fn workspace_edit(&self, edits: Vec<c4_model::SourceEdit>) -> Value {
+        let mut changes = BTreeMap::<String, Vec<Value>>::new();
+        for edit in edits {
+            let source = &self.sources[edit.file];
+            let at = |offset| {
+                let prefix: &str = &source.text[..offset];
+                let line = prefix.bytes().filter(|b| *b == b'\n').count();
+                let character = prefix.rsplit('\n').next().unwrap_or_default().encode_utf16().count();
+                json!({"line":line,"character":character})
+            };
+            changes.entry(self.uri(&source.name)).or_default().push(json!({
+                "range":{"start":at(edit.range.start),"end":at(edit.range.end)},"newText":edit.text
+            }));
+        }
+        if !self.document_changes {
+            return json!({"changes":changes});
+        }
+        let documents: Vec<_> = changes
+            .into_iter()
+            .map(|(uri, edits)| {
+                let version = self.open.get(&uri_name(&uri)).and_then(|v| v.2);
+                json!({"textDocument":{"uri":uri,"version":version},"edits":edits})
+            })
+            .collect();
+        json!({"documentChanges":documents})
+    }
+
     fn outline(&self, uri: &str) -> Value {
         let name = uri_name(uri);
         let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
@@ -421,6 +493,8 @@ impl Server {
 
     /// The folders to read, and what this server can be asked.
     fn initialize(&mut self, params: &Value) -> Value {
+        self.document_changes =
+            params["capabilities"]["workspace"]["workspaceEdit"]["documentChanges"] == true;
         if self.roots.is_empty() {
             let folders = params["workspaceFolders"].as_array().cloned().unwrap_or_default();
             let uris: Vec<&str> = if folders.is_empty() {
@@ -438,6 +512,7 @@ impl Server {
                 "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
                 "documentSymbolProvider": true,
                 "documentFormattingProvider": true,
+                "codeActionProvider": {"codeActionKinds":["refactor.rewrite"]},
                 "hoverProvider": true,
                 "definitionProvider": true,
                 "referencesProvider": true,
@@ -467,7 +542,7 @@ impl Server {
             params["contentChanges"].as_array().and_then(|c| c.last()).and_then(|c| c["text"].as_str())
         };
         if let Some(text) = text {
-            self.open.insert(uri_name(&uri), (uri, text.to_string()));
+            self.open.insert(uri_name(&uri), (uri, text.to_string(), document["version"].as_i64()));
         }
         if method == "textDocument/didOpen" {
             self.read_disk();
@@ -479,6 +554,7 @@ impl Server {
     fn answer(&mut self, method: &str, params: &Value) -> Result<Value, Value> {
         let document = &params["textDocument"];
         match method {
+            "textDocument/codeAction" => Ok(self.code_actions(params)),
             "textDocument/formatting" => {
                 Ok(self.formatting(document["uri"].as_str().unwrap_or_default(), &params["options"]))
             }

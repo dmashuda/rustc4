@@ -76,7 +76,7 @@ check is not authentication.
 3. Do the same wherever you have something to say, in any view. Each
    comment is a draft, marked **Not sent yet**, so you can go through the
    whole design first. **Discard** takes a draft back.
-4. Click **Send** to send all your drafts in one batch.
+4. Click **Send** to send your drafts for the selected design in one batch.
 
 Each comment starts a thread. A pin marks every box and line that has an
 open thread. The pin is dashed while the thread holds something unsent,
@@ -125,6 +125,20 @@ design as it now stands.
 Differences are measured against a baseline: the design you last accepted.
 Until you accept one, that is the design as it was when you first ran
 `serve --review` on the model.
+
+## Review a proposal
+
+Choose a [named diff](language.md#named-diffs) under **Proposals**. Pins,
+threads and drafts belong to the selected proposal, even on a box that
+also appears in **Current design**. **Send** sends only that design's
+drafts. Switch back to see any drafts you left in another design.
+
+Send any feedback you want the assistant to see before you
+[apply or discard](cli.md#diff) a proposal. The review file keeps its
+threads under the proposal name. They stay off the current design, and
+`rustc4 query designs/checkout -- comments all` still shows sent feedback.
+Reusing the same proposal name can bring those threads back. Accept the
+current design separately to update the baseline.
 
 ## Accept the design
 

@@ -25,7 +25,7 @@ pub(crate) fn linked(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
 }
 
-fn config(path: &Path) -> bool {
+pub(crate) fn config(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(c4_model::is_config)
 }
 

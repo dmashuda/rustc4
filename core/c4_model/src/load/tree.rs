@@ -148,6 +148,9 @@ impl Builder<'_> {
                 instance_of: None,
             },
         );
+        if tree == TreeKind::Logical {
+            self.bindings.metadata(index, def);
+        }
         // Its kind, as written, means what the specification defines.
         if self.specs(tree).contains_key(&def.kind) {
             self.note(def.kind_span, &def.kind, tree.kind_target(&def.kind));
@@ -479,6 +482,9 @@ impl Builder<'_> {
                             &def.metadata,
                         );
                         rel.links.extend(links(&def.links));
+                    }
+                    if scope.tree == TreeKind::Logical && !found.is_empty() {
+                        self.bindings.lines.push((def.span, found.clone()));
                     }
                     self.extend_relation_words(scope.tree, &found, def);
                     if found.is_empty() {

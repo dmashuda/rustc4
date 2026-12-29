@@ -177,6 +177,16 @@ preview.tap("marks");
 assert.doesNotMatch(preview.svg(undefined), /Sends receipt/);
 preview.tap(checkout.proposals.rows[0].id);
 assert.equal(preview.svg(undefined), current);
+preview.setReview("");
+preview.tap("diff.asyncReceipts");
+preview.tap("node.queue");
+preview.say("comment", "Who retries delivery?");
+preview.tap("send");
+const [note, send] = JSON.parse(preview.takeChanges());
+assert.deepEqual([note.proposal, note.view, note.on], ["asyncReceipts", "checkout", "node.queue"]);
+assert.deepEqual(send, { do: "sendProposal", proposal: "asyncReceipts" });
+assert.equal(JSON.parse(preview.tap("base")).pins.length, 0);
+assert.equal(JSON.parse(preview.tap("diff.asyncReceipts")).pins[0].id, "node.queue");
 preview.free();
 
 console.log("ok");

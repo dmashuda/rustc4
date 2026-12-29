@@ -830,7 +830,8 @@ function draw(screen: Screen) {
   );
   drawEditor(screen.editor, screen);
   drawDiagram(screen);
-  drawDetails(screen.details, `${screen.view}/${screen.selected}`);
+  const design = screen.proposals?.rows.find((item) => item.selected)?.id ?? "";
+  drawDetails(screen.details, `${design}/${screen.view}/${screen.selected}`);
   placeThreads();
   // The address says which view is showing, so a link opens on it.
   const hash = screen.view ? `#${encodeURIComponent(screen.view)}` : "";

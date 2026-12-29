@@ -478,6 +478,7 @@ fn a_thread_the_reviewer_has_not_sent_is_not_the_agents_to_know() {
     tool(&mut server, "comment", json!({ "view": "index", "text": "Is this all?" }));
     // A thread of the reviewer's own, not sent yet.
     let unsent = Change::Comment {
+        proposal: None,
         view: "index".into(),
         on: c4_review::Subject::View,
         about: "Landscape".into(),
@@ -492,4 +493,21 @@ fn a_thread_the_reviewer_has_not_sent_is_not_the_agents_to_know() {
     // Sent, it is.
     reviewer(&dir, &[Change::Send]);
     assert!(!tool(&mut server, "reply", json!({ "thread": 2, "text": "Hello" })).1);
+}
+
+#[test]
+fn proposal_comments_resolve_against_their_own_model_and_keep_their_scope() {
+    let (dir, mut server) = reviewed("proposal-review");
+    let plan = dir.join("proposal.c4");
+    std::fs::write(&plan, "diff plan { add { queue = box 'Queue' } }").unwrap();
+    let args = json!({"view":"index","on":"queue","proposal":"plan","text":"Queue?"});
+    let (answer, failed) = tool(&mut server, "comment", args.clone());
+    assert!(!failed && answer.contains("proposal plan"), "{answer}");
+    reviewer(&dir, &[writes(1, "Yes"), Change::SendProposal { proposal: "plan".into() }]);
+    let (report, failed) = tool(&mut server, "comments", json!({}));
+    assert!(!failed && report.contains("proposal plan, on queue") && report.contains("Yes"), "{report}");
+    std::fs::write(&plan, "model { queue = box 'Queue' }").unwrap();
+    let (report, _) = tool(&mut server, "comments", json!({}));
+    assert!(report.contains("proposal plan, was on queue"), "{report}");
+    assert!(tool(&mut server, "comment", args).1);
 }

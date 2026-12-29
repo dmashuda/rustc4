@@ -8,6 +8,7 @@
 
 mod ast;
 mod compare;
+mod edit;
 mod lexer;
 mod load;
 mod model;
@@ -18,6 +19,7 @@ mod view;
 
 pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
 pub use compare::{Comparison, Delta, Difference, compare};
+pub use edit::{DiffAction, SourceEdit};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
 pub use load::{CONFIG_FILES, Projects, is_config, load};
 pub use model::{

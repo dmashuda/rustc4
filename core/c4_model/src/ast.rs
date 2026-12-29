@@ -19,12 +19,17 @@ pub struct File {
     pub globals: Vec<GlobalDef>,
     pub imports: Vec<Import>,
     pub diffs: Vec<DiffDef>,
+    /// Name (or arrow) and complete declaration, including a leading kind.
+    pub declarations: Vec<(Span, std::ops::Range<Span>)>,
 }
 
 #[derive(Debug, Default)]
 pub struct DiffDef {
     pub id: String,
     pub span: Span,
+    pub block: std::ops::Range<Span>,
+    pub complete: bool,
+    pub promoted: Vec<(&'static str, std::ops::Range<Span>)>,
     pub words: Words,
     pub add: Vec<ModelItem>,
     pub remove: Vec<Removal>,
@@ -207,6 +212,7 @@ pub struct ElementDef {
     pub style: StyleProps,
     pub metadata: Vec<(String, String)>,
     pub items: Vec<ModelItem>,
+    pub metadata_ranges: Vec<(String, std::ops::Range<Span>)>,
     /// `instanceOf a.b`, in a deployment: the element of the model this
     /// is a deployed instance of. Its `kind` is then empty.
     pub instance_of: Option<Ref>,

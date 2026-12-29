@@ -368,9 +368,20 @@ design** to return to the base model. You can also
   normal selection rules, so an added element may appear in only some views.
 
 Previewing leaves the source files and the [review baseline](cli.md#accept)
-alone. **Accept** is unavailable during a preview. Review comments still
-use the same view and item IDs across proposals. To adopt a proposal, edit
-the model and remove the corresponding diff blocks.
+alone. **Accept** is unavailable during a preview. Each proposal has
+[its own review threads](review.md#review-a-proposal).
+
+Use [`rustc4 diff`](cli.md#diff) or your [editor's code actions](editors.md#what-you-get)
+to apply or discard all blocks of a proposal together. Applying promotes
+the additions and views into ordinary source and removes the declarations
+matched by `remove`. Discarding deletes only the proposal.
+
+Two proposals can use the same element. For example, both can add different
+outgoing relationships from `shop`. If one removes `shop` and the other uses
+it, rustc4 warns about the overlap and blocks applying either one. It also
+checks for duplicate additions or removals, duplicate view IDs and conflicting
+values for the same metadata key. Edit the proposals or discard one to
+resolve an overlap.
 
 ## views
 
@@ -978,5 +989,4 @@ Styles:
 Model:
 
 - `likec4lib` blocks (ignored)
-- Automatic application, discard and overlap checks for named diffs
 - a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`

@@ -99,6 +99,10 @@ pub fn answer(ws: &Workspace, reviewed: &Reviewed, question: &Question) -> Resul
     match question {
         Question::Overview => {
             let mut text = c4_query::overview(model);
+            for (name, diff) in &ws.diffs {
+                let views = diff.model.view_ids().join(", ");
+                text.push_str(&format!("\nProposal {name}: {} ({views})", diff.title));
+            }
             if let Some(first) = ws.errors().next() {
                 // Whoever reads the answers should know they may be missing something.
                 text.push_str(&format!(
@@ -118,7 +122,7 @@ pub fn answer(ws: &Workspace, reviewed: &Reviewed, question: &Question) -> Resul
         Question::Path { from, to } => c4_query::path(model, from, to),
         Question::Views => Ok(c4_query::views(model)),
         Question::View { id } => c4_query::view(model, id),
-        Question::Comments { all } => Ok(c4_query::comments(model, &reviewed.said, *all)),
+        Question::Comments { all } => Ok(c4_query::comments(ws, &reviewed.said, *all)),
         Question::Changes => Ok(match &reviewed.accepted {
             Some(accepted) => c4_query::changes(&accepted.model, model),
             None => "No design has been accepted yet, so there is nothing to compare this one with. The first one `rustc4 serve --review` shows is kept as that, until the reviewer accepts another.".to_string(),
@@ -207,6 +211,7 @@ fn review_tools() -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "proposal": { "type": "string", "description": "The named diff to discuss. Omit for the current design." },
                     "view": { "type": "string", "description": "The view it is about: a view's id, from views." },
                     "on": { "type": "string", "description": "What in that view: an element's full name as the view shows it ('shop.api'), or a line as 'source->target' (a step of a dynamic view: 'source->target#2'). Leave out to comment on the view as a whole." },
                     "text": { "type": "string", "description": "What to say, in Markdown. [[shop.api]] names an element the reviewer can tap." }
@@ -371,10 +376,22 @@ impl Server {
             Change::Reply { thread, author, text: said }
         } else {
             let on = args["on"].as_str().unwrap_or_default();
-            let (on, about) = c4_query::subject(&self.workspace.model, text("view")?, on)?;
+            let proposal = args.get("proposal").map(|_| text("proposal")).transpose()?;
+            let model = match proposal {
+                Some(name) => {
+                    &self
+                        .workspace
+                        .diffs
+                        .get(name)
+                        .ok_or_else(|| format!("There is no proposal '{name}'."))?
+                        .model
+                }
+                None => &self.workspace.model,
+            };
+            let (on, about) = c4_query::subject(model, text("view")?, on)?;
             // By the view's own id, however it was asked for.
             let view = text("view")?.trim().to_string();
-            Change::Comment { view, on, about, author, text: said }
+            Change::Comment { proposal: proposal.map(str::to_owned), view, on, about, author, text: said }
         };
         let thread = review::update(&self.review, |review| {
             // As the agent is shown it: a thread that is only what the
@@ -384,9 +401,10 @@ impl Server {
         })?;
         let thread = thread.expect("said in a thread");
         Ok(match change {
-            Change::Comment { on, view, .. } => {
+            Change::Comment { on, view, proposal, .. } => {
+                let context = proposal.map_or(String::new(), |name| format!(" of proposal {name}"));
                 format!(
-                    "Started thread #{thread} on {} in view {view}. The reviewer sees it on the diagram.",
+                    "Started thread #{thread} on {} in view {view}{context}. The reviewer sees it on the diagram.",
                     on.id()
                 )
             }
@@ -477,7 +495,7 @@ impl Server {
     fn look(&mut self, call: &Waiting, waited: Duration) -> Option<String> {
         self.refresh();
         let sent = review::read(&self.review).map(|review| {
-            let sent = c4_query::sent(&self.workspace.model, &review);
+            let sent = c4_query::sent(&self.workspace, &review);
             (sent, review)
         });
         let answer = match sent {

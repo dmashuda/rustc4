@@ -65,16 +65,26 @@ fn an_element_called_edge_or_node_is_named_as_any_other() {
 
 #[test]
 fn the_review_is_said_in_words() {
-    let model = model();
+    let ws = c4_model::Workspace { model: model(), ..Default::default() };
+    let model = &ws.model;
     let mut review = Review::default();
-    assert_eq!(comments(&model, &review, false), "Nothing has been said in the review yet.");
+    assert_eq!(comments(&ws, &review, false), "Nothing has been said in the review yet.");
     let start = |review: &mut Review, view: &str, on: &str, author, text: &str| {
-        let (on, about) = match subject(&model, view, on) {
+        let (on, about) = match subject(model, view, on) {
             Ok(found) => found,
             // What was there once.
             Err(_) => (Subject::Node(on.into()), "Gone".into()),
         };
-        review.apply(&Change::Comment { view: view.into(), on, about, author, text: text.into() }).unwrap()
+        review
+            .apply(&Change::Comment {
+                proposal: None,
+                view: view.into(),
+                on,
+                about,
+                author,
+                text: text.into(),
+            })
+            .unwrap()
     };
     start(&mut review, "index", "b", Author::Reviewer, "Split this?\nIt does two things.");
     start(&mut review, "index", "a->b", Author::Agent, "Is this HTTPS?");
@@ -84,17 +94,17 @@ fn the_review_is_said_in_words() {
     review.threads[4].on = Subject::View;
     // Until it is sent, what the reviewer wrote is not shown: only that there is some.
     assert_eq!(
-        comments(&model, &review, false),
+        comments(&ws, &review, false),
         "1 open thread: 0 waiting for the agent, 1 for the reviewer. The reviewer has written 4 more comments and not sent them yet.
 
 #2, on the line a->b (“Storefront → API”) in view index. Waiting for the reviewer.
   agent: Is this HTTPS?"
     );
-    assert_eq!(sent(&model, &review), None);
+    assert_eq!(sent(&ws, &review), None);
 
     review.apply(&Change::Send).unwrap();
     review.apply(&Change::Resolve { thread: 3 }).unwrap();
-    let new = sent(&model, &review).unwrap();
+    let new = sent(&ws, &review).unwrap();
     assert!(new.starts_with("The reviewer sent 4 comments in 4 threads:\n\n#1, on b (“API”) in view index. Waiting for the agent.\n  reviewer (new): Split this?\n    It does two things.\n#3, "), "{new}");
     assert!(
         new.contains("#3, on view flow (“flow”) as a whole. Resolved.\n  reviewer (new): Too long"),
@@ -103,10 +113,10 @@ fn the_review_is_said_in_words() {
     assert!(!new.contains("#2"), "{new}");
 
     review.apply(&Change::Seen).unwrap();
-    assert_eq!(sent(&model, &review), None);
+    assert_eq!(sent(&ws, &review), None);
     review.apply(&Change::Reply { thread: 1, author: Author::Agent, text: "Done.".into() }).unwrap();
     assert_eq!(
-        comments(&model, &review, false),
+        comments(&ws, &review, false),
         "4 open threads: 2 waiting for the agent, 2 for the reviewer. 1 resolved (not listed: ask for all).
 
 #1, on b (“API”) in view index. Waiting for the reviewer.
@@ -120,7 +130,7 @@ fn the_review_is_said_in_words() {
 #5, was on view gone (“Gone”), which is gone. Waiting for the agent.
   reviewer: About a view"
     );
-    let all = comments(&model, &review, true);
+    let all = comments(&ws, &review, true);
     assert!(
         all.starts_with("4 open threads: 2 waiting for the agent, 2 for the reviewer. 1 resolved.\n\n#1, ")
     );
@@ -131,12 +141,12 @@ fn the_review_is_said_in_words() {
 
     // A reply not sent leaves its thread as the agent last saw it; one sent is new.
     review.apply(&Change::Reply { thread: 1, author: Author::Reviewer, text: "Not quite.".into() }).unwrap();
-    let shown = comments(&model, &review, false);
+    let shown = comments(&ws, &review, false);
     assert!(shown.contains("The reviewer has written 1 more comment and not sent it yet.\n\n#1, on b (“API”) in view index. Waiting for the reviewer.\n  reviewer: Split this?"), "{shown}");
     assert!(!shown.contains("Not quite."), "{shown}");
     review.apply(&Change::Send).unwrap();
     assert_eq!(
-        sent(&model, &review).unwrap(),
+        sent(&ws, &review).unwrap(),
         "The reviewer sent 1 comment in 1 thread:
 
 #1, on b (“API”) in view index. Waiting for the agent.
@@ -149,12 +159,12 @@ fn the_review_is_said_in_words() {
     for id in [1, 2, 4, 5] {
         review.apply(&Change::Resolve { thread: id }).unwrap();
     }
-    assert_eq!(comments(&model, &review, false), "No thread is open. 5 resolved (not listed: ask for all).");
+    assert_eq!(comments(&ws, &review, false), "No thread is open. 5 resolved (not listed: ask for all).");
     // Nothing but what is not sent.
     let mut review = Review::default();
     start(&mut review, "index", "b", Author::Reviewer, "Hm");
     assert_eq!(
-        comments(&model, &review, false),
+        comments(&ws, &review, false),
         "Nothing has been said in the review yet. The reviewer has written 1 more comment and not sent it yet."
     );
 }

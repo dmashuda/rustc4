@@ -103,6 +103,10 @@ impl Builder<'_> {
 
     /// One `extend` of the element at `index`.
     fn extend_element(&mut self, scope: Scope, index: usize, more: &ElementDef, mode: Extension) {
+        if scope.tree == TreeKind::Logical {
+            self.bindings.elements.push((more.span, index));
+            self.bindings.metadata(index, more);
+        }
         let el = &mut self.model.tree_mut(scope.tree).elements[index];
         add_tags(&mut el.tags, &more.tags);
         el.links.extend(links(&more.links));

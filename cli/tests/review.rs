@@ -15,6 +15,7 @@ fn changes_are_made_to_the_file_as_it_is_now() {
     // No file yet: nothing said.
     assert_eq!((text(&file).unwrap(), read(&file).unwrap()), (String::new(), Review::default()));
     let comment = |author, text: &str| Change::Comment {
+        proposal: None,
         view: "index".into(),
         on: Subject::View,
         about: "Landscape".into(),
@@ -84,6 +85,7 @@ fn the_design_last_accepted_is_kept_beside_the_review() {
 fn writers_at_once_do_not_undo_each_other() {
     let file = crate::tests::scratch("review-together").join("rustc4-review.json");
     let comment = |author, text: String| Change::Comment {
+        proposal: None,
         view: "index".into(),
         on: Subject::View,
         about: "Landscape".into(),
@@ -111,6 +113,7 @@ fn writers_at_once_do_not_undo_each_other() {
 fn a_lock_is_waited_for_and_gone_with_whoever_held_it() {
     let file = crate::tests::scratch("review-lock").join("rustc4-review.json");
     let said = || Change::Comment {
+        proposal: None,
         view: "index".into(),
         on: Subject::View,
         about: "Landscape".into(),

@@ -3,6 +3,7 @@ use c4_model::Source;
 
 fn comment(view: &str, on: &str, author: Author, text: &str) -> Change {
     Change::Comment {
+        proposal: None,
         view: view.into(),
         on: Subject::parse(on).unwrap(),
         about: "About".into(),
@@ -315,4 +316,29 @@ fn a_thread_on_a_split_line_follows_the_relationship_across_view_edits() {
     }
     let removed = model(source.replace("web -> api 'polls'", ""));
     assert!(review.unattached(&removed).contains(&1));
+}
+
+#[test]
+fn sending_proposal_drafts_round_trips_without_publishing_other_designs() {
+    let mut review = Review::default();
+    let base = comment("index", "node.shop", Author::Reviewer, "Private");
+    review.apply(&base).unwrap();
+    let mut proposed = serde_json::to_value(base).unwrap();
+    assert!(proposed.get("proposal").is_none());
+    for name in ["first", "second"] {
+        proposed["proposal"] = name.into();
+        proposed["text"] = name.into();
+        let change: Change = serde_json::from_value(proposed.clone()).unwrap();
+        review.apply(&change.by(Author::Reviewer).unwrap()).unwrap();
+    }
+    let mut review = Review::read(&review.write()).unwrap();
+    let send: Change = serde_json::from_str(r#"{"do":"sendProposal","proposal":"second"}"#).unwrap();
+    assert!(send.clone().by(Author::Agent).is_none());
+    review.apply(&send.by(Author::Reviewer).unwrap()).unwrap();
+    let seen = review.without_drafts();
+    assert_eq!(seen.threads.len(), 1);
+    assert_eq!(seen.threads[0].proposal.as_deref(), Some("second"));
+    review.apply(&Change::Send).unwrap();
+    assert_eq!(review.drafts(), 1);
+    assert_eq!(review.drafts_in(Some("first")), 1);
 }
