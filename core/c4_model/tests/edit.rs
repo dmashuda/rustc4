@@ -129,3 +129,45 @@ fn promoted_blocks_keep_multiline_text_and_line_endings() {
         "specification { element box }\r\nmodel {\r\n  a = box {\r\n    description '''\r\n        keep this\r\n      '''\r\n  }\r\n}\r\n"
     );
 }
+
+#[test]
+fn rejected_apply_reports_the_original_file_line_and_column() {
+    let base = source("base.c4", "specification { element box } model { shop = box { cart = box } }");
+    let other = source(
+        "other.c4",
+        "model {\r\n  extend shop.cart {\r\n    item = box\r\n  }\r\n  shop -> shop.cart\r\n}\r\nviews {\r\n  view cartv of shop.cart { include * }\r\n}\r\n",
+    );
+    let plan = source("plan.c4", "diff drop { remove { shop.cart } }");
+    let error = edited(vec![base, other, plan.clone()], "drop", Apply).unwrap_err();
+    assert!(error.contains("other.c4:8:17: error:"), "{error}");
+
+    // A replacement on the same line can shift the column by a different
+    // number of bytes and characters.
+    let prefix = "specification { element box } model { shop = box { cart = box '🛒' } } diff drop { add { b = box } } views { view cartv of ";
+    let inline = source("inline.c4", &format!("{prefix}shop.cart {{ include * }} }}"));
+    let error = edited(vec![inline, plan], "drop", Apply).unwrap_err();
+    let col = prefix.chars().count() + 1;
+    assert!(error.contains(&format!("inline.c4:1:{col}: error:")), "{error}");
+}
+
+#[test]
+fn an_error_in_promoted_text_avoids_a_misleading_source_location() {
+    let text = "specification { element box } model { a = box b = box }
+        diff retire { remove { a } add { b -> a } }";
+    let error = edited(vec![source("plan.c4", text)], "retire", Apply).unwrap_err();
+    assert!(error.contains("After the edit, plan.c4") && error.contains("no element 'a'"), "{error}");
+    assert!(!error.contains("plan.c4:"));
+}
+
+#[test]
+fn removals_sharing_a_line_leave_no_whitespace_only_line() {
+    let text = "specification { element box }\r\nmodel {\r\n  shop = box\r\n  store = box; shop -> store 'writes'  \r\n\r\n  shop -> store 'reads' // keep\r\n}\r\ndiff drop { remove { store } }";
+    let after = edited(vec![source("base.c4", text)], "drop", Apply).unwrap();
+    assert_eq!(
+        after[0].text,
+        "specification { element box }\r\nmodel {\r\n  shop = box\r\n\r\n   // keep\r\n}\r\n"
+    );
+    let text = "model {}\n  diff p { }  diff p { }   ";
+    let after = edited(vec![source("x.c4", text)], "p", Discard).unwrap();
+    assert_eq!(after[0].text, "model {}\n");
+}

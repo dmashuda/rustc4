@@ -1,7 +1,7 @@
 //! Source edits shared by the CLI and language server. Only edit ranges
 //! identified by the parser and bound to the selected project.
 use crate::{
-    Diff, Model, Origin, Projects, Source,
+    Diagnostic, Diff, Model, Origin, Projects, Source,
     ast::{DiffDef, File, Span},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -155,6 +155,22 @@ impl Plan {
         {
             return Err("Cannot safely separate the affected declarations.".into());
         }
+        // Several removals can empty a line together. Keep comments and
+        // existing blank lines between declarations intact.
+        edits.dedup_by(|next, prev| {
+            if prev.file != next.file || !prev.text.is_empty() || !next.text.is_empty() {
+                return false;
+            }
+            let gap = &sources[prev.file].text[prev.range.end..next.range.start];
+            if gap.contains('\n') || !gap.trim().is_empty() {
+                return false;
+            }
+            prev.range.end = next.range.end;
+            true
+        });
+        for edit in edits.iter_mut().filter(|e| e.text.is_empty()) {
+            expand_line(&sources[edit.file].text, &mut edit.range);
+        }
         Ok(edits)
     }
 }
@@ -189,30 +205,55 @@ fn origin(sources: &[Source], span: Span) -> Origin {
     Origin { file: sources[span.file].name.clone(), line: span.line, col: span.col, end: span.line }
 }
 
+fn offset(source: &str, line: u32, col: u32) -> usize {
+    let start = source.split_inclusive('\n').take(line as usize - 1).map(str::len).sum::<usize>();
+    start + source[start..].chars().take(col as usize - 1).map(char::len_utf8).sum::<usize>()
+}
+
 fn bytes(source: &str, range: &Range<Span>) -> Range<usize> {
-    let offset = |span: Span| {
-        let start = source.split_inclusive('\n').take(span.line as usize - 1).map(str::len).sum::<usize>();
-        start + source[start..].chars().take(span.col as usize - 1).map(char::len_utf8).sum::<usize>()
-    };
-    offset(range.start)..offset(range.end)
+    let at = |span: Span| offset(source, span.line, span.col);
+    at(range.start)..at(range.end)
 }
 
 fn replace(sources: &[Source], block: &Range<Span>, text: String) -> SourceEdit {
     let file = block.start.file;
     let source = &sources[file].text;
     let mut range = bytes(source, block);
-    if text.is_empty() {
-        let tail = &source[range.end..];
-        if tail.starts_with([';', ',']) {
-            range.end += 1;
-        }
-        let line = source[..range.start].rfind('\n').map_or(0, |i| i + 1);
-        let end = source[range.end..].find('\n').map_or(source.len(), |i| range.end + i + 1);
-        if source[line..range.start].trim().is_empty() && source[range.end..end].trim().is_empty() {
-            range = line..end;
-        }
+    if text.is_empty() && source[range.end..].starts_with([';', ',']) {
+        range.end += 1;
     }
     SourceEdit { file, range, text }
+}
+
+fn expand_line(source: &str, range: &mut Range<usize>) {
+    let line = source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let end = source[range.end..].find('\n').map_or(source.len(), |i| range.end + i + 1);
+    if source[line..range.start].trim().is_empty() && source[range.end..end].trim().is_empty() {
+        *range = line..end;
+    }
+}
+
+// The caller still has the original sources. Undo edits from left to right
+// so each successive range starts at its original byte offset.
+fn original_error(error: &Diagnostic, before: &[Source], after: &[Source], edits: &[SourceEdit]) -> String {
+    let Some(file) = edits.iter().map(|e| e.file).find(|&i| before[i].name == error.file) else {
+        return error.to_string();
+    };
+    let mut at = offset(&after[file].text, error.line, error.col);
+    for edit in edits.iter().filter(|e| e.file == file) {
+        if at < edit.range.start {
+            break;
+        }
+        if at < edit.range.start + edit.text.len() {
+            // A generated replacement has no exact source position.
+            return format!("After the edit, {} would have this error. {}", error.file, error.message);
+        }
+        at = at - edit.text.len() + edit.range.len();
+    }
+    let prefix = &before[file].text[..at];
+    let line = prefix.bytes().filter(|b| *b == b'\n').count() as u32 + 1;
+    let col = prefix.rsplit('\n').next().unwrap_or_default().chars().count() as u32 + 1;
+    Diagnostic { line, col, ..error.clone() }.to_string()
 }
 
 // Resolve endpoints by name, since source order can change their indices.
@@ -272,7 +313,8 @@ impl Projects<'_> {
         }
         let result = Projects::new(&after).load(project);
         if let Some(error) = result.errors().next() {
-            return Err(format!("The edit would leave an invalid model. {error}"));
+            let problem = original_error(error, self.sources, &after, &edits);
+            return Err(format!("The edit would leave an invalid model. {problem}"));
         }
         if result.diffs.contains_key(name) {
             return Err(format!("Could not remove every block of '{name}'."));
