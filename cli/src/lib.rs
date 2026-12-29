@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use c4_model::{Source, Workspace, plural};
 use c4_render::SvgOptions;
 
+mod diff;
 mod fresh;
 mod inputs;
 mod lsp;
@@ -29,6 +30,8 @@ Usage:
   rustc4 serve  <path>... [--port <n>] [--host <address>] [--review]
                                                 Show the model in a browser, and
                                                 again whenever a file changes
+  rustc4 diff <apply|discard> <name> <path>... [--dry-run]
+                                                Update source files for a proposal
   rustc4 accept <path>...                       Keep the design as it stands as the
                                                 one a review shows changes against
   rustc4 bundle <path>... -o <file.json>        Gather a model into one file
@@ -229,6 +232,7 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
             let _ = write!(out, "{USAGE}");
             Ok(0)
         }
+        "diff" => diff::run(rest, out, err),
         "check" => check(rest, out, err),
         "views" => views(rest, out, err),
         "export" => export(rest, out, err),

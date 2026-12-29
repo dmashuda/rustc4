@@ -57,6 +57,13 @@ Five more tools (`await_review`, `comments`, `changes`, `reply` and
 `comment`) are for
 [design review](review.md#review-tools-for-the-assistant).
 
+For a [named diff](language.md#named-diffs), get the proposal name and its
+view IDs from `overview`. Pass the name as `proposal` to `comment`, for
+example `{"proposal":"asyncReceipts","view":"checkout","on":"queue","text":"Who retries delivery?"}`.
+Omit `proposal` for the current design. Both `comments` and `await_review`
+identify proposal threads by name. Use the thread number with `reply` to
+continue the same conversation.
+
 ## `rustc4 query`
 
 Put the question after `--`. From the rustc4 repository root:

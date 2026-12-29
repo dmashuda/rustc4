@@ -493,7 +493,16 @@ impl Parser {
     /// `{ key 'value'; key ['one', 'two'] }`: a list is the key once for
     /// each of its values.
     fn metadata_block(&mut self, metadata: &mut Vec<(String, String)>) -> Res<()> {
+        self.metadata_entries(metadata, &mut Vec::new())
+    }
+
+    fn metadata_entries(
+        &mut self,
+        metadata: &mut Vec<(String, String)>,
+        ranges: &mut Vec<(String, std::ops::Range<Span>)>,
+    ) -> Res<()> {
         self.block(|p| {
+            let start = p.span();
             let key = p.ident("a metadata key")?;
             p.eat(&Tok::Colon);
             if p.eat(&Tok::LBracket) {
@@ -504,15 +513,16 @@ impl Parser {
                     metadata.push((key.clone(), p.value()?));
                     p.eat(&Tok::Comma);
                 }
-                return Ok(());
+            } else {
+                let value = p.value()?;
+                metadata.push((key.clone(), value));
             }
-            let value = p.value()?;
-            metadata.push((key, value));
+            ranges.push((key, start..p.previous_end()));
             Ok(())
         })
     }
 
-    fn model_item(&mut self, items: &mut Vec<ModelItem>) -> Res<()> {
+    fn read_model_item(&mut self, items: &mut Vec<ModelItem>) -> Res<()> {
         match self.peek().clone() {
             Tok::Arrow | Tok::ArrowOpen | Tok::BiArrow => {
                 items.push(ModelItem::Relation(self.relation(None)?));
@@ -650,7 +660,7 @@ impl Parser {
                 }
                 ("metadata", Tok::LBrace) => {
                     self.next();
-                    return self.metadata_block(&mut el.metadata);
+                    return self.metadata_entries(&mut el.metadata, &mut el.metadata_ranges);
                 }
                 // The description, kept in a file of its own.
                 ("descriptionFile", Tok::Raw(_) | Tok::Str(_)) => {

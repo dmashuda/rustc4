@@ -123,6 +123,7 @@ fn a_comment_is_on_what_is_selected_and_is_passed_on() {
     assert_eq!(
         changes,
         [Change::Comment {
+            proposal: None,
             view: "index".into(),
             on: Subject::Node("b".into()),
             about: "API".into(),
@@ -418,6 +419,7 @@ fn the_review_kept_elsewhere_replaces_the_one_here() {
     let mut kept = Review::default();
     for text in ["Theirs", "Theirs too"] {
         kept.apply(&Change::Comment {
+            proposal: None,
             view: "index".into(),
             on: Subject::Node("a".into()),
             about: "Storefront".into(),
@@ -514,4 +516,45 @@ fn a_reverse_thread_stays_on_the_shared_deployment_arrow() {
     assert_eq!(screen.pins[0].id, "edge.b->a");
     let screen = ui.tap("thread.1");
     assert_eq!(threads(screen.details.as_ref().unwrap()).len(), 1);
+}
+
+#[test]
+fn proposal_threads_drafts_and_external_pins_are_scoped_even_on_identical_subjects() {
+    let mut ui = ui();
+    ui.set_sources(
+        vec![Source {
+            name: "m.c4".into(),
+            text: format!("{MODEL} diff p {{ add {{ c = box }} }} diff q {{ add {{ d = box }} }}"),
+        }],
+        false,
+    );
+    ui.tap("node.a");
+    ui.say("comment", "Base draft");
+    keep(&mut ui);
+    let base = ui.spot("node.a").unwrap();
+    assert_eq!(base.anchor, "index/node.a");
+    let p = ui.tap("diff.p");
+    assert!(p.pins.is_empty() && !p.send.unwrap().enabled);
+    assert!(ui.place(&base.anchor).is_none());
+    let proposal = ui.spot("node.a").unwrap();
+    assert_eq!(proposal.anchor, "diff/p/index/node.a");
+    ui.tap("node.a");
+    ui.say("comment", "Plan draft");
+    keep(&mut ui);
+    assert_eq!(ui.tap("send").review.unwrap().detail, "1");
+    assert_eq!(review(&ui).thread(1).unwrap().turn(), Turn::Unsent);
+    assert_eq!(review(&ui).thread(2).unwrap().turn(), Turn::Agent);
+    assert_eq!(review(&ui).thread(2).unwrap().proposal.as_deref(), Some("p"));
+    let q = ui.tap("diff.q");
+    assert!(q.pins.is_empty());
+    assert!(ui.place(&proposal.anchor).is_none());
+    assert!(ui.tap("review").details.unwrap().discussion.unwrap().threads.is_empty());
+    ui.tap("resolve.2");
+    assert!(review(&ui).thread(2).unwrap().is_open());
+    assert_eq!(ui.reveal(&proposal.anchor).selected, "node.a");
+    assert!(ui.place(&proposal.anchor).is_some());
+    let screen = ui.reveal(&base.anchor);
+    assert_eq!(screen.pins.len(), 1);
+    assert!(screen.send.unwrap().enabled);
+    assert_eq!(threads(&screen.details.unwrap())[0].0, "#1");
 }

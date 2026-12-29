@@ -56,7 +56,7 @@ fn directory(name: &str) -> &str {
 /// Index into the original source list. None is the unconfigured project.
 /// Keeping the original file indices preserves spans across project boundaries.
 pub struct Projects<'a> {
-    sources: &'a [Source],
+    pub(crate) sources: &'a [Source],
     roots: BTreeMap<&'a str, usize>,
     configs: BTreeMap<usize, Config>,
     diagnostics: Vec<Diagnostic>,

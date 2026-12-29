@@ -4,6 +4,7 @@
 rustc4 check  <path>...
 rustc4 views  <path>...
 rustc4 export <svg|png|json> <path>... [-o <dir>] [--view <id>]... [--background <color>] [--scale <n>] [--no-legend]
+rustc4 diff   <apply|discard> <name> <path>... [--project <name>] [--dry-run]
 rustc4 build  <path>... [-o <dir>] [--no-legend] [--review]
 rustc4 serve  <path>... [--port <n>] [--host <address>] [--no-legend] [--review]
 rustc4 bundle <path>... -o <file.json>
@@ -130,6 +131,36 @@ includes Liberation Sans.
 `export json` writes the finished diagram: every box, line and label with
 its position, size and colors. Use it to draw the diagram with a renderer
 of your own. The format may change between releases.
+
+## diff
+
+Apply or discard a [named proposal](language.md#named-diffs) in local
+source files. Give the same inputs you used to preview it. Use `--project`
+to select a project in a workspace. JSON bundles are read-only.
+
+Try it on a copy of the receipts example.
+
+```bash
+cp examples/receipts.c4 checkout.c4
+rustc4 diff apply asyncReceipts checkout.c4 --dry-run
+rustc4 diff apply asyncReceipts checkout.c4
+rustc4 check checkout.c4
+```
+
+The dry run prints each affected file and line, with removed text marked
+`-` and replacement text marked `+`. The second command applies the proposal
+across all its files. To drop the proposal and keep the original design,
+use `rustc4 diff discard asyncReceipts checkout.c4` in place of the apply
+command. Both actions support `--dry-run`.
+
+Overlapping proposals block application. Both actions check that the
+result loads without errors before writing. For example, if a view still
+names an element being removed, update that view first. The CLI stages all
+files before replacing any of them and attempts to restore earlier files
+if a later replacement fails. Each file is replaced atomically. Keep your
+work in version control for recovery across files.
+
+Neither action changes the [review or its baseline](review.md#review-a-proposal).
 
 ## build
 

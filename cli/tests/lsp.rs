@@ -463,3 +463,41 @@ fn cross_project_definitions_and_renames_use_the_provider_declaration() {
     assert_eq!(changes[provider].as_array().unwrap().len(), 1);
     assert_eq!(changes[consumer].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn diff_actions_return_versioned_workspace_edits_using_unsaved_unicode_sources() {
+    let mut server = Server::new(Vec::new());
+    let init = request(
+        &mut server,
+        1,
+        "initialize",
+        json!({"capabilities":{"workspace":{"workspaceEdit":{"documentChanges":true}}}}),
+    );
+    assert_eq!(
+        init["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"][0],
+        "refactor.rewrite"
+    );
+    let base = "specification { element box } model { a = box '🦀'; b = box; a -> b }";
+    open(&mut server, URI, base);
+    let plan = "file:///work/a%20model/plan.c4";
+    open(&mut server, plan, "diff x { remove { a -> b } add { a -> b 'new' } } diff y { add { c = box } }");
+    let reply = request(
+        &mut server,
+        2,
+        "textDocument/codeAction",
+        json!({"textDocument":{"uri":plan},"range":{"start":{"line":0},"end":{"line":0}}}),
+    );
+    let actions = reply["result"].as_array().unwrap();
+    assert_eq!(actions.len(), 2);
+    assert_eq!(actions[0]["title"], "Apply diff 'x'");
+    let docs = actions[0]["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(docs.len(), 2);
+    let removal = docs.iter().find(|d| d["textDocument"]["uri"] == URI).unwrap();
+    assert_eq!(removal["textDocument"]["version"], 1);
+    assert_eq!(
+        removal["edits"][0]["range"]["start"]["character"],
+        base.split("a -> b").next().unwrap().encode_utf16().count()
+    );
+    assert_eq!(actions[1]["edit"]["documentChanges"].as_array().unwrap().len(), 1);
+    assert_eq!(actions[1]["edit"]["documentChanges"][0]["edits"][0]["newText"], "");
+}

@@ -224,7 +224,14 @@ impl C4Ui {
                 let view = self.model().compute_view(&self.view)?;
                 let about = c4_review::called(&view, &on)?;
                 let (view, author, text) = (view.id, Author::Reviewer, text.to_string());
-                Some(Change::Comment { view, on, about, author, text })
+                Some(Change::Comment {
+                    proposal: self.against.proposal.clone(),
+                    view,
+                    on,
+                    about,
+                    author,
+                    text,
+                })
             }),
             Some(("reply", thread)) => thread.parse().ok().map(|thread| Change::Reply {
                 thread,
@@ -243,7 +250,7 @@ impl C4Ui {
     pub(crate) fn tap_review(&mut self, id: &str) {
         let Some(reviewing) = &mut self.review else { return };
         let number = |text: &str| text.parse::<u32>().ok();
-        let drafts = reviewing.said.drafts();
+        let drafts = reviewing.said.drafts_in(self.against.proposal.as_deref());
         match id.split_once('.') {
             None if id == "review" => {
                 self.selected =
@@ -272,7 +279,10 @@ impl C4Ui {
                 }
             }
             // With nothing written, there is nothing to tell anyone.
-            None if id == "send" && drafts > 0 => self.change(Change::Send),
+            None if id == "send" && drafts > 0 => self.change(match self.against.proposal.clone() {
+                Some(proposal) => Change::SendProposal { proposal },
+                None => Change::Send,
+            }),
             _ => {}
         }
     }
@@ -282,7 +292,10 @@ impl C4Ui {
     pub(crate) fn change(&mut self, change: Change) {
         let Some(reviewing) = &mut self.review else { return };
         // Not to a thread that is known by a number of this's own making.
-        if change.thread().is_some_and(|thread| reviewing.unkept.contains(&thread)) {
+        if change.thread().is_some_and(|thread| {
+            reviewing.unkept.contains(&thread)
+                || reviewing.said.thread(thread).is_none_or(|t| t.proposal != self.against.proposal)
+        }) {
             return;
         }
         if let Ok(thread) = reviewing.said.apply(&change) {
@@ -298,7 +311,9 @@ impl C4Ui {
     /// to be.
     pub(crate) fn review_changed(&mut self) {
         if let Some(reviewing) = &mut self.review {
-            reviewing.anchors = reviewing.said.anchors(self.against.model(&self.workspace));
+            reviewing.anchors = reviewing
+                .said
+                .anchors_in(self.against.model(&self.workspace), self.against.proposal.as_deref());
         }
     }
 
@@ -316,7 +331,9 @@ impl C4Ui {
     /// selected. One with nowhere to be is in the panel about the view.
     fn go_to_thread(&mut self, id: u32) {
         let Some(reviewing) = &self.review else { return };
-        let Some(thread) = reviewing.said.thread(id) else { return };
+        let Some(thread) = reviewing.said.thread(id).filter(|t| t.proposal == self.against.proposal) else {
+            return;
+        };
         if self.unattached(thread) {
             self.selected = Selection::View;
             return;
@@ -348,8 +365,9 @@ impl C4Ui {
     /// threads are open in all.
     pub(crate) fn review_item(&self) -> Option<Item> {
         let review = &self.review.as_ref()?.said;
-        let open = review.threads.iter().filter(|t| t.is_open()).count();
-        let mine = review.threads.iter().filter(|t| t.turn() == Turn::Reviewer).count();
+        let open = review.in_design(self.against.proposal.as_deref()).filter(|t| t.is_open()).count();
+        let mine =
+            review.in_design(self.against.proposal.as_deref()).filter(|t| t.turn() == Turn::Reviewer).count();
         let mut item = Item::new("review", "Comments").hint(match (open, mine) {
             (0, _) => "Comment on this view as a whole".to_string(),
             (_, 0) => format!("{}, none waiting for you", plural(open, "open thread", "open threads")),
@@ -365,7 +383,7 @@ impl C4Ui {
     /// The button that sends what the reviewer has written to the agent:
     /// `detail` is how many things. Not enabled with nothing to send.
     pub(crate) fn send_item(&self) -> Option<Item> {
-        let drafts = self.review.as_ref()?.said.drafts();
+        let drafts = self.review.as_ref()?.said.drafts_in(self.against.proposal.as_deref());
         let mut item = Item::new("send", "Send").hint(match drafts {
             0 => "Nothing to send: what you write waits here until you send it".to_string(),
             _ => format!("Send {} to the agent", plural(drafts, "comment", "comments")),
@@ -383,7 +401,7 @@ impl C4Ui {
         // Those on what the view still shows: one on something that is
         // only put back to show it is gone has nowhere to be.
         let here = |t: &&Thread| t.view == self.view && t.is_open();
-        for thread in reviewing.said.threads.iter().filter(here) {
+        for thread in reviewing.said.in_design(self.against.proposal.as_deref()).filter(here) {
             let Some(on) = self.anchor(thread.id) else { continue };
             let Some((x, y)) = pin_point(diagram, on) else { continue };
             let (id, turn) = (on.id(), thread.turn());
@@ -477,7 +495,8 @@ impl C4Ui {
             true => on == Subject::View,
             false => t.view == self.view && self.anchor(t.id) == Some(&on),
         };
-        let mut threads: Vec<&Thread> = reviewing.said.threads.iter().filter(here).collect();
+        let mut threads: Vec<&Thread> =
+            reviewing.said.in_design(self.against.proposal.as_deref()).filter(here).collect();
         threads.sort_by_key(|t| self.unattached(t));
         let show_resolved = reviewing.show_resolved;
         let resolved = threads.iter().filter(|t| !t.is_open()).count();
@@ -519,15 +538,13 @@ impl C4Ui {
         };
         let elsewhere = |t: &&Thread| t.is_open() && !self.unattached(t);
         let here: Vec<Item> = review
-            .threads
-            .iter()
+            .in_design(self.against.proposal.as_deref())
             .filter(elsewhere)
             .filter(|t| t.view == self.view && t.on != Subject::View)
             .map(|t| row(t, status(t).to_string()))
             .collect();
         let other: Vec<Item> = review
-            .threads
-            .iter()
+            .in_design(self.against.proposal.as_deref())
             .filter(elsewhere)
             .filter(|t| t.view != self.view)
             .map(|t| {

@@ -515,3 +515,49 @@ fn exporting_a_named_diff_marks_only_the_requested_proposal() {
     assert!(err.contains("missing") && err.contains("plan"), "{err}");
     assert_eq!(diagram(), diff);
 }
+
+#[test]
+fn diff_edits_the_selected_project_only_and_refuses_conflicts_before_writing() {
+    let dir = scratch("apply-diff");
+    for name in ["one", "two"] {
+        let folder = dir.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(".likec4rc"), format!(r#"{{"name":"{name}"}}"#)).unwrap();
+        std::fs::write(
+            folder.join("a.c4"),
+            "specification { element box } model { a = box; b = box; a -> b }",
+        )
+        .unwrap();
+        std::fs::write(
+            folder.join("b.c4"),
+            "diff q { remove { a -> b } add { c = box; a -> c } }\ndiff alt { remove { a -> b } }",
+        )
+        .unwrap();
+    }
+    let base = dir.join("one/a.c4");
+    let plan = dir.join("one/b.c4");
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap();
+    let original = (read(&base), read(&plan));
+    let run = |verb: &str, name: &str, dry: bool| {
+        let mut args = vec!["diff", verb, name, dir.to_str().unwrap(), "--project", "one"];
+        if dry {
+            args.push("--dry-run");
+        }
+        rustc4(&args)
+    };
+    let (code, _, error) = run("apply", "q", false);
+    assert_ne!(code, 0);
+    assert!(error.contains("overlaps"), "{error}");
+    assert_eq!((read(&base), read(&plan)), original);
+    assert_eq!(run("discard", "alt", false).0, 0);
+    let (code, out, err) = run("apply", "q", true);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("- a -> b") && out.contains("+ model { c = box; a -> c }"), "{out}");
+    assert_eq!(read(&base), original.0);
+    assert!(read(&plan).contains("diff q"));
+    assert_eq!(run("apply", "q", false).0, 0);
+    assert!(!read(&base).contains("a -> b"));
+    assert!(read(&plan).contains("model { c = box; a -> c }"));
+    assert_eq!((read(&dir.join("two/a.c4")), read(&dir.join("two/b.c4"))), original);
+    assert_ne!(run("apply", "q", false).0, 0);
+}

@@ -273,6 +273,9 @@ impl std::ops::Deref for Model {
 /// the base and every other proposal in the workspace.
 #[derive(Debug)]
 pub struct Diff {
+    pub(crate) plan: crate::edit::Plan,
+    /// Conflicts with other proposals in this project.
+    pub overlaps: Vec<String>,
     pub title: String,
     pub description: Text,
     pub model: Model,

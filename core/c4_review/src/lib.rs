@@ -10,8 +10,8 @@
 //! with the same [`Change`].
 //!
 //! What the reviewer writes is a draft until they send it
-//! ([`Change::Send`]), all of it at once, so the agent starts on a round of
-//! comments and not on the first of them. The agent is not shown a draft
+//! ([`Change::Send`] for the current design or [`Change::SendProposal`]
+//! for one named proposal). The agent is not shown a draft
 //! ([`Review::without_drafts`]), and is told when something is sent
 //! ([`Review::sent`]).
 //!
@@ -89,6 +89,7 @@ impl Subject {
 /// and needs to say where each is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
+    pub proposal: Option<String>,
     pub view: String,
     pub on: Subject,
 }
@@ -96,13 +97,24 @@ pub struct Place {
 impl Place {
     /// As [`Place::name`] writes one; `None` for anything else.
     pub fn parse(name: &str) -> Option<Place> {
+        let (proposal, name) = match name.strip_prefix("diff/") {
+            Some(rest) if rest.contains('/') => {
+                let (id, name) = rest.split_once('/')?;
+                if id.is_empty() {
+                    return None;
+                }
+                (Some(id.to_string()), name)
+            }
+            _ => (None, name),
+        };
         let (view, on) = name.split_once('/')?;
         let on = Subject::parse(on)?;
-        (!view.is_empty()).then(|| Place { view: view.to_string(), on })
+        (!view.is_empty()).then(|| Place { proposal, view: view.to_string(), on })
     }
 
     pub fn name(&self) -> String {
-        format!("{}/{}", self.view, self.on.id())
+        let prefix = self.proposal.as_ref().map_or(String::new(), |id| format!("diff/{id}/"));
+        format!("{prefix}{}/{}", self.view, self.on.id())
     }
 }
 
@@ -178,6 +190,9 @@ pub enum Turn {
 pub struct Thread {
     /// Counted from 1.
     pub id: u32,
+    /// Missing in original review files and on current-design threads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<String>,
     /// The view it was made in: the same box in another view is another
     /// place to comment.
     pub view: String,
@@ -221,6 +236,8 @@ impl Thread {
 pub enum Change {
     /// Starts a thread.
     Comment {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        proposal: Option<String>,
         view: String,
         on: Subject,
         about: String,
@@ -238,9 +255,13 @@ pub enum Change {
     Reopen {
         thread: u32,
     },
-    /// The reviewer's: everything they wrote and have not sent goes to the
-    /// agent.
+    /// Send drafts from the current design only.
     Send,
+    /// Send drafts from only this proposal.
+    #[serde(rename = "sendProposal")]
+    SendProposal {
+        proposal: String,
+    },
     /// The reviewer's: takes back what they wrote in a thread and have not
     /// sent. A thread with nothing else in it goes with it.
     Discard {
@@ -265,7 +286,11 @@ impl Change {
     /// is already there.
     pub fn thread(&self) -> Option<u32> {
         match self {
-            Change::Comment { .. } | Change::Send | Change::Accept { .. } | Change::Seen => None,
+            Change::Comment { .. }
+            | Change::Send
+            | Change::SendProposal { .. }
+            | Change::Accept { .. }
+            | Change::Seen => None,
             Change::Reply { thread, .. }
             | Change::Resolve { thread }
             | Change::Reopen { thread }
@@ -278,14 +303,15 @@ impl Change {
     /// is not this author's to make.
     pub fn by(self, author: Author) -> Option<Change> {
         match self {
-            Change::Comment { view, on, about, text, .. } => {
-                Some(Change::Comment { view, on, about, author, text })
+            Change::Comment { proposal, view, on, about, text, .. } => {
+                Some(Change::Comment { proposal, view, on, about, author, text })
             }
             Change::Reply { thread, text, .. } => Some(Change::Reply { thread, author, text }),
             other @ (Change::Resolve { .. } | Change::Reopen { .. }) => Some(other),
-            other @ (Change::Send | Change::Discard { .. } | Change::Accept { .. }) => {
-                (author == Author::Reviewer).then_some(other)
-            }
+            other @ (Change::Send
+            | Change::SendProposal { .. }
+            | Change::Discard { .. }
+            | Change::Accept { .. }) => (author == Author::Reviewer).then_some(other),
             Change::Seen => (author == Author::Agent).then_some(Change::Seen),
         }
     }
@@ -382,10 +408,11 @@ impl Review {
             Ok(Message { author, text: text.to_string(), delivery })
         };
         match change {
-            Change::Comment { view, on, about, author, text } => {
+            Change::Comment { proposal, view, on, about, author, text } => {
                 let id = self.threads.iter().map(|t| t.id).max().unwrap_or(0) + 1;
                 self.threads.push(Thread {
                     id,
+                    proposal: proposal.clone(),
                     view: view.clone(),
                     on: on.clone(),
                     about: about.clone(),
@@ -412,18 +439,24 @@ impl Review {
                 self.threads.retain(|t| !t.messages.is_empty());
                 Ok(Some(*thread))
             }
-            Change::Send => {
+            Change::Send | Change::SendProposal { .. } => {
+                let scope = match change {
+                    Change::SendProposal { proposal } => Some(proposal),
+                    _ => None,
+                };
                 // What is sent is said now: after whatever the agent said
                 // in the thread while it was still unsent, so that the
                 // last to speak is the one not yet answered.
-                for thread in &mut self.threads {
+                for thread in self.threads.iter_mut().filter(|t| t.proposal.as_ref() == scope) {
                     let all = std::mem::take(&mut thread.messages);
-                    let (unsent, said): (Vec<_>, Vec<_>) =
+                    let (mut unsent, said): (Vec<_>, Vec<_>) =
                         all.into_iter().partition(|m| m.delivery == Delivery::Draft);
+                    for message in &mut unsent {
+                        message.delivery = Delivery::Sent;
+                    }
                     thread.messages = said;
                     thread.messages.extend(unsent);
                 }
-                self.deliver(Delivery::Draft, Delivery::Sent);
                 Ok(None)
             }
             Change::Accept { .. } => {
@@ -449,6 +482,14 @@ impl Review {
     /// How many things the reviewer has written and not sent.
     pub fn drafts(&self) -> usize {
         self.threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Draft).count()
+    }
+
+    pub fn in_design<'a>(&'a self, proposal: Option<&'a str>) -> impl Iterator<Item = &'a Thread> {
+        self.threads.iter().filter(move |t| t.proposal.as_deref() == proposal)
+    }
+
+    pub fn drafts_in(&self, proposal: Option<&str>) -> usize {
+        self.in_design(proposal).flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Draft).count()
     }
 
     /// The threads in which something was sent that the agent has not
@@ -479,11 +520,30 @@ impl Review {
     /// Where each attached thread appears on the current diagrams.
     /// The stored subject retains its direction if a shared arrow splits.
     pub fn anchors(&self, model: &Model) -> BTreeMap<u32, Subject> {
+        self.anchors_in(model, None)
+    }
+
+    /// Resolve a thread only in its own design. A removed proposal cannot
+    /// fall back to an identically named view in the base model.
+    pub fn unattached_in(&self, ws: &c4_model::Workspace) -> BTreeSet<u32> {
+        let mut missing = self.unattached(&ws.model);
+        let proposals: BTreeSet<_> = self.threads.iter().filter_map(|t| t.proposal.as_deref()).collect();
+        for id in proposals {
+            if let Some(diff) = ws.diffs.get(id) {
+                for key in self.anchors_in(&diff.model, Some(id)).keys() {
+                    missing.remove(key);
+                }
+            }
+        }
+        missing
+    }
+
+    pub fn anchors_in(&self, model: &Model, proposal: Option<&str>) -> BTreeMap<u32, Subject> {
         let mut out = BTreeMap::new();
-        let views: BTreeSet<&str> = self.threads.iter().map(|t| t.view.as_str()).collect();
+        let views: BTreeSet<&str> = self.in_design(proposal).map(|t| t.view.as_str()).collect();
         for id in views {
             let Some(view) = model.compute_view(id) else { continue };
-            for thread in self.threads.iter().filter(|t| t.view == id) {
+            for thread in self.in_design(proposal).filter(|t| t.view == id) {
                 match &thread.on {
                     Subject::Edge(id) => {
                         if let Some(edge) =

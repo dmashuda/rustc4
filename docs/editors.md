@@ -249,6 +249,10 @@ from instead.
 - **Format Document** uses your editor’s tabs or spaces to indent nested
   blocks. It adjusts spacing around assignments, arrows and braces while
   keeping your line breaks and the contents of multiline strings.
+- **Code actions** inside a [named diff](language.md#named-diffs) let you
+  apply or discard the whole proposal across files. The server uses the
+  editor's open buffers, including unsaved changes, and returns the edits
+  for the editor to apply.
 - **An outline** of the elements and views a file defines, nested as
   written.
 - **Hover** over an element's name: its title, kind, technology and

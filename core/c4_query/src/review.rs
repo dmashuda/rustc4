@@ -35,7 +35,8 @@ fn thread_lines(thread: &Thread, attached: bool) -> String {
         Turn::Agent => format!("Waiting for {}.", who(Author::Agent)),
         Turn::Resolved => "Resolved.".to_string(),
     };
-    let mut out = format!("#{}, {}. {turn}", thread.id, place(thread, attached));
+    let proposal = thread.proposal.as_ref().map_or(String::new(), |id| format!("proposal {id}, "));
+    let mut out = format!("#{}, {proposal}{}. {turn}", thread.id, place(thread, attached));
     for message in &thread.messages {
         let new = if message.delivery == Delivery::Sent { " (new)" } else { "" };
         // What runs over several lines stays under who said it.
@@ -60,7 +61,7 @@ fn unsent(review: &Review) -> Option<String> {
 
 /// What has been said in the review: the open threads, and with `all` the
 /// resolved ones too. Not what the reviewer has written and not sent.
-pub fn comments(model: &Model, review: &Review, all: bool) -> String {
+pub fn comments(ws: &c4_model::Workspace, review: &Review, all: bool) -> String {
     let unsent = unsent(review);
     let review = review.without_drafts();
     if review.threads.is_empty() {
@@ -84,7 +85,7 @@ pub fn comments(model: &Model, review: &Review, all: bool) -> String {
     if let Some(unsent) = unsent {
         out.push_str(&format!(" {unsent}"));
     }
-    let unattached = review.unattached(model);
+    let unattached = review.unattached_in(ws);
     let shown = review.threads.iter().filter(|t| all || t.is_open());
     let threads: Vec<String> = shown.map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
     if !threads.is_empty() {
@@ -97,7 +98,7 @@ pub fn comments(model: &Model, review: &Review, all: bool) -> String {
 /// What the reviewer has sent and the agent has not been given yet: each
 /// thread any of it is in, whole, with what is new marked, and the news
 /// that is in no thread. `None` when there is nothing.
-pub fn sent(model: &Model, review: &Review) -> Option<String> {
+pub fn sent(ws: &c4_model::Workspace, review: &Review) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     for news in &review.news {
         parts.push(match news {
@@ -108,7 +109,7 @@ pub fn sent(model: &Model, review: &Review) -> Option<String> {
     let threads: Vec<&Thread> = review.sent().collect();
     if !threads.is_empty() {
         let new = threads.iter().flat_map(|t| &t.messages).filter(|m| m.delivery == Delivery::Sent).count();
-        let unattached = review.unattached(model);
+        let unattached = review.unattached_in(ws);
         let lines: Vec<String> =
             threads.iter().map(|t| thread_lines(t, !unattached.contains(&t.id))).collect();
         parts.push(format!(

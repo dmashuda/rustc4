@@ -33,7 +33,8 @@ fn parts_across_files_share_one_proposal_and_never_change_the_base_or_a_sibling(
         }",
         ),
     ]);
-    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.errors().count(), 0, "{:?}", ws.diagnostics);
+    assert_eq!(ws.diffs["retire"].overlaps.len(), 1);
     assert_eq!(ws.diffs.len(), 2);
     let proposal = &ws.diffs["asyncReceipts"];
     assert_eq!(proposal.title, "Queue receipts");

@@ -71,7 +71,11 @@ impl C4Ui {
             Some((on, called, true, detail)) => (
                 on,
                 format!("{called} (removed) · {}", view.named()),
-                format!("{detail} It has been removed since the design was last accepted."),
+                if self.against.proposal.is_some() {
+                    format!("{detail} This proposal removes it.")
+                } else {
+                    format!("{detail} It has been removed since the design was last accepted.")
+                },
             ),
             None => (
                 Subject::View,
@@ -79,7 +83,9 @@ impl C4Ui {
                 format!("View {} as a whole.", view.id),
             ),
         };
-        Some(Spot { anchor: Place { view: view.id.clone(), on }.name(), label, detail })
+        let proposal = self.against.proposal.clone();
+        let label = proposal.as_ref().map_or_else(|| label.clone(), |id| format!("{label} · proposal {id}"));
+        Some(Spot { anchor: Place { proposal, view: view.id.clone(), on }.name(), label, detail })
     }
 
     /// Where a comment kept under this name belongs on the diagram
@@ -88,7 +94,8 @@ impl C4Ui {
     /// for one in another view, on something no longer drawn, or under a
     /// name that is not one of these.
     pub fn place(&self, anchor: &str) -> Option<Point> {
-        let place = Place::parse(anchor).filter(|place| place.view == self.view)?;
+        let place = Place::parse(anchor)
+            .filter(|place| place.proposal == self.against.proposal && place.view == self.view)?;
         let diagram = self.diagram.as_ref()?;
         match place.on {
             Subject::View => Some(Point { x: 0.0, y: 0.0 }),
@@ -101,6 +108,14 @@ impl C4Ui {
     /// changes nothing.
     pub fn reveal(&mut self, anchor: &str) -> Screen {
         let Some(place) = Place::parse(anchor) else { return self.screen() };
+        let model = match &place.proposal {
+            Some(id) => self.workspace.diffs.get(id).map(|d| &d.model),
+            None => Some(&self.workspace.model),
+        };
+        if model.and_then(|m| m.view_def(&place.view)).is_none() {
+            return self.screen();
+        }
+        self.preview(place.proposal.as_deref());
         self.show(&place.view);
         if self.view == place.view {
             let tree = self.model().tree_of(&self.view);
