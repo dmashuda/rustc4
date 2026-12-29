@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
-use c4_model::Source;
+use c4_model::{Projects, Source};
 
 use crate::{is_source, site, slashed};
 
@@ -25,6 +25,10 @@ pub(crate) fn linked(meta: &fs::Metadata) -> bool {
     meta.is_symlink()
 }
 
+fn config(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(c4_model::is_config)
+}
+
 /// The top-level path is an explicit input. Never follow links discovered
 /// by walking a directory, including loops and links to other models.
 pub(crate) fn collect(
@@ -37,6 +41,14 @@ pub(crate) fn collect(
     }
     let meta = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if meta.is_file() {
+        if is_source(path) {
+            for name in c4_model::CONFIG_FILES {
+                let sibling = path.with_file_name(name);
+                if sibling.symlink_metadata().is_ok_and(|m| !linked(&m) && m.is_file()) {
+                    found.push(sibling);
+                }
+            }
+        }
         found.push(path.to_path_buf());
         return Ok(());
     }
@@ -45,7 +57,7 @@ pub(crate) fn collect(
         .flatten()
         .map(|e| e.path())
         .collect();
-    entries.sort();
+    entries.sort_by(|a, b| (!config(a), a).cmp(&(!config(b), b)));
     for entry in entries {
         let Ok(meta) = entry.symlink_metadata() else { continue };
         if linked(&meta) {
@@ -58,7 +70,7 @@ pub(crate) fn collect(
             .is_some_and(|n| n.starts_with('.') || n == "node_modules");
         if meta.is_dir() && !hidden {
             collect(&entry, found, skipped)?;
-        } else if meta.is_file() && is_source(&entry) {
+        } else if meta.is_file() && (is_source(&entry) || config(&entry)) {
             found.push(entry);
         }
     }
@@ -116,15 +128,36 @@ pub(crate) struct Inputs {
     pub watched: Vec<String>,
 }
 
-pub(crate) fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<Inputs, String> {
+// Keep the selected configuration first, so bundles and live reloads
+// use the same project without another command-line option.
+fn select(sources: &mut [Source], project: Option<&str>) -> Result<(), String> {
+    if let Some(name) = project {
+        let i = Projects::new(sources)
+            .named(name)
+            .ok_or_else(|| format!("no project named '{name}' in the supplied inputs"))?;
+        sources[..=i].rotate_right(1);
+    }
+    Ok(())
+}
+
+fn wanted(sources: &[Source], project: Option<&str>) -> Vec<String> {
+    let projects = Projects::new(sources);
+    if project.is_some() || projects.ids().len() < 2 {
+        return projects.load(projects.first()).wanted;
+    }
+    projects.ids().flat_map(|id| projects.load(id).wanted).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
+pub(crate) fn read(paths: &[PathBuf], project: Option<&str>, err: &mut dyn Write) -> Result<Inputs, String> {
     let mut links = BTreeSet::new();
     let mut sources = Vec::new();
     let mut disk = Vec::new();
+    let mut configs = BTreeSet::new();
     for path in paths {
         if !local(path) {
             return Err("network paths are not supported".into());
         }
-        if path.extension().is_some_and(|e| e == "json") {
+        if !config(path) && path.extension().is_some_and(|e| e == "json") {
             let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             sources.extend(site::unbundle(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
             continue;
@@ -134,6 +167,9 @@ pub(crate) fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<Inputs, Str
             links.insert(link);
         })?;
         for file in files {
+            if config(&file) && !configs.insert(file.clone()) {
+                continue;
+            }
             let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             let name = slashed(&file.display().to_string(), std::path::MAIN_SEPARATOR);
             disk.push(sources.len());
@@ -151,16 +187,16 @@ pub(crate) fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<Inputs, Str
             let _ = writeln!(err, "  {link:?}");
         }
     }
-    if sources.is_empty() {
+    if sources.iter().all(|s| c4_model::is_config(&s.name)) {
         return Err("no .c4 files found".into());
     }
-    let watched = if disk.is_empty() {
-        Vec::new()
-    } else if disk.len() == sources.len() {
-        c4_model::load(&sources).wanted
-    } else {
-        let models: Vec<_> = disk.into_iter().map(|i| sources[i].clone()).collect();
-        c4_model::load(&models).wanted
+    // A bundle must never supply config or model text to disk asset discovery.
+    let mut disk_only =
+        (disk.len() != sources.len()).then(|| disk.iter().map(|&i| sources[i].clone()).collect::<Vec<_>>());
+    select(&mut sources, project)?;
+    let watched = match &mut disk_only {
+        None => wanted(&sources, project),
+        Some(models) => select(models, project).map(|()| wanted(models, project)).unwrap_or_default(),
     };
     let assets = Assets::new(paths);
     sources.extend(watched.iter().filter_map(|name| assets.read(name)));

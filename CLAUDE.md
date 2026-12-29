@@ -70,9 +70,10 @@ One Rust core, thin bindings, renderers that only draw.
 - **Ids are API** (`view.<id>`, `node.<fqn>`, `edge.<source>-><target>`,
   ...); tests address things by them.
 - **Core crates compile to wasm**: no font, clock, file system or anything
-  platform-specific. `c4_markdown` has no dependencies, `c4_model` only
-  that one, `c4_layout` adds only serde. Files the model names come in as
-  `Source`s; `Workspace::wanted` lists those not given.
+  platform-specific. `c4_markdown` has no dependencies, `c4_model` uses
+  it and `serde_json` for project configuration. `c4_layout` adds only serde.
+  Files the model names come in as `Source`s. `Workspace::wanted` lists
+  those not given.
 - **Layout is deterministic.** Same source, same diagram on every target:
   no hash maps iterated, no randomness, no threads. Text is measured from
   the table in `c4_layout/src/text.rs`, never a real font. A color is

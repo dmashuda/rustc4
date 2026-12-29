@@ -12,6 +12,8 @@ use crate::parser;
 mod extend;
 mod files;
 mod look;
+mod projects;
+pub use projects::{CONFIG_FILES, Projects, is_config};
 mod specification;
 mod tree;
 mod views;
@@ -42,6 +44,7 @@ impl Scope {
 
 struct Builder<'a> {
     sources: &'a [Source],
+    config: Option<&'a projects::Config>,
     model: Model,
     diagnostics: Vec<Diagnostic>,
     kinds: BTreeMap<String, KindSpec>,
@@ -57,37 +60,47 @@ struct Builder<'a> {
     said: BTreeSet<(extend::Owner, usize, extend::Given)>,
 }
 
-/// Reads every source into one model. A source named as an image (`.svg`,
-/// or `.png` and the like with its bytes in base64: [`Source::from_bytes`])
-/// is one for the others' icons, one named `.md` or `.txt` a description's
-/// text; the rest are the model's files.
+/// Reads the project of the first model or config source. All other supplied
+/// projects are available for imports. Unconfigured files share one project.
 pub fn load(sources: &[Source]) -> Workspace {
-    let mut b = Builder {
-        sources,
-        model: Model::default(),
-        diagnostics: Vec::new(),
-        kinds: BTreeMap::new(),
-        node_kinds: BTreeMap::new(),
-        rel_kinds: BTreeMap::new(),
-        references: Vec::new(),
-        wanted: Vec::new(),
-        goes_to: Vec::new(),
-        said: BTreeSet::new(),
-    };
-    let files = b.parse();
-    b.colors(&files);
-    b.kinds(&files);
-    b.trees(&files);
-    b.imports(&files);
-    b.globals(&files);
-    b.views(&files);
-    b.generated_views();
-    b.check_goes_to();
-    b.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
-    // A name checked once for each view that uses it is noted once.
-    b.references.sort();
-    b.references.dedup();
-    Workspace { model: b.model, diagnostics: b.diagnostics, wanted: b.wanted, references: b.references }
+    let projects = Projects::new(sources);
+    projects.load(projects.first())
+}
+
+impl<'a> Builder<'a> {
+    fn new(sources: &'a [Source], config: Option<&'a projects::Config>) -> Self {
+        Self {
+            sources,
+            config,
+            model: Model::default(),
+            diagnostics: Vec::new(),
+            kinds: BTreeMap::new(),
+            node_kinds: BTreeMap::new(),
+            rel_kinds: BTreeMap::new(),
+            references: Vec::new(),
+            wanted: Vec::new(),
+            goes_to: Vec::new(),
+            said: BTreeSet::new(),
+        }
+    }
+
+    fn finish(mut self, files: &[ast::File]) -> Workspace {
+        self.trees(files);
+        self.globals(files);
+        self.views(files);
+        self.generated_views();
+        self.check_goes_to();
+        self.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
+        // A name checked once for each view that uses it is noted once.
+        self.references.sort();
+        self.references.dedup();
+        Workspace {
+            model: self.model,
+            diagnostics: self.diagnostics,
+            wanted: self.wanted,
+            references: self.references,
+        }
+    }
 }
 
 /// `a` or `an`, before a word.
@@ -139,24 +152,6 @@ pub(crate) fn tidy(text: &str) -> String {
 }
 
 impl Builder<'_> {
-    /// Each source that is part of the model, parsed; an empty file in
-    /// the place of one that is an image or a description's text.
-    fn parse(&mut self) -> Vec<ast::File> {
-        let mut files = Vec::new();
-        for (i, source) in self.sources.iter().enumerate() {
-            if files::is_image(&source.name) {
-                files.push(ast::File::default());
-                continue;
-            }
-            let (file, errors) = parser::parse(i, &source.text);
-            for e in errors {
-                self.report(e.span, e.severity, e.message);
-            }
-            files.push(file);
-        }
-        files
-    }
-
     /// What a relationship or a step says it goes to has to be a view,
     /// which is known once every view is.
     fn check_goes_to(&mut self) {

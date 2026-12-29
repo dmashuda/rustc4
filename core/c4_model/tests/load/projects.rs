@@ -1,0 +1,111 @@
+use super::*;
+use crate::load;
+
+fn source(name: &str, text: &str) -> Source {
+    Source { name: name.into(), text: text.into() }
+}
+
+fn shop(shop: &str) -> Vec<Source> {
+    vec![
+        source("shop/likec4.config.json", r#"{"name":"shop","imageAliases":{"@icons":"art"}}"#),
+        source("shop/sub/main.c4", shop),
+        source("shop/lib/.likec4rc", r#"{"name":"lib","imageAliases":{"@icons":"media"}}"#),
+        source("shop/lib/src/main.c4", "specification { element service { style { color green } } element system }
+            model { pay = system 'Pay' { api = service 'API' { icon @icons/card.svg } db = service 'DB' api -> db }
+              other = system pay -> other }
+            views { view index { include * } }"),
+        source("shop/lib/media/card.svg", "<svg/>"),
+    ]
+}
+
+#[test]
+fn a_nested_project_exports_only_the_selected_subtree() {
+    let sources = shop(
+        "import { pay } from 'lib'
+        specification { element service }
+        model { web = service { link @docs/help.md 'Help' } web -> pay.api }
+        views { view index { include * } view all { include pay.**, web } }",
+    );
+    let ws = load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.elements.len(), 4);
+    assert_eq!(ws.model.relations.len(), 1);
+    assert_eq!(ws.model.views.len(), 2);
+    assert!(ws.model.find("other").is_none());
+    let api = ws.model.element("@lib.pay.api").unwrap();
+    assert_eq!(api.origin.file, "shop/lib/src/main.c4");
+    assert_eq!(api.style.color, "green");
+    assert_eq!(api.style.icon.as_deref(), Some("data:image/svg+xml;base64,PHN2Zy8+"));
+    assert_eq!(ws.model.element("web").unwrap().links, [("@docs/help.md".into(), "Help".into())]);
+    assert_eq!(ws.model.find("pay.api"), ws.model.find("@lib.pay.api"));
+    for (view, target) in [("index", "@lib.pay"), ("all", "@lib.pay.api")] {
+        let diagram = ws.model.compute_view(view).unwrap();
+        assert_eq!(diagram.edges.len(), 1);
+        assert_eq!(diagram.edges[0].source, "web");
+        assert_eq!(diagram.edges[0].target, target);
+    }
+}
+
+#[test]
+fn importing_twice_does_not_duplicate_or_show_an_unconnected_root() {
+    let mut sources = shop(
+        "import pay from 'lib'
+        specification { element box } model { web = box }
+        views { view index { include * } }",
+    );
+    sources.push(source("shop/other.c4", "import { pay } from 'lib'"));
+    let ws = load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.elements.len(), 4);
+    assert_eq!(ws.model.compute_view("index").unwrap().nodes.len(), 1);
+}
+
+#[test]
+fn imports_must_name_distinct_roots_in_another_project() {
+    let ws = load(&shop(
+        "import pay, db, missing from 'lib'
+        import pay from 'shop'
+        specification { element box } model { pay = box missing = box }",
+    ));
+    let messages: Vec<_> = ws.errors().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "Cannot import '@lib.pay'. The name 'pay' is already in use.",
+            "Project 'lib' has no top-level element 'db'.",
+            "Project 'lib' has no top-level element 'missing'.",
+            "Project 'shop' cannot import itself.",
+        ]
+    );
+}
+
+#[test]
+fn icon_aliases_are_relative_to_the_config_and_links_stay_literal() {
+    let sources = shop(
+        "specification { element box }
+        model { a = box { icon @icons/a.png } b = box { icon @/b.svg }
+        c = box { icon @unknown/no.svg link @icons/a.png } }",
+    );
+    let ws = load(&sources);
+    assert_eq!(ws.wanted, ["shop/art/a.png", "shop/images/b.svg"]);
+    assert_eq!(ws.errors().count(), 2);
+    assert_eq!(ws.model.element("c").unwrap().links[0].0, "@icons/a.png");
+    assert!(ws.diagnostics.iter().any(|d| d.message.contains("Unknown image alias '@unknown'")));
+}
+
+#[test]
+fn invalid_project_definitions_are_reported_at_the_config() {
+    for json in [
+        "{",
+        r#"{"name":"a.b"}"#,
+        r#"{"name":"lib","imageAliases":{"@bad":"/etc"}}"#,
+        r#"{"name":"lib","imageAliases":{"bad":"images"}}"#,
+        r#"{"name":"shop"}"#,
+    ] {
+        let mut sources = shop("specification { element box } model { a = box }");
+        sources[2].text = json.into();
+        let ws = load(&sources);
+        assert_eq!(ws.errors().next().unwrap().file, "shop/lib/.likec4rc");
+        assert_eq!(ws.model.elements.len(), 1);
+    }
+}

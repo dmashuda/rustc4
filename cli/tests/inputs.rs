@@ -2,7 +2,7 @@ use super::*;
 use crate::tests::scratch;
 
 fn read(paths: &[PathBuf]) -> Result<Inputs, String> {
-    super::read(paths, &mut std::io::sink())
+    super::read(paths, None, &mut std::io::sink())
 }
 
 const MODEL: &str = "specification { element box }
@@ -64,7 +64,9 @@ fn implicit_files_and_directories_do_not_follow_links() {
     fs::write(dir.join("m.c4"), MODEL.replace("../shared/", "./")).unwrap();
     fs::write(root.join("foreign.c4"), "model {}").unwrap();
     fs::write(root.join("data"), "private").unwrap();
-    for file in ["readme.md", "icon.svg", "extra.c4", "rustc4-review.json", "rustc4-baseline.json"] {
+    for file in
+        [".likec4rc", "readme.md", "icon.svg", "extra.c4", "rustc4-review.json", "rustc4-baseline.json"]
+    {
         symlink(root.join("data"), dir.join(file)).unwrap();
     }
     symlink(&root, dir.join("tree")).unwrap();
@@ -74,4 +76,23 @@ fn implicit_files_and_directories_do_not_follow_links() {
     assert!(crate::review::text(&review).is_err());
     assert!(crate::review::accepted(&review).is_err());
     assert_eq!(read(&[dir]).unwrap().sources.len(), 1);
+}
+
+#[test]
+fn alias_directories_need_an_authorized_root_even_for_single_file_inputs() {
+    let root = scratch("alias-roots");
+    let project = root.join("shop");
+    let assets = root.join("shared");
+    fs::create_dir(&project).unwrap();
+    fs::create_dir(&assets).unwrap();
+    fs::write(project.join(".likec4rc"), r#"{"name":"shop","imageAliases":{"@art":"../shared"}}"#).unwrap();
+    fs::write(assets.join("logo.svg"), "<svg/>").unwrap();
+    let file = project.join("main.c4");
+    fs::write(&file, "specification { element box } model { a = box { icon @art/logo.svg } }").unwrap();
+    let input = read(std::slice::from_ref(&file)).unwrap();
+    assert_eq!(input.sources.len(), 2);
+    assert_eq!(c4_model::load(&input.sources).errors().count(), 1);
+    let input = read(&[file, assets]).unwrap();
+    assert_eq!(input.sources.len(), 3);
+    assert!(c4_model::load(&input.sources).diagnostics.is_empty());
 }

@@ -557,7 +557,11 @@ impl Out<'_> {
     /// written by anywhere.
     fn elements(&mut self, tree: &Tree) {
         for i in 0..tree.elements.len() {
-            self.element(tree, i, &tree.elements[i].fqn.clone());
+            let id = &tree.elements[i].fqn;
+            // Imported IDs include the project, but references start at the imported root.
+            let name =
+                id.strip_prefix('@').and_then(|s| s.split_once('.')).map_or(id.as_str(), |(_, name)| name);
+            self.element(tree, i, name);
         }
     }
 

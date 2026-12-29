@@ -307,3 +307,48 @@ fn skipped_links_are_reported_once_even_when_no_models_remain() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("2 elements"), "{out}");
 }
+
+#[test]
+fn a_selected_project_survives_bundling_with_its_imports_and_icons() {
+    let dir = scratch("project-bundle");
+    let path = dir.to_str().unwrap();
+    let bundle = dir.join("model.json");
+    let bundle = bundle.to_str().unwrap();
+    std::fs::create_dir_all(dir.join("shop/sub")).unwrap();
+    std::fs::create_dir_all(dir.join("lib/art")).unwrap();
+    std::fs::write(dir.join("lib/.likec4rc"), r#"{"name":"lib","imageAliases":{"@db-icons":"./art"}}"#)
+        .unwrap();
+    std::fs::write(dir.join("lib/art/db.svg"), "<svg/>").unwrap();
+    std::fs::write(
+        dir.join("lib/main.c4"),
+        "specification { element box }
+        model { db = box { icon @db-icons/db.svg } other = box } views { view library { include * } }",
+    )
+    .unwrap();
+    std::fs::write(dir.join("shop/.likec4.config.json"), r#"{"name":"shop"}"#).unwrap();
+    std::fs::write(
+        dir.join("shop/sub/main.c4"),
+        "import db from 'lib'
+        specification { element box } model { web = box web -> db } views { view store { include * } }",
+    )
+    .unwrap();
+    assert_eq!(
+        rustc4(&["check", path, "--project", "shop"]),
+        (0, "ok: 2 elements, 1 relationship, 1 view\n".into(), String::new())
+    );
+    assert_eq!(rustc4(&["check", path, "--project", "missing"]).0, 2);
+    assert_eq!(
+        rustc4(&["check", path]).1,
+        "lib: 2 elements, 0 relationships, 1 view\nshop: 2 elements, 1 relationship, 1 view\n"
+    );
+    assert_eq!(rustc4(&["bundle", path, "--project", "shop", "-o", bundle]).0, 0);
+    assert!(rustc4(&["views", bundle]).1.starts_with("store\t"));
+    assert!(rustc4(&["views", bundle, "--project", "lib"]).1.starts_with("library\t"));
+    let sources = read_sources(&[bundle.into()]).unwrap();
+    let ws = c4_model::load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(
+        ws.model.element("@lib.db").unwrap().style.icon.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+}

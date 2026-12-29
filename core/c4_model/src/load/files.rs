@@ -95,7 +95,7 @@ fn named_icon(value: &str) -> Option<String> {
 }
 
 impl Builder<'_> {
-    fn request(&mut self, name: &str) {
+    pub(super) fn request(&mut self, name: &str) {
         if !self.wanted.iter().any(|path| path == name) {
             self.wanted.push(name.to_owned());
         }
@@ -147,15 +147,12 @@ impl Builder<'_> {
         }
         let href = if lower.starts_with("data:image/") {
             value.to_string()
-        } else if value.starts_with("@/") {
-            self.warn(span, "Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.".into(),
-            );
-            return None;
         } else {
+            let alias = value.split_once('/').filter(|(key, _)| key.starts_with('@'));
             let named = named_icon(value);
             let path = named.as_deref().unwrap_or(value);
             let kind = raster(path);
-            if named.is_none() && !value.starts_with("./") && !value.starts_with("../") {
+            if alias.is_none() && named.is_none() && !value.starts_with("./") && !value.starts_with("../") {
                 self.warn(
                     span,
                     format!("Invalid icon '{value}'. Use collection:name, a relative image path or a data:image URL."),
@@ -166,7 +163,16 @@ impl Builder<'_> {
                 self.warn(span, format!("An icon from a file like '{value}' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL."));
                 return None;
             }
-            let name = beside(source, path);
+            let name = if let Some((key, tail)) = alias {
+                let Some((config, dir)) = self.config.and_then(|c| c.aliases.get(key).map(|dir| (c, dir)))
+                else {
+                    self.warn(span, format!("Unknown image alias '{key}'. Define it in imageAliases in the project configuration."));
+                    return None;
+                };
+                beside(&config.file, &format!("{dir}/{tail}"))
+            } else {
+                beside(source, path)
+            };
             let Some(image) = self.sources.iter().find(|s| s.name == name) else {
                 self.request(&name);
                 if named.is_some() {
