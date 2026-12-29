@@ -252,6 +252,12 @@ impl Server {
         }
         let _ = out.flush();
 
+        // An editor can save as soon as it receives the first response.
+        // Record the initial state before accepting requests.
+        let mut before = stamp(&paths, &watched);
+        let kept = |file: &Path| (Followed::of(file), Followed::of(&review::baseline_for(file)));
+        let mut reviewed = shared.review.as_deref().map(kept).unwrap_or_default();
+
         let serving = Arc::clone(&shared);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -261,9 +267,6 @@ impl Server {
             }
         });
 
-        let mut before = stamp(&paths, &watched);
-        let kept = |file: &Path| (Followed::of(file), Followed::of(&review::baseline_for(file)));
-        let mut reviewed = shared.review.as_deref().map(kept).unwrap_or_default();
         loop {
             std::thread::sleep(POLL);
             follow_review(&shared, &mut reviewed, err);
