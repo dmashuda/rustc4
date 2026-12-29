@@ -1133,3 +1133,79 @@ fn positional_text_sets_the_summary_and_leaves_the_description_independent() {
     assert_eq!(prod.summary, "Live");
     assert_eq!(prod.description, "Host description");
 }
+
+#[test]
+fn imports_without_braces_check_each_name_and_keep_following_blocks() {
+    let ws = load(&[Source {
+        name: "imports.c4".into(),
+        text: "import api, ghost from 'fleet';
+            import db from 'data'
+            specification { element service }
+            model { api = service; db = service }"
+            .into(),
+    }]);
+    assert_eq!(
+        said(&ws),
+        ["1:There is no element 'ghost' to import: read the files that define it along with these."]
+    );
+    assert_eq!(ws.model.elements.len(), 2);
+}
+
+#[test]
+fn colon_properties_work_on_kinds_elements_relationships_and_views() {
+    let ws = load(&[
+        Source {
+            name: "links.c4".into(),
+            text: "specification { element box { link: /kind 'Kind' } }
+            model {
+                api = box {
+                    descriptionFile: ./info.md
+                    link: /docs/runbook 'Details'
+                    icon: tech:rust
+                    link = box
+                    icon = box
+                }
+                db = box
+                api -> db { link: https://example.com/db }
+            }
+            views { view index { routing: spline link: /overview include * } }"
+                .into(),
+        },
+        Source { name: "info.md".into(), text: "An **API**".into() },
+        Source { name: "icons/tech/rust.svg".into(), text: "<svg/>".into() },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", said(&ws));
+    let api = ws.model.element("api").unwrap();
+    assert_eq!(api.description, "An **API**");
+    assert!(api.style.icon.is_some());
+    assert_eq!(api.links, [("/kind".into(), "Kind".into()), ("/docs/runbook".into(), "Details".into())]);
+    assert!(ws.model.element("api.link").is_some() && ws.model.element("api.icon").is_some());
+    assert_eq!(ws.model.relations[0].links[0].0, "https://example.com/db");
+    assert_eq!(ws.model.views[0].links[0].0, "/overview");
+}
+
+#[test]
+fn url_templates_keep_their_braces_and_leave_the_block_closer() {
+    let ws = load(&[
+        Source {
+            name: "links.c4".into(),
+            text: "specification { element box }
+            model {
+                svc = box 'Svc' {
+                    link https://api.example.com/users/{id} 'Users API'
+                    icon ./a.svg}
+                other = box 'Other' { link: /users/{id}/orders/{orderId}}
+                svc -> other
+            }
+            views { view index { include * } }"
+                .into(),
+        },
+        Source { name: "a.svg".into(), text: "<svg/>".into() },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", said(&ws));
+    let svc = ws.model.element("svc").unwrap();
+    assert_eq!(svc.links, [("https://api.example.com/users/{id}".into(), "Users API".into())]);
+    assert!(svc.style.icon.is_some());
+    assert_eq!(ws.model.element("other").unwrap().links[0].0, "/users/{id}/orders/{orderId}");
+    assert_eq!(ws.model.compute_view("index").unwrap().edges.len(), 1);
+}

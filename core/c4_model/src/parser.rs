@@ -225,21 +225,7 @@ impl Parser {
                         self.next();
                         self.block(Self::global_item)
                     }
-                    // `import { a, b } from 'project'`. Names are global
-                    // here, so there is nothing to bring in: only to check
-                    // that what is named is in the model.
-                    "import" => {
-                        self.next();
-                        let r = self.block(|p| {
-                            let name = p.reference()?;
-                            p.out.imports.push(name);
-                            Ok(())
-                        });
-                        if r.is_ok() && self.eat_word("from") {
-                            self.opt_string();
-                        }
-                        r
-                    }
+                    "import" => self.import(),
                     // `diff`: a change to the model that is only planned.
                     "likec4lib" | "diff" => {
                         self.next();
@@ -266,6 +252,34 @@ impl Parser {
         }
     }
 
+    /// Names are global. Both spellings check that each name exists.
+    fn import(&mut self) -> Res<()> {
+        self.next();
+        let braced = self.peek() == &Tok::LBrace;
+        if braced {
+            self.block(Self::import_name)?;
+        } else {
+            self.import_name()?;
+            while self.eat(&Tok::Comma) {
+                self.import_name()?;
+            }
+            self.eat(&Tok::Semi);
+        }
+        if self.eat_word("from") {
+            self.string("a project name in quotes")?;
+        } else if !braced {
+            return self.unexpected("'from'");
+        }
+        self.eat(&Tok::Semi);
+        Ok(())
+    }
+
+    fn import_name(&mut self) -> Res<()> {
+        let name = self.reference()?;
+        self.out.imports.push(name);
+        Ok(())
+    }
+
     // --------------------------------------------------- specification --
 
     fn spec_item(&mut self) -> Res<()> {
@@ -287,7 +301,7 @@ impl Parser {
                             p.next();
                             return p.style_block(&mut kind.style);
                         }
-                        if p.is_word("link") && matches!(p.peek_at(1), Tok::Raw(_) | Tok::Str(_)) {
+                        if p.is_word("link") {
                             kind.links.push(p.link()?);
                             return Ok(());
                         }
@@ -410,6 +424,7 @@ impl Parser {
     /// From the word `link`: where it goes, and what it is called.
     fn link(&mut self) -> Res<(String, Option<String>)> {
         self.next();
+        self.eat(&Tok::Colon);
         let url = self.value()?;
         Ok((url, self.opt_string()))
     }
@@ -622,15 +637,15 @@ impl Parser {
             return Ok(());
         }
         if let Tok::Ident(word) = self.peek().clone() {
-            let after = self.peek_at(1).clone();
-            let prop_value = matches!(after, Tok::Str(_))
-                || (after == Tok::Colon && matches!(self.peek_at(2), Tok::Str(_)));
-            // An element may be called `title`: a property has its string.
-            if self.at_words() && prop_value {
+            // Look through an optional colon before deciding whether this
+            // is a property or a child named, for example, `link`.
+            let value = if *self.peek_at(1) == Tok::Colon { 2 } else { 1 };
+            let after = self.peek_at(value);
+            if self.at_words() && matches!(after, Tok::Str(_)) {
                 el.said.push((word.clone(), self.span()));
                 return self.words_prop(&mut el.words);
             }
-            match (word.as_str(), &after) {
+            match (word.as_str(), after) {
                 ("style", Tok::LBrace) => {
                     self.next();
                     return self.style_block(&mut el.style);
@@ -649,13 +664,9 @@ impl Parser {
                     return Ok(());
                 }
                 ("icon", Tok::Ident(_) | Tok::Raw(_) | Tok::Str(_))
-                    if !matches!(self.peek_at(2), Tok::Eq) =>
+                    if !matches!(self.peek_at(value + 1), Tok::Eq) =>
                 {
-                    let span = self.span();
-                    self.next();
-                    let value = self.value()?;
-                    el.style.0.push(("icon".into(), value, span));
-                    return Ok(());
+                    return self.style_prop(&mut el.style);
                 }
                 _ => {}
             }
@@ -764,51 +775,32 @@ impl Parser {
         if !self.eat_word("view") {
             return self.unexpected("'view'");
         }
-        let mut view = ViewDef {
-            id: None,
-            of: None,
-            extends: None,
-            span,
-            end: span.line,
-            block: self.out.views_blocks.len() - 1,
-            title: None,
-            description: None,
-            description_file: None,
-            tags: Vec::new(),
-            links: Vec::new(),
-            rules: Vec::new(),
-            kind: match (deployment, dynamic) {
-                (true, _) => ViewKind::Deployment,
-                (_, true) => ViewKind::Dynamic { sequence: false },
-                _ => ViewKind::Element,
-            },
-            steps: Vec::new(),
-            include_ancestors: false,
-        };
+        let mut view = ViewDef { span, block: self.out.views_blocks.len() - 1, ..ViewDef::default() };
         if deployment {
+            view.kind = ViewKind::Deployment;
             view.id = Some(self.ident("a name for this deployment view")?);
-            self.block(|p| p.deployment_item(&mut view))?;
-            view.end = self.last_line();
-            self.out.views.push(view);
-            return Ok(());
-        }
-        if dynamic {
+        } else if dynamic {
+            view.kind = ViewKind::Dynamic { sequence: false };
             view.id = Some(self.ident("a name for this dynamic view")?);
-            self.block(|p| p.dynamic_item(&mut view))?;
-            view.end = self.last_line();
-            self.out.views.push(view);
-            return Ok(());
+        } else {
+            if matches!(self.peek(), Tok::Ident(w) if !matches!(w.as_str(), "of" | "extends" | "view")) {
+                view.id = Some(self.ident("a view name")?);
+            }
+            if self.eat_word("of") {
+                view.of = Some(self.reference()?);
+            } else if self.eat_word("extends") {
+                let at = self.span();
+                view.extends = Some((self.ident("the view to extend")?, at));
+            }
         }
-        if !(self.is_word("of") || self.is_word("extends")) && matches!(self.peek(), Tok::Ident(_)) {
-            view.id = Some(self.ident("a view name")?);
+        if *self.peek() == Tok::LBrace {
+            view.has_body = true;
+            self.block(|p| match view.kind {
+                ViewKind::Deployment => p.deployment_item(&mut view),
+                ViewKind::Dynamic { .. } => p.dynamic_item(&mut view),
+                ViewKind::Element => p.view_item(&mut view),
+            })?;
         }
-        if self.eat_word("of") {
-            view.of = Some(self.reference()?);
-        } else if self.eat_word("extends") {
-            let at = self.span();
-            view.extends = Some((self.ident("the view to extend")?, at));
-        }
-        self.block(|p| p.view_item(&mut view))?;
         view.end = self.last_line();
         self.out.views.push(view);
         Ok(())
@@ -865,6 +857,7 @@ impl Parser {
                 view.rules.push(rule);
             }
             "routing" => {
+                self.eat(&Tok::Colon);
                 let at = self.span();
                 let how = self.ident("'spline' or 'ortho'")?;
                 match how.as_str() {
@@ -946,6 +939,8 @@ impl Parser {
                 let at = self.span();
                 self.next();
                 match text.parse::<f64>() {
+                    // LikeC4 uses zero to leave this gap at its default.
+                    Ok(0.0) => {}
                     Ok(n) if n > 0.0 && n <= 2000.0 => *gap = Some(n),
                     _ => {
                         return self.fail(
@@ -1365,7 +1360,7 @@ impl Parser {
         }
     }
 
-    /// `is`, `is not`, `==`, `!=`: whether it asks for equal.
+    /// `is`, `is not`, `==`, `!=`, `!==`: whether it asks for equal.
     fn cond_is(&mut self) -> Res<bool> {
         if self.eat_word("is") {
             Ok(!self.eat_word("not"))

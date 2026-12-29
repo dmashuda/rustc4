@@ -295,7 +295,8 @@ fn a_name_is_renamed_only_to_one_that_can_stand() {
     assert_eq!(renamable(&ws, "a.c4", (13, 9)), Ok(r((13, 8), (13, 11))));
     let to = |name| rename(&ws, "a.c4", (13, 9), name);
     assert_eq!(to("gate-way_2").unwrap().len(), 2);
-    for bad in ["", "2nd", "a b", "a.b", "a-", "a--b", "-a"] {
+    assert_eq!(to("a--b-").unwrap().len(), 2);
+    for bad in ["", "2nd", "a b", "a.b", "-a"] {
         assert!(to(bad).unwrap_err().contains("cannot be a name"), "{bad}");
     }
     // Something beside it has the name; its own is no change.

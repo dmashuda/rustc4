@@ -54,9 +54,16 @@ of its own. In some places it is read as [Markdown](#markdown).
 A mistake is reported with its file, line and column. Everything that could
 be understood is still drawn.
 
-You do not need `import`: every name is visible from every file.
-`import { a } from 'project'` is accepted, and is an error if `a` is not an
-element in the model.
+Names can contain consecutive hyphens or end in one, as in `api-`.
+Write `api- -> db` to make the boundary between the name and arrow clear.
+
+Properties such as `link`, `icon`, `descriptionFile` and `routing` accept
+an optional colon. For example, `link: /docs/runbook 'Details'` opens
+the runbook at the root of the site hosting the viewer.
+
+Every name is visible from every file. Both `import { a, b } from 'project'`
+and `import a, b from 'project'` check that the elements exist in the
+combined model. The project name does not limit where rustc4 looks.
 
 ## specification
 
@@ -273,6 +280,10 @@ selects that element, its children and their neighbours instead of the
 top-level elements. The viewer opens such a view when you double-click the
 element's box in another view.
 
+A declaration without a body, such as `view overview`, produces no
+diagram. A view that extends it also has no diagram. Write
+`view overview { include * }` to show the top-level elements.
+
 A view with no `title` takes the title of the element it is `of`. A view
 of no element is called by its id, except `index`, which is called
 `Landscape` unless it is a deployment view.
@@ -349,6 +360,8 @@ commas.
 | `-> a ->` | Both |
 | `a -> b` | `a` and `b`, if there is a relationship from `a` to `b` |
 | `a -[async]-> b` | The same, for relationships of one kind |
+
+You can write `!==` wherever you use `!=`, including in a `where` filter.
 
 Including elements also draws their relationships to the other elements
 in the view. In a view `of` an element that has children, `include *`
@@ -448,7 +461,9 @@ rank source { sender, driver }     // on the first row, with nothing else; sink:
 ```
 
 Without an `autoLayout`, a view is laid out top to bottom, and a dynamic
-view left to right.
+view left to right. A gap of zero keeps the default for that gap. For
+example, `autoLayout LeftRight 0 24` keeps the default distance between
+columns and places boxes in each column 24 pixels apart.
 
 ### group
 

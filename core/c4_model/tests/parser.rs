@@ -9,6 +9,15 @@ fn ok(text: &str) -> File {
 }
 
 #[test]
+fn unbraced_imports_need_a_project_and_commas() {
+    let file = ok("import api, db from 'fleet'; import { ui } from 'shop';");
+    assert_eq!(file.imports.iter().map(Ref::text).collect::<Vec<_>>(), ["api", "db", "ui"]);
+    for invalid in ["import api", "import api db from 'fleet'", "import api from"] {
+        assert!(!parse(0, invalid).1.is_empty(), "{invalid}");
+    }
+}
+
+#[test]
 fn elements_in_both_spellings() {
     let file = ok("model {
             customer = actor 'Customer' 'Buys things'

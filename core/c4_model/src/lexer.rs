@@ -232,7 +232,7 @@ impl Lexer {
     }
 
     /// Takes characters for as long as `wanted` says, and gives them.
-    fn take_while(&mut self, wanted: impl Fn(&Lexer) -> bool) -> String {
+    fn take_while(&mut self, mut wanted: impl FnMut(&Lexer) -> bool) -> String {
         let mut s = String::new();
         while self.more() && wanted(self) {
             s.push(self.chars[self.i]);
@@ -275,18 +275,28 @@ impl Lexer {
             let tok = self.string(c, span);
             self.push(tok, span);
         } else if self.is_raw() {
-            let mut s = self.take_while(|l| !l.chars[l.i].is_whitespace());
+            // Keep URL templates such as /users/{id}, leaving a closing
+            // brace for the surrounding block when it has no match here.
+            let mut depth = 0usize;
+            let mut s = self.take_while(|l| {
+                match l.chars[l.i] {
+                    '{' => depth += 1,
+                    '}' if depth == 0 => return false,
+                    '}' => depth -= 1,
+                    c => return !c.is_whitespace(),
+                }
+                true
+            });
             // `icon ./a.svg; color red`: what ends the line is not part of it.
             while s.ends_with([';', ',']) {
                 s.pop();
             }
             self.push(Tok::Raw(s), span);
         } else if is_ident_start(c) {
-            // A hyphen belongs to the name only when the name goes on
-            // after it: `api-gateway`, but not the `-` of `a->b`.
+            // Hyphens can end a name. Leave an adjacent arrow for symbol().
             let s = self.take_while(|l| {
                 let d = l.chars[l.i];
-                is_ident_char(d) || (d == '-' && l.at(1).is_some_and(is_ident_char))
+                is_ident_char(d) || (d == '-' && !matches!(l.at(1), Some('>' | '[')))
             });
             self.push(Tok::Ident(s), span);
         } else if c.is_ascii_digit() {
@@ -390,13 +400,13 @@ impl Lexer {
         Tok::Str(s)
     }
 
-    /// Whether a URL (`https://...`) or a relative path (`./docs`,
-    /// `../docs`) begins here: it is read verbatim.
+    /// A URL or path, including a root-relative link. Comments have
+    /// already been read before a leading slash reaches here.
     fn is_raw(&self) -> bool {
         let scheme = self.chars[self.i..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
         let is_url = scheme > 0 && self.starts(scheme, "://");
         // `@/x.svg` is a path too: from wherever images are kept.
-        is_url || self.starts(0, "./") || self.starts(0, "../") || self.starts(0, "@/")
+        is_url || self.starts(0, "/") || self.starts(0, "./") || self.starts(0, "../") || self.starts(0, "@/")
     }
 
     /// An arrow, a brace or another mark; anything else cannot be read.
@@ -407,6 +417,7 @@ impl Lexer {
             (']', '-') if self.at(2) == Some('>') => (Tok::ArrowClose, 3),
             ('<', '-') if self.at(2) == Some('>') => (Tok::BiArrow, 3),
             ('<', '-') => (Tok::BackArrow, 2),
+            ('!', '=') if self.at(2) == Some('=') => (Tok::Ne, 3),
             ('!', '=') => (Tok::Ne, 2),
             ('=', '=') => (Tok::Eq, 2),
             ('.', _) => (Tok::Dot, 1),
@@ -457,7 +468,7 @@ pub enum LexemeKind {
     Path,
     /// `#name`: a tag, or a hex color.
     Hash(String),
-    /// `->`, `<->`, `<-`, `-[`, `]->`, `=`, `!=`, `*`
+    /// `->`, `<->`, `<-`, `-[`, `]->`, `=`, `!=`, `!==`, `*`
     Operator,
     Dot,
     /// Brackets, `:`, `;`, `,`

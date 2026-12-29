@@ -294,7 +294,7 @@ pub fn rename(ws: &Workspace, file: &str, at: (u32, u32), name: &str) -> Result<
     renamable(ws, file, at)?;
     let mut chars = name.chars();
     let starts = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_');
-    if !starts || !chars.all(|c| is_word(c) || c == '-') || name.ends_with('-') || name.contains("--") {
+    if !starts || !chars.all(|c| is_word(c) || c == '-') {
         return Err(format!(
             "'{name}' cannot be a name: use letters, digits, '_' and '-', starting with a letter or '_'."
         ));

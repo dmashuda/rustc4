@@ -139,7 +139,7 @@ fn format_line(
 }
 
 fn spaced(word: &str) -> bool {
-    matches!(word, "=" | "==" | "!=" | "->" | "<-" | "<->")
+    matches!(word, "=" | "==" | "!=" | "!==" | "->" | "<-" | "<->")
 }
 
 #[cfg(test)]
