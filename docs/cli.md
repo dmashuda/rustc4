@@ -253,10 +253,17 @@ rustc4 export svg shop payments --project shop -o out
 ```
 
 `check` validates all supplied projects by default. Use `--project <name>`
-to check one. Commands that display or save a model use the first model
-file or configuration found in input order unless you give `--project`.
-For `query`, put the option before `--`. The language server selects the
-project of each document.
+to check one. The language server selects the project of each document.
+
+For commands that work with one model, **choose a project with
+`--project <name>`** when the inputs contain several. Without a choice,
+the command lists the available names and exits with status 2 before
+writing files. Use `--project default` for files outside configured
+projects. For `query`, put the option before `--`.
+
+A bundle remembers the selected project. When you pass the bundle alone,
+you can omit `--project` or use it to override the saved choice.
+`check` still checks every project unless you specify one.
 
 **Bundles and sites include the source files and JSON configurations
 from all supplied projects**, including elements outside the selected

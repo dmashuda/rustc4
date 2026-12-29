@@ -128,12 +128,12 @@ pub(crate) struct Inputs {
     pub watched: Vec<String>,
 }
 
-// Keep the selected configuration first, so bundles and live reloads
-// use the same project without another command-line option.
+// Keep the chosen project first for consumers of the plain source list,
+// including the WebAssembly viewer.
 fn select(sources: &mut [Source], project: Option<&str>) -> Result<(), String> {
     if let Some(name) = project {
         let i = Projects::new(sources)
-            .named(name)
+            .entry(name)
             .ok_or_else(|| format!("no project named '{name}' in the supplied inputs"))?;
         sources[..=i].rotate_right(1);
     }
@@ -149,6 +149,21 @@ fn wanted(sources: &[Source], project: Option<&str>) -> Vec<String> {
 }
 
 pub(crate) fn read(paths: &[PathBuf], project: Option<&str>, err: &mut dyn Write) -> Result<Inputs, String> {
+    read_models(paths, project.map_or(Selection::Single, Selection::Named), err)
+}
+
+pub(crate) enum Selection<'a> {
+    All,
+    Single,
+    Named(&'a str),
+}
+
+pub(crate) fn read_models(
+    paths: &[PathBuf],
+    selection: Selection<'_>,
+    err: &mut dyn Write,
+) -> Result<Inputs, String> {
+    let mut saved = None;
     let mut links = BTreeSet::new();
     let mut sources = Vec::new();
     let mut disk = Vec::new();
@@ -159,7 +174,12 @@ pub(crate) fn read(paths: &[PathBuf], project: Option<&str>, err: &mut dyn Write
         }
         if !config(path) && path.extension().is_some_and(|e| e == "json") {
             let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            sources.extend(site::unbundle(&bytes).map_err(|e| format!("{}: {e}", path.display()))?);
+            let (bundled, project) =
+                site::unbundle_with_project(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            if paths.len() == 1 {
+                saved = project;
+            }
+            sources.extend(bundled);
             continue;
         }
         let mut files = Vec::new();
@@ -190,6 +210,22 @@ pub(crate) fn read(paths: &[PathBuf], project: Option<&str>, err: &mut dyn Write
     if sources.iter().all(|s| c4_model::is_config(&s.name)) {
         return Err("no .c4 files found".into());
     }
+    let project = match (selection, saved.as_deref()) {
+        (Selection::All, _) => None,
+        (Selection::Named(name), _) | (Selection::Single, Some(name)) => Some(name),
+        (Selection::Single, None) => {
+            let projects = Projects::new(&sources);
+            if projects.ids().len() > 1 {
+                let names: Vec<_> = projects.ids().map(|id| projects.name(id)).collect();
+                return Err(format!(
+                    "{} projects ({}): choose one with --project <name>",
+                    names.len(),
+                    names.join(", ")
+                ));
+            }
+            None
+        }
+    };
     // A bundle must never supply config or model text to disk asset discovery.
     let mut disk_only =
         (disk.len() != sources.len()).then(|| disk.iter().map(|&i| sources[i].clone()).collect::<Vec<_>>());

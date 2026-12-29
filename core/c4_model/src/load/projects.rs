@@ -127,9 +127,24 @@ impl<'a> Projects<'a> {
         self.configs.iter().find_map(|(&i, c)| (c.name == name).then_some(i))
     }
 
-    /// Owner of the first model or configuration. Bundles preserve this order.
+    /// A source to put first when selecting this project for the viewer.
+    /// The default project has no configuration, so keep its first model file.
+    pub fn entry(&self, name: &str) -> Option<usize> {
+        if name == "default" {
+            self.members.get(&None)?.first().copied()
+        } else {
+            self.named(name).filter(|&i| self.members.contains_key(&Some(i)))
+        }
+    }
+
+    /// Ignore configurations with no model files when choosing a project.
     pub fn first(&self) -> Option<usize> {
-        self.sources.iter().find(|s| !files::is_image(&s.name)).and_then(|s| self.owner(&s.name))
+        self.sources
+            .iter()
+            .filter(|s| !files::is_image(&s.name))
+            .map(|s| self.owner(&s.name))
+            .find(|id| self.members.contains_key(id))
+            .flatten()
     }
 
     fn declarations(&self, project: Option<usize>) -> (Builder<'_>, Vec<ast::File>) {

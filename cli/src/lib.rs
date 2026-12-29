@@ -40,9 +40,9 @@ Usage:
                                                 stdio (default: the editor's folders)
 
 A <path> is a .c4 (or .likec4) file, a directory searched for them, or a
-bundle. Use --project <name> to select a configured project. Otherwise
-check validates all projects and the first model or config selects the
-project for drawing. Unconfigured files share one model.
+bundle. With multiple projects, use --project <name> to choose one.
+Unconfigured files share the default project. check validates all projects
+unless you select one. lsp uses each document's project.
 
 Questions for query:
   overview                      What is in the model
@@ -250,7 +250,8 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 /// `check`: what is wrong with a model, or how big it is.
 fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
-    let sources = inputs::read(&o.paths, o.project.as_deref(), err)?.sources;
+    let selection = o.project.as_deref().map_or(inputs::Selection::All, inputs::Selection::Named);
+    let sources = inputs::read_models(&o.paths, selection, err)?.sources;
     let projects = c4_model::Projects::new(&sources);
     if o.project.is_none() && projects.ids().len() > 1 {
         let mut failed = false;

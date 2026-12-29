@@ -4,7 +4,10 @@ To see how systems kept in separate repositories depend on each other,
 check the repositories out side by side and pass every model directory to
 one command. The examples here use files without project configurations.
 They share one model. To keep separate specifications and views, use
-[projects and imports](language.md#projects-and-imports).
+[projects and imports](language.md#projects-and-imports). With several
+configured projects, `check` covers them all. Give `--project <name>`
+to `build` or `export` and run it once per project, with a separate
+output directory for each.
 
 Pass the directory that holds each model, not the whole checkout. A model
 can use any image or text file under a directory you pass as an icon or a
