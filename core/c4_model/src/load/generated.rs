@@ -69,6 +69,11 @@ impl Builder<'_> {
         if self.config.is_some_and(|c| c.implicit_views) {
             self.implicit_views(&mut ids, &mut scoped);
         }
+        // Sort only after anonymous IDs, inheritance and generated views
+        // are settled. Equal and missing orders retain declaration order.
+        if self.model.views.iter().any(|v| v.order.is_some()) {
+            self.model.views.sort_by(View::navigation_order);
+        }
         // Keep rustc4's unlisted drill-downs for containers with no listed view.
         for i in 0..self.model.elements.len() {
             let el = &self.model.elements[i];

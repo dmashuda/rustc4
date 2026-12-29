@@ -110,6 +110,7 @@ impl Graph {
             caption_pad: if rank_gap.is_none() { 2.0 * LABEL_GAP } else { 0.0 },
             spread: true,
             node_sep: node_gap.unwrap_or(NODE_SEP),
+            compound_sep: None,
             set: Vec::new(),
             first: None,
             last: None,

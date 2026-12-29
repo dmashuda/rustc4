@@ -610,10 +610,7 @@ views {
     ]);
     assert_eq!(
         said(&ws),
-        [
-            "19:A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
-            "25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",
-        ]
+        ["25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",]
     );
     let a = ws.model.element("a").unwrap();
     assert_eq!((a.summary.as_str(), a.technology.as_str()), ("What it does", "Rust"));

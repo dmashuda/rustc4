@@ -801,13 +801,7 @@ impl Parser {
                 view.rules.push(group);
             }
             // Where this view comes among the others in its folder.
-            "order" if matches!(self.peek(), Tok::Num(_)) => {
-                self.warn(
-                    span,
-                    "'order' is not supported yet; views are listed in the order they are written.",
-                );
-                self.next();
-            }
+            "order" => self.view_order(view)?,
             // `rank same { a, b }`: which row things are put in.
             "rank" => {
                 let rule = self.rank_rule()?;
@@ -889,7 +883,7 @@ impl Parser {
                 .fail(at, format!("Unknown direction '{dir}': use {}.", any_of(Direction::NAMES, "")));
         };
         // Then, if it says: how far apart rows are, how far apart the
-        // boxes in a row, and how far a box is from what is around it.
+        // boxes in a row, and the gap beside a top-level container.
         let mut gaps = [None, None, None];
         for gap in &mut gaps {
             if let Tok::Num(text) = self.peek().clone() {
@@ -908,12 +902,6 @@ impl Parser {
                 }
             }
         }
-        if gaps[2].is_some() {
-            self.warn(
-                self.tokens[self.at - 1].span,
-                "A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
-            );
-        }
         // Lines here are always curves.
         if self.is_word("ortho") {
             self.warn_here(ORTHO);
@@ -921,7 +909,7 @@ impl Parser {
         if self.is_word("ortho") || self.is_word("spline") {
             self.next();
         }
-        Ok(ViewRule::AutoLayout { direction, rank_gap: gaps[0], node_gap: gaps[1] })
+        Ok(ViewRule::AutoLayout { direction, rank_gap: gaps[0], node_gap: gaps[1], compound_gap: gaps[2] })
     }
 
     /// A warning: something LikeC4 reads that is not drawn here yet.
@@ -1140,6 +1128,7 @@ impl Parser {
         while self.eat(&Tok::Comma) {
             // A trailing comma is fine: what follows is the next rule.
             let starts_predicate = match self.peek() {
+                Tok::Ident(w) if w == "order" && matches!(self.peek_at(1), Tok::Num(_)) => false,
                 Tok::Star | Tok::Arrow | Tok::ArrowOpen => true,
                 Tok::Ident(word) => {
                     !matches!(

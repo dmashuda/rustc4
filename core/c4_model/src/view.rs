@@ -190,6 +190,8 @@ pub struct ComputedView {
     /// `autoLayout TopBottom 120 110`.
     pub rank_gap: Option<f64>,
     pub node_gap: Option<f64>,
+    /// Gap beside a top-level container or group on the same rank.
+    pub compound_gap: Option<f64>,
     /// What the view's `rank` blocks ask, in the order written.
     pub ranks: Vec<ViewRank>,
     /// Whether it shows elements, steps, or the deployment model.
@@ -280,6 +282,7 @@ pub(crate) enum Rule {
         direction: Direction,
         rank_gap: Option<f64>,
         node_gap: Option<f64>,
+        compound_gap: Option<f64>,
     },
     Rank {
         rank: Rank,
@@ -592,11 +595,11 @@ impl Model {
         let rules = self.rules_of(view);
         // A sequence reads across, unless the view says otherwise.
         let mut direction = if view.kind.is_dynamic() { Direction::LeftRight } else { Direction::TopBottom };
-        let (mut rank_gap, mut node_gap) = (None, None);
+        let (mut rank_gap, mut node_gap, mut compound_gap) = (None, None, None);
         for rule in &rules {
             match rule {
-                Rule::AutoLayout { direction: d, rank_gap: r, node_gap: n } => {
-                    (direction, rank_gap, node_gap) = (*d, *r, *n);
+                Rule::AutoLayout { direction: d, rank_gap: r, node_gap: n, compound_gap: g } => {
+                    (direction, rank_gap, node_gap, compound_gap) = (*d, *r, *n, *g);
                 }
                 Rule::Include(_) | Rule::Exclude(_) | Rule::Group { .. } => self.apply(&mut c, rule, None),
                 Rule::Style { .. } | Rule::Global { .. } | Rule::Rank { .. } => {}
@@ -630,6 +633,7 @@ impl Model {
             explicit_direction: rules.iter().any(|r| matches!(r, Rule::AutoLayout { .. })),
             rank_gap,
             node_gap,
+            compound_gap,
             ranks: c.ranks(&rules),
             kind: view.kind,
             nodes,

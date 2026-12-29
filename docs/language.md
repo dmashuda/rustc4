@@ -431,8 +431,9 @@ title in the viewer, and by `rustc4 query`.
 
 ### Generated views
 
-Unless a diagram already has the id `index`, rustc4 lists a landscape
-first. It has the title `Landscape view` and the rule `include *`. This
+Unless a diagram already has the id `index`, rustc4 adds a landscape
+as the first unnumbered view. It has the title `Landscape view` and
+the rule `include *`. This
 also applies when the only other views are dynamic or deployment views.
 Write `view index { ... }` to supply your own landscape.
 
@@ -485,8 +486,24 @@ folders as `/` does, and `\\/` is the slash in a name.
 
 In each folder, the viewer lists the folders inside it first, in the order
 of their names with numbers counted as numbers (`Area 2` before `Area 10`),
-then the views in the order they are written. It opens the folders that
-hold the view you are looking at.
+then the views. It opens the folders that hold the view you are looking at.
+
+Use `order` inside a view to set its position within its folder. Lower
+numbers come first, starting at zero. Unnumbered views follow numbered
+ones. Ties and unnumbered views keep their declaration order. For example,
+the viewer lists Checkout, Refunds, then Support in Payments.
+
+```
+views 'Payments' {
+  view support { title 'Support' include * }
+  view refunds { title 'Refunds' order 20 include * }
+  view checkout { title 'Checkout' order 10 include * }
+}
+```
+
+Element, dynamic and deployment views all accept `order`. A view that
+extends another has its own position. The viewer still opens `index`
+by default.
 
 `rustc4 views`, `rustc4 query`, the MCP server and the language server name
 a view by its whole path, `Payments / Cards / Checkout`, with a slash in a
@@ -679,6 +696,12 @@ Without an `autoLayout`, a view is laid out top to bottom, and a dynamic
 view left to right. A gap of zero keeps the default for that gap. For
 example, `autoLayout LeftRight 0 24` keeps the default distance between
 columns and places boxes in each column 24 pixels apart.
+
+An optional third distance sets the minimum gap between a top-level
+container or group and its neighbors on the same row (or column).
+For example, `autoLayout TopBottom 160 24 80` puts rows 160 pixels apart
+and leaves 24 pixels between ordinary boxes in a row. Beside a top-level
+container it leaves 80 pixels. Spacing inside the container stays the same.
 
 ### group
 
@@ -969,8 +992,6 @@ Views:
 
 - manual layout (the view is laid out automatically), and `ortho` line
   routing (lines are drawn as curves)
-- a third distance in `autoLayout`, between a box and what is around it
-- `order` (views are listed in the order they are written)
 - `multiple`, `size`, `padding` and `textSize` on a `group`
 
 Styles:

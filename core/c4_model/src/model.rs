@@ -1,5 +1,6 @@
 //! The model: every file's elements and relationships, resolved and merged.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::ast::{self, GlobalKind, ViewKind};
@@ -137,6 +138,8 @@ pub struct View {
     /// The folders it is listed in, the outermost first: those of its
     /// `views "…"` block, then those its title names. Empty for none.
     pub folder: Vec<String>,
+    /// Within this folder, numbered views precede unnumbered views.
+    pub order: Option<u64>,
     pub description: Text,
     /// (url, title): where more about it is.
     pub links: Vec<(String, String)>,
@@ -349,7 +352,56 @@ pub fn named(folder: &[String], title: &str) -> String {
     folder.iter().map(String::as_str).chain([title]).collect::<Vec<_>>().join(" / ")
 }
 
+/// `Area 2` before `Area 10`: a run of digits by the number it is, the rest
+/// letter by letter, whatever their case.
+pub fn compare_folder_names(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        let order = match (a.peek(), b.peek()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let (n, m) = (number(&mut a), number(&mut b));
+                n.len().cmp(&m.len()).then(n.cmp(&m))
+            }
+            (Some(x), Some(y)) => {
+                let order = x.to_lowercase().cmp(y.to_lowercase());
+                a.next();
+                b.next();
+                order
+            }
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// The digits from here on, without the zeros they start with.
+fn number(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
+    let mut digits = String::new();
+    while let Some(c) = chars.next_if(char::is_ascii_digit) {
+        if !(digits.is_empty() && c == '0') {
+            digits.push(c);
+        }
+    }
+    digits
+}
+
 impl View {
+    pub(crate) fn navigation_order(&self, other: &Self) -> Ordering {
+        for (a, b) in self.folder.iter().zip(&other.folder) {
+            if a != b {
+                return compare_folder_names(a, b).then_with(|| a.cmp(b));
+            }
+        }
+        self.folder
+            .len()
+            .cmp(&other.folder.len())
+            .then_with(|| self.order.unwrap_or(u64::MAX).cmp(&other.order.unwrap_or(u64::MAX)))
+    }
+
     /// Its folders and title, for where a view is named in a line of text:
     /// `Payments / Checkout`, a slash in a name written `\/` as in a title.
     pub fn path(&self) -> String {

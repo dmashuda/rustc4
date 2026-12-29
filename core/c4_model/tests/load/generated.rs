@@ -153,3 +153,52 @@ fn same_named_files_with_anonymous_views_have_distinct_portable_ids() {
     assert_ne!(expected[0], expected[1]);
     assert_eq!(ids("/home/user/project/", true), expected);
 }
+
+#[test]
+fn order_is_local_to_the_folder_and_stable_across_files_and_proposals() {
+    let ws = load(&[
+        source(
+            "a.c4",
+            &format!(
+                "{MODEL}
+            views 'Area 10' {{ view later {{ order 0 include * }} }}
+            views {{
+                view plain {{ include * }}
+                view base {{ order 2 include * autoLayout TopBottom 90 55 120 }}
+                view child extends base {{ }}
+                dynamic view flow {{ order 0 a -> c }}
+            }}
+            diff proposal {{ views {{ dynamic view extra {{ order 1 c -> a }} }} }}"
+            ),
+        ),
+        source(
+            "b.c4",
+            "views 'Area 2' { view sooner { include * } }
+            views {
+                deployment view prod { order 2 include * }
+                view zero extends base { order 0 autoLayout LeftRight 0 0 0 }
+                view tail { order 9007199254740991 include * }
+            }",
+        ),
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let mut ids = vec!["flow", "zero", "base", "prod", "tail", "index", "plain", "child", "sooner", "later"];
+    assert_eq!(ws.model.view_ids(), ids);
+    ids.insert(2, "extra");
+    assert_eq!(ws.diffs["proposal"].model.view_ids(), ids);
+    assert_eq!(ws.model.view_def("child").unwrap().order, None);
+    assert_eq!(ws.model.compute_view("child").unwrap().compound_gap, Some(120.0));
+    assert_eq!(ws.model.compute_view("zero").unwrap().compound_gap, None);
+}
+
+#[test]
+fn view_order_accepts_only_safe_nonnegative_integers_and_uses_the_first_value() {
+    let parse =
+        |value: &str| load(&[source("app.c4", &format!("{MODEL} views {{ view v {{ order {value} }} }}"))]);
+    for value in ["-1", "1.5", "9007199254740992", "missing"] {
+        assert!(parse(value).has_errors(), "{value}");
+    }
+    let ws = parse("2 order 1 include *");
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.view_def("v").unwrap().order, Some(2));
+}

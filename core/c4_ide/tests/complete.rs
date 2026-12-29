@@ -69,9 +69,11 @@ fn a_statement_starts_with_what_its_block_takes() {
     let view = labels(&with("  view index", "  view v {\n    |\n  }"));
     assert!(view.contains(&"include".into()) && view.contains(&"autoLayout".into()), "{view:?}");
     assert!(!view.contains(&"shop".into()));
+    assert!(view.contains(&"order".into()));
     // A dynamic view's statement may be a step.
     let dynamic = labels(&with("  view index", "  dynamic view v {\n    |\n  }"));
     assert!(dynamic.contains(&"variant".into()) && dynamic.contains(&"shop.api".into()), "{dynamic:?}");
+    assert!(dynamic.contains(&"order".into()));
     // The deployment's own names.
     assert_eq!(labels(&with("  zone eu", "  |")), ["extend", "zone", "eu", "eu.api"]);
     let node = labels(&with("    instanceOf", "    |"));

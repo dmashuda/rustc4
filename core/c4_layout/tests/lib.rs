@@ -1037,3 +1037,53 @@ fn rank_selectors_align_connected_boxes_and_parallel_calls_have_distinct_paths()
     assert_ne!(calls[0].id, calls[1].id);
     assert_ne!(calls[0].path, calls[1].path);
 }
+
+#[test]
+fn third_distance_only_spaces_outer_containers_on_the_same_rank() {
+    for direction in ["TopBottom", "BottomTop", "LeftRight", "RightLeft"] {
+        let draw = |gap: &str| {
+            drawn(&format!(
+                "specification {{ element box }}
+            model {{
+                shop = box {{ api = box {{ one = box two = box }} db = box }}
+                mail = box user = box
+            }}
+            views {{ view index {{
+                include shop, shop.**, mail, user
+                autoLayout {direction} 0 44 {gap}
+            }} }}"
+            ))
+        };
+        let distance = |diagram: &Diagram, a: &str, b: &str| {
+            let node = |id: &str| diagram.nodes.iter().find(|n| n.id == id).unwrap();
+            let (a, b) = (node(a), node(b));
+            if matches!(direction, "TopBottom" | "BottomTop") {
+                b.x - a.x - a.width
+            } else {
+                b.y - a.y - a.height
+            }
+        };
+        let (default, zero, spaced) = (draw(""), draw("0"), draw("110"));
+        assert_eq!(distance(&spaced, "shop", "mail"), 110.0);
+        assert_eq!(distance(&default, "shop", "mail"), distance(&zero, "shop", "mail"));
+        assert_eq!(distance(&spaced, "shop.api", "shop.db"), distance(&default, "shop.api", "shop.db"));
+        assert_eq!(distance(&spaced, "shop.api.one", "shop.api.two"), 44.0);
+        assert_eq!(distance(&spaced, "mail", "user"), 44.0);
+    }
+}
+
+#[test]
+fn third_distance_applies_to_sibling_view_groups() {
+    let diagram = drawn(
+        "specification { element box }
+        model { one = box two = box }
+        views { view index {
+            group 'A' { include one }
+            group 'B' { include two }
+            autoLayout TopBottom 0 0 95
+        } }",
+    );
+    let groups: Vec<_> = diagram.nodes.iter().filter(|n| n.group).collect();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[1].x - groups[0].x - groups[0].width, 95.0);
+}

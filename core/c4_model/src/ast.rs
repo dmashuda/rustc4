@@ -309,6 +309,7 @@ pub struct ViewsBlock {
 pub struct ViewDef {
     /// A declaration without a body is checked but has no diagram.
     pub has_body: bool,
+    pub order: Option<u64>,
     pub id: Option<String>,
     pub of: Option<Ref>,
     pub extends: Option<(String, Span)>,
@@ -435,12 +436,13 @@ pub enum ViewRule {
         targets: Vec<ElementExpr>,
         style: StyleProps,
     },
-    /// `autoLayout LeftRight 120 110`: which way, then how far apart rows
-    /// are, then how far apart the boxes in a row, if it says.
+    /// `autoLayout LeftRight 120 110 80`: direction and optional gaps
+    /// between ranks, between boxes and beside top-level containers.
     AutoLayout {
         direction: Direction,
         rank_gap: Option<f64>,
         node_gap: Option<f64>,
+        compound_gap: Option<f64>,
     },
     /// `rank same { a, b }`: which row the boxes named are put in.
     Rank {
