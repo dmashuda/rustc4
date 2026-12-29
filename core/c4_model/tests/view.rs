@@ -2235,3 +2235,83 @@ fn bodyless_views_still_validate_their_references() {
     assert!(ws.diagnostics[0].message.contains("no element 'unknown'"));
     assert!(ws.diagnostics[1].message.contains("extends 'missing'"));
 }
+
+#[test]
+fn child_selectors_fall_back_to_the_leaf_in_element_views() {
+    let ws = load(&[Source {
+        name: "leaf.c4".into(),
+        text: "
+    specification { element box element db }
+    model { a = box; b = db; a -> b 'reads' }
+    views {
+        view children { include a.* }
+        view descendants { include a.** }
+        view filtered { include a.** where kind is db }
+        view direct { include a.* -> b.** }
+        view swapped { include a.** -> b.* }
+        view styled { include a.* with { title 'Child' } }
+        view excluded { include *; exclude a.* }
+        view excludedLink { include *; exclude a.** -> b.* }
+        view both { include -> b.* -> }
+        view outgoing { include a.** -> }
+        view incoming { include -> b.* }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    for id in ["children", "descendants"] {
+        assert_eq!(summary(&view(id)).0, ["a"]);
+    }
+    for id in ["direct", "swapped", "both"] {
+        assert_eq!(summary(&view(id)).1, ["a->b | reads"]);
+    }
+    for id in ["filtered", "outgoing", "incoming"] {
+        assert!(view(id).nodes.is_empty());
+    }
+    assert_eq!(view("styled").nodes[0].title, "a");
+    assert_eq!(summary(&view("excluded")).0, ["b"]);
+    assert!(view("excludedLink").edges.is_empty());
+}
+
+#[test]
+fn recursive_relationships_keep_endpoints_and_only_the_containers_that_add_context() {
+    let ws = load(&[Source {
+        name: "recursive.c4".into(),
+        text: "
+    specification { element box element worker }
+    model {
+        app = box { api = box { write = worker; read = box }; web = box }
+        store = box { cluster = box { db = box } }
+        app.api.write -> store.cluster.db 'writes'
+        app.web -> store 'uses'
+    }
+    views {
+        view direct { include app.** -> store.cluster.db }
+        view outgoing { include app.** -> where source.kind is worker }
+        view incoming { include -> store.** }
+        view both { include -> store.** -> }
+        view deep { include app.** -> store.** }
+        view named { include app.api, app.** -> store.cluster.db }
+        view siblings { include app.** -> store }
+        view collapsed { include app.* -> store }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    for id in ["direct", "deep"] {
+        let v = view(id);
+        assert_eq!(summary(&v).0, ["app.api.write", "store.cluster.db"]);
+        assert_eq!(summary(&v).1, ["app.api.write->store.cluster.db | writes"]);
+    }
+    assert_eq!(summary(&view("outgoing")).0, ["app.api.write", "store"]);
+    for id in ["incoming", "both"] {
+        assert_eq!(summary(&view(id)).0, ["app", "store.cluster.db"]);
+    }
+    assert_eq!(summary(&view("named")).0, ["app.api", "app.api.write", "store.cluster.db"]);
+    let siblings = view("siblings");
+    assert_eq!(summary(&siblings).0, ["app.api", "app.api.write", "app.web", "store"]);
+    assert_eq!(siblings.nodes[1].parent.as_deref(), Some("app.api"));
+    assert_eq!(summary(&view("collapsed")).0, ["app.api", "app.web", "store"]);
+}

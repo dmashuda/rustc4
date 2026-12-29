@@ -363,6 +363,17 @@ commas.
 
 You can write `!==` wherever you use `!=`, including in a `where` filter.
 
+In an element view, if `a` has no children, `include a.*` and `include a.**`
+both select `a`. This also works with `exclude` and at either end of a
+relationship such as `a.* -> b`. The one-way shortcuts `a.* ->` and
+`-> a.**` still need children. To follow a leaf's links, write `a ->`
+or `-> a`.
+
+If `app.api.write` calls `store`, `include app.** -> store` shows
+`app.api.write` and `store`. The view keeps `app.api` when it groups
+separate branches or has its own matching relationship. To keep it
+in every case, write `include app.api, app.** -> store`.
+
 Including elements also draws their relationships to the other elements
 in the view. In a view `of` an element that has children, `include *`
 follows the children's relationships to find the neighbours, and leaves out
