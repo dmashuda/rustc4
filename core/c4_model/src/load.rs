@@ -11,6 +11,7 @@ use crate::parser;
 
 mod extend;
 mod files;
+mod generated;
 mod look;
 mod projects;
 pub use projects::{CONFIG_FILES, Projects, is_config};
@@ -88,7 +89,9 @@ impl<'a> Builder<'a> {
         self.trees(files);
         self.globals(files);
         self.views(files);
-        self.generated_views();
+        if !files.is_empty() {
+            self.generated_views();
+        }
         self.check_goes_to();
         self.diagnostics.sort_by(|x, y| (&x.file, x.line, x.col).cmp(&(&y.file, y.line, y.col)));
         // A name checked once for each view that uses it is noted once.

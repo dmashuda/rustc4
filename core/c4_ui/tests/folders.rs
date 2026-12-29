@@ -86,7 +86,11 @@ fn a_view_opened_first_is_shown_in_the_list() {
     let only_in_a_folder = "specification { element box }
         model { a = box }
         views 'Team' { view first { include * } }";
-    assert_eq!(list(&ui(only_in_a_folder).screen()), ["- Team", "  first"]);
+    let mut app = ui(only_in_a_folder);
+    assert_eq!(list(&app.screen()), ["+ Team", "Landscape view"]);
+    assert_eq!(list(&app.tap("view.first")), ["- Team", "  first", "Landscape view"]);
+    let explicit = only_in_a_folder.replace("view first", "view index");
+    assert_eq!(list(&ui(&explicit).screen()), ["- Team", "  Landscape"]);
 }
 
 #[test]
@@ -95,6 +99,7 @@ fn a_closed_folder_says_a_view_in_it_differs() {
         model { a = box; b = box }
         views 'Team' { view one { include a }; view two { include b } }";
     let mut ui = ui(before);
+    ui.tap("view.one");
     ui.set_baseline(vec![Source { name: "m.c4".into(), text: before.into() }]);
     let screen = ui.set_source(0, &before.replace("include b }", "include a, b }"));
     assert_eq!(
@@ -193,7 +198,7 @@ fn a_title_typed_a_letter_at_a_time_leaves_the_folders_it_passes_as_they_were() 
         format!(
             "specification {{ element box }}
             model {{ a = box }}
-            views {{ view mine {{ title '{title}'; include * }} }}
+            views {{ view index {{ title '{title}'; include * }} }}
             views 'Pay' {{ view old {{ include * }} }}
             views 'Ops' {{ view ops {{ include * }} }}"
         )

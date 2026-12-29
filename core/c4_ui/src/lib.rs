@@ -643,17 +643,20 @@ impl C4Ui {
     /// is empty.
     fn empty(&self, errors: usize) -> String {
         let showing = self.workspace.model.view_def(&self.view);
-        match (&self.diagram, showing) {
-            (Some(d), _) if d.nodes.is_empty() => "This view includes nothing yet. Add a line like: include *".to_string(),
-            (Some(_), _) => String::new(),
-            (None, _) if errors > 0 => "Nothing to draw until the problems in the source are fixed.".to_string(),
+        // A generated landscape already includes everything. If it is
+        // empty, suggest adding model elements or repairing the source.
+        let landscape = showing.is_some_and(|v| v.origin.is_none() && v.id == "index");
+        match self.diagram.as_ref().filter(|d| !landscape || !d.nodes.is_empty()) {
+            Some(d) if d.nodes.is_empty() => "This view includes nothing yet. Add a line like: include *".to_string(),
+            Some(_) => String::new(),
+            None if errors > 0 => "Nothing to draw until the problems in the source are fixed.".to_string(),
             // Nothing was given and nothing can be typed: a viewer waiting
             // to be shown a model.
-            (None, _) if !self.editable && self.sources.is_empty() => {
+            None if !self.editable && self.sources.is_empty() => {
                 "No model is open. Open a .c4 file, or a folder of them: this follows it as it is edited."
                     .to_string()
             }
-            (None, _) => "Nothing to draw yet. Describe a model: specification { element system } model { a = system 'A' }".to_string(),
+            None => "Nothing to draw yet. Describe a model: specification { element system } model { a = system 'A' }".to_string(),
         }
     }
 

@@ -14,6 +14,7 @@ pub(super) struct Config {
     pub file: String,
     name: String,
     pub aliases: BTreeMap<String, String>,
+    pub implicit_views: bool,
 }
 
 impl Config {
@@ -40,7 +41,11 @@ impl Config {
                 aliases.insert(key.clone(), path.into());
             }
         }
-        Ok(Self { file: source.name.clone(), name: name.into(), aliases })
+        let implicit_views = match json.get("implicitViews") {
+            None => false,
+            Some(value) => value.as_bool().ok_or("Use true or false for implicitViews.")?,
+        };
+        Ok(Self { file: source.name.clone(), name: name.into(), aliases, implicit_views })
     }
 }
 

@@ -2211,7 +2211,7 @@ fn only_views_with_bodies_produce_diagrams() {
         .into(),
     }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
-    assert_eq!(ws.model.views.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["base", "a"]);
+    assert_eq!(ws.model.views.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["index", "base", "a"]);
     assert_eq!(summary(&ws.model.compute_view("base").unwrap()).0, ["a"]);
     assert!(ws.model.compute_view("a").unwrap().nodes.is_empty());
 
@@ -2523,4 +2523,42 @@ fn split_ids_disambiguate_equal_titles_before_filtering_and_view_overrides() {
         ]
     );
     assert_eq!(ids("filtered"), all[1..]);
+}
+
+#[test]
+fn not_consumes_the_remaining_filter_until_a_closing_parenthesis() {
+    let text = "specification { element box element db tag red }
+        model { a = box { #red } b = db a -> b }
+        views {
+            view both { include * where not kind is box and kind is db }
+            view inner { include * where not (kind is box) and kind is db }
+            view tags { include * where not tag is #red and kind is db }
+            view either { include * where not kind is box or kind is db }
+            view limited { include * where (not kind is box) and kind is db }
+            view comparison { include * where kind is not box and kind is db }
+            view edge { include a -> b where not source.kind is box and target.kind is box }
+            view noedge { include a -> b where (not source.kind is box) and target.kind is box }
+            view nested { include * where kind is box and not kind is db or tag is #red }
+        }";
+    let ws = load(&[Source { name: "filters.c4".into(), text: text.into() }]);
+    let warnings = &ws.diagnostics;
+    assert_eq!(warnings.iter().map(|d| d.line).collect::<Vec<_>>(), [4, 5, 6, 7, 10, 12]);
+    for d in warnings {
+        assert_eq!(d.severity, Severity::Warning);
+        let op = if matches!(d.line, 7 | 12) { "or" } else { "and" };
+        assert!(d.message.contains(&format!("not (A {op} B)")));
+        assert!(d.message.contains(&format!("(not A) {op} B")));
+        let line = text.lines().nth(d.line as usize - 1).unwrap();
+        assert!(line[d.col as usize - 1..].starts_with("not "));
+    }
+    for id in ["both", "inner", "tags", "edge"] {
+        assert_eq!(shows(&ws, id), "a b", "{id}");
+        assert_eq!(ws.model.compute_view(id).unwrap().edges.len(), 1, "{id}");
+    }
+    for id in ["either", "noedge", "nested"] {
+        assert_eq!(shows(&ws, id), "", "{id}");
+    }
+    for id in ["limited", "comparison"] {
+        assert_eq!(shows(&ws, id), "b", "{id}");
+    }
 }
