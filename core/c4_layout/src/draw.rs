@@ -44,6 +44,7 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
         size: header.font,
         bold: true,
         color: theme::heading(&swatch.stroke).to_owned(),
+        neutral: false,
         anchor: Anchor::Start,
         role: TextRole::GroupTitle,
     };
@@ -65,6 +66,7 @@ pub(crate) fn labels<'a>(
         size: round(line.size),
         bold: line.role == TextRole::Title,
         color: color(line.role).to_string(),
+        neutral: false,
         anchor,
         role: line.role,
     })
@@ -87,20 +89,14 @@ pub(crate) fn node(
         behind.push(Point { x: round(rect.x + stack), y: round(rect.y + stack) });
     }
     let swatch = theme::element(&node.style.color, colors);
-    let (labels, icon, fill_opacity, stroke) = match sized {
+    let (labels, mut icon, fill_opacity, stroke) = match sized {
         Measured::Group(header) => {
             let (labels, icon) = group_title(node, header.place(rect), &swatch);
             rect.w -= header.stack;
             rect.h -= header.stack;
             // A tint, so what is inside stays the subject.
-            let tint = if node.style.opacity < 1.0 {
-                node.style.opacity
-            } else if depth == 0 {
-                0.08
-            } else {
-                0.05
-            };
-            (labels, icon, tint, swatch.fill.clone())
+            let tint = node.style.opacity.unwrap_or(if depth == 0 { 0.08 } else { 0.05 });
+            (labels, icon, tint * swatch.opacity, theme::paint(&node.style.color, colors))
         }
         Measured::Box(s) => {
             (rect.w, rect.h) = (s.w, s.h);
@@ -116,9 +112,14 @@ pub(crate) fn node(
                 if role == TextRole::Technology { &swatch.text_soft } else { &swatch.text }
             });
             let icon = s.icon.and_then(|i| picture(node, rect.x + i.x, rect.y + i.y, i.w));
-            (words.collect(), icon, 1.0, swatch.stroke)
+            (words.collect(), icon, swatch.opacity, swatch.stroke)
         }
     };
+    if let (Some(image), Some(color)) = (&mut icon, &node.style.icon_color)
+        && let Some(href) = c4_model::tinted_svg(&image.href, &theme::paint(color, colors))
+    {
+        image.href = href;
+    }
     Node {
         id: node.id.clone(),
         parent: node.parent.clone(),
@@ -134,12 +135,13 @@ pub(crate) fn node(
         height: round(rect.h),
         fill: swatch.fill,
         stroke,
-        fill_opacity,
+        fill_opacity: theme::opacity(fill_opacity),
         border: line_of(node.style.border),
         behind,
         icon,
         labels,
         navigate_to: node.navigate_to.clone(),
+        navigation_color: None,
         mark: None,
     }
 }
@@ -232,6 +234,7 @@ pub(crate) fn mark_edge(edge: &mut Edge, delta: Delta) {
         let ink = theme::caption_ink(fill);
         for label in &mut edge.labels {
             ink.clone_into(&mut label.color);
+            label.neutral = false;
         }
     }
     if delta == Delta::Removed {
@@ -249,6 +252,7 @@ pub(crate) fn caption(x: f64, y: f64, text: String, size: f64, bold: bool, role:
         size,
         bold,
         color: theme::LABEL_GRAY.to_string(),
+        neutral: false,
         anchor: Anchor::Start,
         role,
     }

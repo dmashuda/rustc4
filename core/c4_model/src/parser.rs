@@ -364,8 +364,7 @@ impl Parser {
         }
     }
 
-    /// A color: a name, `#rrggbb`, or `rgb(255, 0, 0)` and `rgba(44 8 128
-    /// / 50%)`, kept as written without the spaces.
+    /// A name, hex color or rgb/rgba channels, separated by commas or spaces.
     fn color_value(&mut self) -> Res<String> {
         let value = self.value()?;
         if !(matches!(value.as_str(), "rgb" | "rgba") && self.eat(&Tok::LParen)) {

@@ -206,3 +206,92 @@ impl Builder<'_> {
         Some(Some(href))
     }
 }
+
+/// Decode an SVG only when a view asks for a tint. A local file and a
+/// supplied data URL have the same representation by this point.
+fn svg_text(href: &str) -> Option<String> {
+    let (header, data) = href.split_once(',')?;
+    let mut fields = header.split(';');
+    if !fields.next()?.eq_ignore_ascii_case("data:image/svg+xml") {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(data.len());
+    let mut input = data.bytes();
+    while let Some(b) = input.next() {
+        bytes.push(if b == b'%' {
+            let high = char::from(input.next()?).to_digit(16)?;
+            let low = char::from(input.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            b
+        });
+    }
+    if fields.any(|field| field.eq_ignore_ascii_case("base64")) {
+        bytes = decode_base64(&bytes)?;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+fn decode_base64(data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(data.len() / 4 * 3);
+    let (mut bits, mut count) = (0u16, 0);
+    let mut padding = 0;
+    for &byte in data {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => {
+                padding += 1;
+                continue;
+            }
+            b if b.is_ascii_whitespace() => continue,
+            _ => return None,
+        };
+        if padding != 0 {
+            return None;
+        }
+        bits = (bits << 6) | u16::from(digit);
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    (count < 6 && (padding == 0 || padding == count / 2)).then_some(out)
+}
+
+/// SVG images are separate documents. Give their currentColor paints the
+/// requested color without changing fixed paints, text or fragment IDs.
+pub fn tinted_svg(href: &str, color: &str) -> Option<String> {
+    crate::parse_rgba(color)?;
+    let svg = svg_text(href)?;
+    let lower = svg.to_ascii_lowercase();
+    let mut result = String::new();
+    let mut start = 0;
+    for (at, word) in lower.match_indices("currentcolor") {
+        let before = lower[..at].trim_end();
+        let property = before.trim_end_matches(['\'', '"']).trim_end();
+        let Some(prefix) = property.strip_suffix(['=', ':']) else { continue };
+        let key = prefix.trim_end().rsplit([' ', '\t', '\n', '\r', ';', '{', '"', '\'']).next();
+        let end = at + word.len();
+        if matches!(key, Some("fill" | "stroke" | "stop-color" | "flood-color"))
+            && lower[end..].trim_start().starts_with(['\'', '"', ';', '}', '!'])
+        {
+            result.push_str(&svg[start..at]);
+            result.push_str(color);
+            start = end;
+        }
+    }
+    if start == 0 {
+        return None;
+    }
+    result.push_str(&svg[start..]);
+    Some(data_url(&result))
+}
+
+#[cfg(test)]
+#[path = "../../tests/load/files.rs"]
+mod tests;

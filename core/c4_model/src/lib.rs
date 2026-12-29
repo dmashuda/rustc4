@@ -21,18 +21,20 @@ pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
 pub use compare::{Comparison, Delta, Difference, compare};
 pub use edit::{DiffAction, SourceEdit};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
-pub use load::{CONFIG_FILES, Projects, is_config, load};
+pub use load::{CONFIG_FILES, Projects, is_config, load, tinted_svg};
 pub use model::{
     Diagnostic, Diff, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree,
     TreeKind, View, Workspace, compare_folder_names, named,
 };
-pub use style::{Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, Sizing, THEME_COLORS};
+pub use style::{
+    Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, Sizing, THEME_COLORS, parse_rgba,
+};
 pub use text::{Linked, Text};
 pub use view::{Branch, ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};
 
-/// `#rrggbb` or `#rgb` as red, green and blue.
+/// RGB channels of a hex color, ignoring any alpha channel.
 pub fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
-    style::parse_hex(value)
+    parse_rgba(value).map(|(r, g, b, _)| (r, g, b))
 }
 
 /// A count with the word for what is counted: `1 view`, `3 views`.

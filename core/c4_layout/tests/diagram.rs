@@ -99,7 +99,7 @@ fn quality_distinguishes_crossings_from_touches_and_turns_from_straights() {
 }
 
 fn quality(name: &str, view: &ComputedView, colors: &BTreeMap<String, String>) {
-    let run = || crate::layout_with(view, colors, crate::Options { legend: false });
+    let run = || crate::layout_with(view, colors, crate::Options { legend: false, background: None });
     let d = run();
     if crate::has_legend(view) {
         check_clearance(&crate::layout(view, colors));

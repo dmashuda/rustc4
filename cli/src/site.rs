@@ -4,7 +4,6 @@
 use std::path::Path;
 
 use c4_model::{Source, Workspace};
-use c4_render::SvgOptions;
 
 /// The viewer, as built by //apps/web:viewer.
 pub(crate) const VIEWER: [(&str, &[u8]); 4] = [
@@ -96,8 +95,9 @@ pub(crate) fn unbundle_with_project(bytes: &[u8]) -> Result<(Vec<Source>, Option
 /// One view as the site has it, if there is such a view.
 pub(crate) fn svg(ws: &Workspace, id: &str, legend: bool) -> Option<String> {
     let view = ws.model.compute_view(id)?;
-    let diagram = c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend });
-    Some(c4_render::svg(&diagram, &SvgOptions::default()))
+    let diagram =
+        c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend, background: None });
+    Some(c4_render::svg(&diagram))
 }
 
 /// Writes the site into `dir`; returns how many files. `legend`: whether

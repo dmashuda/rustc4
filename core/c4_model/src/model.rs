@@ -252,7 +252,7 @@ pub struct Model {
     /// `specification { color name #hex }`
     pub colors: BTreeMap<String, String>,
     /// `specification { tag name { color red } }`: the color a tag is
-    /// shown in, by the name of one or as `#rrggbb`.
+    /// shown in, by name or as `#rrggbb` or `#rrggbbaa`.
     pub tag_colors: BTreeMap<String, String>,
     /// `specification { element name }`
     pub kinds: BTreeMap<String, Kind>,

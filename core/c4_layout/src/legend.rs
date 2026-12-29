@@ -76,7 +76,7 @@ fn entries<'a, K: PartialEq>(
 fn samples<'a>(view: &'a ComputedView, colors: &BTreeMap<String, String>, room: f64) -> Vec<Entry<'a>> {
     let boxes = view.nodes.iter().filter(|n| !n.notation.is_empty()).map(|n| {
         let s = &n.style;
-        (n.notation.as_str(), (s.shape, theme::rgb(&s.color, colors), s.border), Sample::Node(n))
+        (n.notation.as_str(), (s.shape, theme::rgba(&s.color, colors), s.border), Sample::Node(n))
     });
     let lines = view.edges.iter().filter(|e| !e.notation.is_empty()).map(|e| {
         let s = &e.style;
@@ -126,12 +126,13 @@ fn sample_node(node: &ViewNode, left: f64, top: f64, colors: &BTreeMap<String, S
         height: SAMPLE_H,
         fill: swatch.fill,
         stroke: swatch.stroke,
-        fill_opacity: 1.0,
+        fill_opacity: theme::opacity(swatch.opacity),
         border: line_of(node.style.border),
         behind: Vec::new(),
         icon: None,
         labels: Vec::new(),
         navigate_to: None,
+        navigation_color: None,
         mark: None,
     }
 }

@@ -10,12 +10,6 @@ use std::fmt::Write;
 use c4_layout::shape::*;
 use c4_layout::{Anchor, Diagram, Edge, Label, Legend, LineStyle, Mark, Node, Shape};
 
-#[derive(Debug, Clone, Default)]
-pub struct SvgOptions {
-    /// A color to paint behind the diagram; `None` leaves it transparent.
-    pub background: Option<String>,
-}
-
 fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -47,15 +41,8 @@ fn dash(line: LineStyle) -> &'static str {
     }
 }
 
-fn page_text(out: &mut String, label: &Label, gray: &str) {
-    if label.color == c4_layout::theme::LABEL_GRAY {
-        write_text(out, label, gray, r#" data-neutral="true""#);
-    } else {
-        write_text(out, label, &label.color, "");
-    }
-}
-
-fn write_text(out: &mut String, label: &Label, fill: &str, neutral: &str) {
+fn write_text(out: &mut String, label: &Label) {
+    let neutral = if label.neutral { r#" data-neutral="true""# } else { "" };
     let anchor = match label.anchor {
         Anchor::Start => "",
         Anchor::Middle => r#" text-anchor="middle""#,
@@ -68,7 +55,7 @@ fn write_text(out: &mut String, label: &Label, fill: &str, neutral: &str) {
         x = n(label.x),
         y = n(label.y),
         size = n(label.size),
-        fill = esc(fill),
+        fill = esc(&label.color),
         text = esc(&label.text),
     );
 }
@@ -350,7 +337,19 @@ fn faces(out: &mut String, node: &Node) {
     shape(out, node, rect(node.x, node.y), false);
 }
 
-fn node(out: &mut String, node: &Node, gray: &str) {
+/// Composite the complete silhouette once. Overlapping parts (for example
+/// the screen inside a browser) must not build up layers of the same tint.
+fn painted(out: &mut String, opacity: f64, draw: impl FnOnce(&mut String)) {
+    if opacity < 1.0 {
+        let _ = write!(out, r#"<g class="faces" opacity="{opacity}">"#);
+    }
+    draw(out);
+    if opacity < 1.0 {
+        out.push_str("</g>");
+    }
+}
+
+fn node(out: &mut String, node: &Node) {
     let class = if node.group { "node group" } else { "node" };
     let _ = write!(out, r#"<g class="{class}" data-id="{}" data-kind="{}""#, esc(&node.id), esc(&node.kind));
     if let Some(view) = &node.navigate_to {
@@ -377,7 +376,7 @@ fn node(out: &mut String, node: &Node, gray: &str) {
                 r#"<path d="{edge} H{} q8 0 8 -8 Z" fill="{}" fill-opacity="{}"/><path d="{edge}" fill="none" stroke="{}" stroke-opacity="0.42" stroke-width="1.5"{}/>"#,
                 n(node.x + node.width - 8.0),
                 esc(&node.fill),
-                n(node.fill_opacity),
+                node.fill_opacity,
                 esc(&node.stroke),
                 dash(node.border),
             );
@@ -390,12 +389,12 @@ fn node(out: &mut String, node: &Node, gray: &str) {
             n(node.width),
             n(node.height),
             esc(&node.fill),
-            n(node.fill_opacity),
+            node.fill_opacity,
             esc(&node.stroke),
             dash(node.border),
         );
     } else {
-        faces(out, node);
+        painted(out, node.fill_opacity, |out| faces(out, node));
     }
     if let Some(icon) = &node.icon {
         let _ = write!(
@@ -409,17 +408,15 @@ fn node(out: &mut String, node: &Node, gray: &str) {
         );
     }
     for label in &node.labels {
-        // Group headings sit on a tint of the page, unlike solid boxes.
-        let fill = if node.group && gray != c4_layout::theme::LABEL_GRAY { gray } else { &label.color };
-        write_text(out, label, fill, "");
+        write_text(out, label);
     }
-    if let Some(center) = node.navigation_center() {
+    if let (Some(center), Some(color)) = (node.navigation_center(), &node.navigation_color) {
         // A magnifying glass in the corner: there is a closer view. Under
         // it, something larger to point at: the glass alone is two thin
         // strokes.
         let (cx, cy) = (center.x, center.y);
         let side = Node::NAVIGATION_SIZE;
-        let color = if node.group { esc(&node.stroke) } else { "#fff".to_string() };
+        let color = esc(color);
         let _ = write!(
             out,
             r#"<g class="open" fill="none" stroke="{color}" stroke-opacity="0.85" stroke-width="1.6" stroke-linecap="round"><rect class="hit" x="{}" y="{}" width="{side}" height="{side}" fill="{color}" fill-opacity="0" stroke="none"/><circle cx="{}" cy="{}" r="4.5"/><path d="M{} {}l4 4"/></g>"#,
@@ -453,7 +450,7 @@ fn edge(out: &mut String, edge: &Edge) {
 
 /// What the looks in the diagram mean. Its samples are the same shapes and
 /// lines as the diagram's, without ids: there is nothing to tap.
-fn legend(out: &mut String, legend: &Legend, gray: &str) {
+fn legend(out: &mut String, legend: &Legend) {
     let _ = write!(
         out,
         r#"<g class="legend"><rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="none" stroke="{}" stroke-opacity="0.30" stroke-width="1"/>"#,
@@ -469,7 +466,7 @@ fn legend(out: &mut String, legend: &Legend, gray: &str) {
         out.push_str(r#"<g transform="scale(0.5)">"#);
         for node in &legend.nodes {
             let rect = [node.x, node.y, node.width, node.height];
-            shape(out, node, rect.map(|v| v * 2.0), false);
+            painted(out, node.fill_opacity, |out| shape(out, node, rect.map(|v| v * 2.0), false));
         }
         out.push_str("</g>");
     }
@@ -477,7 +474,7 @@ fn legend(out: &mut String, legend: &Legend, gray: &str) {
         line(out, edge, false);
     }
     for label in &legend.labels {
-        page_text(out, label, gray);
+        write_text(out, label);
     }
     out.push_str("</g>");
 }
@@ -551,15 +548,14 @@ fn edge_caption(out: &mut String, item: &Edge) {
             esc(fill)
         );
         for label in &item.labels {
-            write_text(out, label, &label.color, "");
+            write_text(out, label);
         }
         out.push_str("</g>");
     }
 }
 
-pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
+pub fn svg(diagram: &Diagram) -> String {
     let mut out = String::new();
-    let gray = c4_layout::theme::label_gray(options.background.as_deref());
     let (w, h) = (n(diagram.width), n(diagram.height));
     let _ = write!(
         out,
@@ -568,7 +564,7 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
         esc(&diagram.id),
         esc(&diagram.title),
     );
-    if let Some(background) = &options.background {
+    if let Some(background) = &diagram.background {
         let _ = write!(out, r#"<rect width="{w}" height="{h}" fill="{}"/>"#, esc(background));
     }
     // A sequence's lines down, behind everything.
@@ -619,27 +615,27 @@ pub fn svg(diagram: &Diagram, options: &SvgOptions) -> String {
             );
         }
         for label in &frame.labels {
-            page_text(&mut out, label, gray);
+            write_text(&mut out, label);
         }
         out.push_str("</g>");
     }
     // Groups at the back, then lines, then boxes, then the words on lines.
     for item in diagram.nodes.iter().filter(|x| x.group) {
-        node(&mut out, item, gray);
+        node(&mut out, item);
         outline(&mut out, item);
     }
     for item in &diagram.edges {
         edge(&mut out, item);
     }
     for item in diagram.nodes.iter().filter(|x| !x.group) {
-        node(&mut out, item, gray);
+        node(&mut out, item);
         outline(&mut out, item);
     }
     for item in &diagram.edges {
         edge_caption(&mut out, item);
     }
     if let Some(item) = &diagram.legend {
-        legend(&mut out, item, gray);
+        legend(&mut out, item);
     }
     out.push_str("</svg>");
     out

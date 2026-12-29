@@ -103,3 +103,38 @@ fn a_picture_too_large_says_how_large_and_what_to_do() {
     // A scale of a millionth rounds up to one pixel, not down to none.
     assert_eq!(pixels(&png(&renderer, svg, 0.000_001)).0.len(), 4);
 }
+
+#[test]
+fn alpha_and_icon_color_are_applied_once_in_the_png() {
+    let ws = c4_model::load(&[
+        c4_model::Source {
+            name: "m.c4".into(),
+            text: "specification {
+            color glass rgba(255,0,0,50%) color azure #0000ff
+            element service { style { shape browser; color glass; iconColor green; icon ./logo.svg } }
+        }
+        model { a = service 'API' }
+        views { view index { include *; style a { iconColor azure } } }"
+                .into(),
+        },
+        c4_model::Source {
+            name: "logo.svg".into(),
+            text: r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+            <rect width="10" height="20" fill="currentColor"/>
+            <rect x="10" width="10" height="20" fill="#00ff00"/>
+        </svg>"##
+                .into(),
+        },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    let diagram = c4_layout::layout(&view, &ws.model.colors);
+    let svg = c4_render::svg(&diagram);
+    let png = png(&Renderer::new(), &svg, 1.0);
+    let node = &diagram.nodes[0];
+    let icon = node.icon.as_ref().unwrap();
+    let y = (icon.y + icon.height * 0.5) as usize;
+    assert_eq!(pixel(&png, node.x as usize + 10, y), [255, 0, 0, 128]);
+    assert_eq!(pixel(&png, (icon.x + icon.width * 0.25) as usize, y), [0, 0, 255, 255]);
+    assert_eq!(pixel(&png, (icon.x + icon.width * 0.75) as usize, y), [0, 255, 0, 255]);
+}

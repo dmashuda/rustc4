@@ -148,8 +148,8 @@ pub struct ElementStyle {
     pub shape: Shape,
     pub color: String,
     pub border: Line,
-    /// Of a group's fill, 0 to 1.
-    pub opacity: f64,
+    /// Group fill opacity, 0 to 1. An omitted value uses the depth tint.
+    pub opacity: Option<f64>,
     /// How big its box is at the least. At `XSmall` it says only its title.
     pub size: Size,
     pub sizing: Sizing,
@@ -161,6 +161,8 @@ pub struct ElementStyle {
     /// An image to show with its words: an `https:` URL, or a `data:` URL
     /// holding the file the source named.
     pub icon: Option<String>,
+    /// The named color for an SVG icon's currentColor paint.
+    pub icon_color: Option<String>,
     /// How big the icon is; as `size`, unless it says.
     pub icon_size: Option<Size>,
     pub icon_position: IconPosition,
@@ -182,13 +184,14 @@ impl Default for ElementStyle {
             shape: Shape::Rectangle,
             color: "primary".into(),
             border: Line::Solid,
-            opacity: 1.0,
+            opacity: None,
             size: Size::Medium,
             sizing: Sizing::Auto,
             padding: Size::Medium,
             text_size: Size::Medium,
             multiple: false,
             icon: None,
+            icon_color: None,
             icon_size: None,
             icon_position: IconPosition::Left,
             notation: None,
@@ -235,6 +238,7 @@ pub(crate) struct ElementPatch {
     pub multiple: Option<bool>,
     /// `Some(None)`: `icon none`, which takes an icon away.
     pub icon: Option<Option<String>>,
+    pub icon_color: Option<String>,
     pub icon_size: Option<Size>,
     pub icon_position: Option<IconPosition>,
     pub notation: Option<String>,
@@ -251,13 +255,16 @@ impl ElementPatch {
         over(&self.shape, &mut style.shape);
         over(&self.color, &mut style.color);
         over(&self.border, &mut style.border);
-        over(&self.opacity, &mut style.opacity);
+        style.opacity = self.opacity.or(style.opacity);
         over(&self.size, &mut style.size);
         over(&self.sizing, &mut style.sizing);
         over(&self.padding, &mut style.padding);
         over(&self.text_size, &mut style.text_size);
         over(&self.multiple, &mut style.multiple);
         over(&self.icon, &mut style.icon);
+        if self.icon_color.is_some() {
+            style.icon_color.clone_from(&self.icon_color);
+        }
         over(&self.icon_position, &mut style.icon_position);
         if self.icon_size.is_some() {
             style.icon_size = self.icon_size;
@@ -291,16 +298,24 @@ impl RelationPatch {
     }
 }
 
-/// `#rrggbb` or `#rgb` as red, green and blue.
-pub(crate) fn parse_hex(value: &str) -> Option<(u8, u8, u8)> {
+/// A three-, six- or eight-digit hex color. Alpha is last, as in CSS.
+pub fn parse_rgba(value: &str) -> Option<(u8, u8, u8, u8)> {
     let hex = value.strip_prefix('#')?;
-    let full = match hex.len() {
-        3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
-        6 => hex.to_string(),
+    if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let n = u32::from_str_radix(hex, 16).ok()?;
+    let rgba = match hex.len() {
+        3 => {
+            let channel = |shift: u32| ((n >> shift) as u8 & 15) * 17;
+            return Some((channel(8), channel(4), channel(0), 255));
+        }
+        6 => n << 8 | 0xff,
+        8 => n,
         _ => return None,
     };
-    let n = u32::from_str_radix(&full, 16).ok()?;
-    Some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    let [r, g, b, a] = rgba.to_be_bytes();
+    Some((r, g, b, a))
 }
 
 #[cfg(test)]

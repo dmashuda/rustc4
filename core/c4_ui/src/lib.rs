@@ -171,7 +171,7 @@ impl Tag {
         let (fill, text) = match model.tag_colors.get(name) {
             Some(color) => {
                 let swatch = c4_layout::theme::element(color, &model.colors);
-                (swatch.fill, swatch.text)
+                (c4_layout::theme::paint(color, &model.colors), swatch.text)
             }
             None => (String::new(), String::new()),
         };
@@ -407,7 +407,7 @@ impl C4Ui {
         let model = self.against.model(&self.workspace);
         let view = model.compute_view(&self.view);
         self.has_legend = view.as_ref().is_some_and(c4_layout::has_legend);
-        let options = c4_layout::Options { legend: self.legend };
+        let options = c4_layout::Options { legend: self.legend, background: None };
         // Beside what it was, where it is being compared and differs.
         self.diagram = match self.compared() {
             Some(compared) => Some(c4_layout::layout_compared(&compared, &model.colors, options)),
@@ -465,7 +465,7 @@ impl C4Ui {
     /// Any view's diagram, for exporting more than the one showing.
     pub fn diagram_of(&self, view: &str) -> Option<Diagram> {
         let model = self.model();
-        let options = c4_layout::Options { legend: self.legend };
+        let options = c4_layout::Options { legend: self.legend, background: None };
         model.compute_view(view).map(|v| c4_layout::layout_with(&v, &model.colors, options))
     }
 

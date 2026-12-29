@@ -1,11 +1,15 @@
 use super::*;
 use c4_model::{Source, load};
 
-fn render(source: &str, options: &SvgOptions) -> String {
+fn render(source: &str, background: Option<&str>) -> String {
     let ws = load(&[Source { name: "t.c4".into(), text: source.into() }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let view = ws.model.compute_view("index").unwrap();
-    svg(&c4_layout::layout(&view, &ws.model.colors), options)
+    svg(&c4_layout::layout_with(
+        &view,
+        &ws.model.colors,
+        c4_layout::Options { background, ..Default::default() },
+    ))
 }
 
 const SOURCE: &str = "
@@ -37,7 +41,7 @@ const SOURCE: &str = "
 
 #[test]
 fn well_formed_and_addressable() {
-    let out = render(SOURCE, &SvgOptions::default());
+    let out = render(SOURCE, None);
     assert!(out.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 "#));
     assert!(out.ends_with("</svg>"));
     assert!(out.contains("<title>Everything</title>"));
@@ -68,7 +72,7 @@ fn well_formed_and_addressable() {
 
 #[test]
 fn styles_show() {
-    let out = render(SOURCE, &SvgOptions { background: Some("#fff".into()) });
+    let out = render(SOURCE, Some("#fff"));
     assert!(out.contains(r##"<rect width="##) && out.contains(r##"fill="#fff"/>"##));
     assert!(out.contains(r#"stroke-dasharray="1.5 4""#), "a dotted line");
     assert!(out.contains(r#"stroke-dasharray="6 4""#), "a dashed border");
@@ -88,7 +92,7 @@ fn a_stack_is_its_shape_twice() {
         "specification { element store { style { shape storage; multiple true } } }
             model { one = store 'One' }
             views { view index { include * } }",
-        &SvgOptions::default(),
+        None,
     );
     // A cylinder is two paths: the one behind is drawn first, 8 along
     // and 8 down.
@@ -105,7 +109,7 @@ fn an_icon_is_an_image_under_the_words() {
         "specification { element box }
             model { one = box 'One' { icon 'data:image/svg+xml;base64,PHN2Zy8+' } }
             views { view index { include * } }",
-        &SvgOptions::default(),
+        None,
     );
     let image = r#"<image href="data:image/svg+xml;base64,PHN2Zy8+" x="57.54" y="44" width="36" height="36" preserveAspectRatio="xMidYMid meet"/>"#;
     let (shape, at, words) = (out.find("<rect").unwrap(), out.find(image), out.find("<text").unwrap());
@@ -125,10 +129,7 @@ fn a_legend_is_drawn_last_and_is_nothing_to_tap() {
     }]);
     let view = ws.model.compute_view("index").unwrap();
     let draw = |legend| {
-        svg(
-            &c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend }),
-            &SvgOptions::default(),
-        )
+        svg(&c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend, background: None }))
     };
     assert!(!draw(false).contains("legend"));
     let out = draw(true);
@@ -149,7 +150,7 @@ fn a_box_without_a_border_has_nothing_drawn_around_it() {
         "specification { element box }
             model { one = box 'One' { style { border none } } }
             views { view index { include * } }",
-        &SvgOptions::default(),
+        None,
     );
     assert!(out.contains(r#"stroke-width="1.25" stroke-dasharray="0 1"/>"#), "{out}");
 }
@@ -171,7 +172,7 @@ fn each_shape_is_drawn_inside_its_box() {
                  model {{ a = k 'A' }}
                  views {{ view index {{ include * }} }}"
             ),
-            &SvgOptions::default(),
+            None,
         )
     };
     let draw = |shape: &str, more: &str| {
@@ -205,7 +206,7 @@ fn a_frame_is_drawn_over_the_lines_down_and_under_the_steps() {
              alt { when 'a < b' { a -> b } else { b -> a } }
            }
          }",
-        &SvgOptions::default(),
+        None,
     );
     let frame = out.find(r#"<g class="frame">"#).expect("a frame");
     assert!(out.rfind(r#"class="lifeline""#).unwrap() < frame);
@@ -235,7 +236,7 @@ fn what_differs_from_what_it_was_is_marked() {
     );
     let compared = now.compare_view(&before, "index").unwrap();
     let diagram = c4_layout::layout_compared(&compared, &now.colors, c4_layout::Options::default());
-    let svg = svg(&diagram, &SvgOptions::default());
+    let svg = svg(&diagram);
     // Which way each differs is said for a page to style, and what is
     // gone is faint.
     assert!(svg.contains(r#"<g class="node" data-id="new" data-kind="box" data-delta="added">"#), "{svg}");
@@ -267,13 +268,13 @@ fn what_differs_from_what_it_was_is_marked() {
     // A view that is as it was has none of it.
     let same = now.compare_view(&now, "index").unwrap();
     let plain = c4_layout::layout_compared(&same, &now.colors, c4_layout::Options::default());
-    let plain = super::svg(&plain, &SvgOptions::default());
+    let plain = super::svg(&plain);
     assert!(!plain.contains("data-delta") && !plain.contains("class=\"mark\""));
     assert_eq!(plain, render_model(&now));
 }
 
 fn render_model(model: &c4_model::Model) -> String {
-    svg(&c4_layout::layout(&model.compute_view("index").unwrap(), &model.colors), &SvgOptions::default())
+    svg(&c4_layout::layout(&model.compute_view("index").unwrap(), &model.colors))
 }
 
 #[test]
@@ -282,7 +283,7 @@ fn captions_keep_their_contrast_on_any_page() {
         model { a = box; b = box; a -> b 'neutral'; b -> a 'custom' { color brand } }
         views { view index { include * } }";
     for background in [None, Some("#fff"), Some("#14171c")] {
-        let svg = render(source, &SvgOptions { background: background.map(String::from) });
+        let svg = render(source, background);
         let mut captions = svg.split(r#"<rect class="caption""#).skip(1);
         for (fill, ink, caption) in [("#29384f", "#fff", "neutral"), ("#ffee00", "#000", "custom")] {
             let group = captions.next().unwrap().split_once("</g>").unwrap().0;
@@ -303,7 +304,7 @@ fn legend_scales_fixed_shape_details_with_the_sample() {
     }
     model { a = part; b = user }
     views { view index { include * } }",
-        &SvgOptions::default(),
+        None,
     );
     let (_, legend) = svg.split_once(r#"<g class="legend">"#).unwrap();
     let (_, scaled) = legend.split_once(r#"<g transform="scale(0.5)">"#).unwrap();
@@ -320,7 +321,7 @@ fn group_titles_follow_the_page_on_dark_exports() {
     let source = "specification { element box }
         model { a = box 'Outer' { b = box 'Inner' } }
         views { view index { include *, a.* } }";
-    let svg = render(source, &SvgOptions { background: Some("#14171c".into()) });
+    let svg = render(source, Some("#14171c"));
     assert!(svg.contains(r##"fill="#d1d9e6">Outer</text>"##), "{svg}");
     assert!(svg.contains(r##"fill="#ffffff">Inner</text>"##));
 }
@@ -333,10 +334,32 @@ fn a_stacked_frame_has_a_second_outline_and_one_heading() {
         model { a = box }
         views { view index { group 'Copies' { multiple true; border dotted; include a } } }
     ",
-        &SvgOptions::default(),
+        None,
     );
     let frame = svg.split_once("data-id=\"@group1\"").unwrap().1.split_once("</g>").unwrap().0;
     assert_eq!(frame.matches("stroke-dasharray=\"1.5 4\"").count(), 2);
     assert_eq!(frame.matches("fill-opacity").count(), 2);
     assert_eq!(frame.matches("<text").count(), 1);
+}
+
+#[test]
+fn transparent_paints_keep_text_readable_on_each_page() {
+    let source = "specification { color fog #00000040 element part { style { color fog } } }
+        model { a = part 'Front' b = part 'Back' a -> b 'calls' { style { color fog } } }
+        views { view index { include * } }";
+    for (bg, ink) in [("#fff", "#000"), ("#111", "#fff")] {
+        let svg = render(source, Some(bg));
+        assert!(svg.contains(&format!(r#"fill="{ink}">Front</text>"#)), "{svg}");
+        assert!(svg.contains(&format!(r#"fill="{ink}">calls</text>"#)), "{svg}");
+        assert!(svg.contains(r##"fill="#00000040""##));
+    }
+}
+
+#[test]
+fn a_dark_group_with_explicit_full_opacity_keeps_a_visible_heading() {
+    let source = "specification { color ink #000000dd element part }
+        model { a = part }
+        views { view index { group 'Night' { color ink; opacity 100%; include a } } }";
+    let svg = render(source, Some("#fff"));
+    assert!(svg.contains(r##"fill="#fff">Night</text>"##), "{svg}");
 }

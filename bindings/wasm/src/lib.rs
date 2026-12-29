@@ -5,7 +5,6 @@
 //! comes back as the id of what they touched.
 
 use c4_model::Source;
-use c4_render::SvgOptions;
 use wasm_bindgen::prelude::*;
 
 /// The viewer.
@@ -139,7 +138,10 @@ impl C4Ui {
     /// leaves it transparent.
     pub fn svg(&self, background: Option<String>) -> String {
         match self.inner.diagram() {
-            Some(diagram) => c4_render::svg(diagram, &SvgOptions { background }),
+            Some(diagram) => match background {
+                Some(color) => c4_render::svg(&diagram.on_background(color)),
+                None => c4_render::svg(diagram),
+            },
             None => String::new(),
         }
     }

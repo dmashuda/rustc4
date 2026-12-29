@@ -6,7 +6,6 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use c4_model::{Source, Workspace, plural};
-use c4_render::SvgOptions;
 
 mod diff;
 mod fresh;
@@ -381,7 +380,7 @@ fn export_view(
     format: &Format,
     o: &Options,
 ) -> Result<PathBuf, String> {
-    let options = c4_layout::Options { legend: o.legend };
+    let options = c4_layout::Options { legend: o.legend, background: o.background.as_deref() };
     let diagram = match proposal {
         Some(diff) => {
             let compared = diff.compare_view(base, id).expect("listed views exist");
@@ -392,13 +391,12 @@ fn export_view(
             c4_layout::layout_with(&view, &base.colors, options)
         }
     };
-    let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
     let path = o.out.join(format!("{id}.{}", format.name()));
     let bytes = match format {
-        Format::Svg => svg.into_bytes(),
+        Format::Svg => c4_render::svg(&diagram).into_bytes(),
         Format::Json => serde_json::to_vec_pretty(&diagram).map_err(|e| e.to_string())?,
         Format::Png(renderer) => {
-            write_png(renderer, &svg, o.scale, &path)?;
+            write_png(renderer, &c4_render::svg(&diagram), o.scale, &path)?;
             return Ok(path);
         }
     };

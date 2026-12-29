@@ -28,8 +28,7 @@
     --dot: #2a2f38;
   }
 
-  .world text[data-neutral],
-  .world .group .GroupTitle {
+  .world text[data-neutral] {
     fill: var(--text);
   }
 }
@@ -389,6 +388,7 @@ button {
   cursor: pointer;
 }
 
+.world .node:hover > .faces > :is(rect, path, circle):first-of-type,
 .world .node:not(.group):hover > :is(rect, path, circle):first-of-type,
 .world .node.group:hover > rect {
   filter: brightness(1.08);
@@ -398,6 +398,7 @@ button {
   stroke-width: 2.6;
 }
 
+.world .node[data-selected="true"] > .faces > :is(rect, path):first-of-type,
 .world .node[data-selected="true"] > :is(rect, path):first-of-type {
   stroke: var(--accent);
   stroke-width: 3.5;
