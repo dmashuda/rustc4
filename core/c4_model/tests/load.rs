@@ -940,7 +940,7 @@ views {
             ("one", folder(&["Payments", "Cards"]), "Checkout"),
             ("two", folder(&["Payments", "Cards", "Refunds"]), "Partial and whole"),
             // The anonymous view keeps its scope title and block folder.
-            ("view_19q15q4", folder(&["Payments", "Cards"]), "A"),
+            ("view_1b0mjuo", folder(&["Payments", "Cards"]), "A"),
             ("three", folder(&["Read / Write"]), "Both"),
             // A title of nothing but slashes names nothing.
             ("four", folder(&[]), "four"),

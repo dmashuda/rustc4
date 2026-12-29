@@ -9,7 +9,7 @@ use crate::model::{Step, View};
 use crate::style::RelationStyle;
 use crate::view::{Branch, FragmentKind, Predicate, Rule, ViewFragment, ViewSection};
 
-use super::{Builder, Scope, TreeKind, links, tidy};
+use super::{Builder, Scope, TreeKind, generated, links, tidy};
 use crate::text::tidy_text;
 
 /// Which step comes next: `3`, or `3.1`, `3.2` for those at once.
@@ -110,14 +110,14 @@ impl Builder<'_> {
         // A declaration without a body participates in name checks but
         // has no diagram. Neither does a view that depends on its rules.
         let mut omitted = BTreeSet::new();
-        for file in files {
+        for (file, path) in files.iter().zip(generated::anonymous_paths(self.sources, files)) {
             let mut views = Vec::new();
             let mut positions = vec![0; file.views_blocks.len()];
             for def in &file.views {
                 let position = positions[def.block];
                 positions[def.block] += 1;
                 let folder = &file.views_blocks[def.block].folder;
-                if let Some(at) = self.view(def, folder, position) {
+                if let Some(at) = self.view(def, folder, position, path) {
                     if !def.has_body {
                         omitted.insert(self.model.views[at].id.clone());
                     }
@@ -147,7 +147,7 @@ impl Builder<'_> {
     /// A view as it is written, but for its rules (see `view_rules`): its
     /// place among the views, unless it cannot be one of them. `folder` is
     /// that of the `views` block it is in.
-    fn view(&mut self, def: &ViewDef, folder: &str, position: usize) -> Option<usize> {
+    fn view(&mut self, def: &ViewDef, folder: &str, position: usize, path: &str) -> Option<usize> {
         let of = match &def.of {
             Some(reference) => Some(self.find(reference, Scope::ELEMENTS)?),
             None => None,
@@ -157,7 +157,7 @@ impl Builder<'_> {
             None if !def.has_body => return None,
             None => {
                 let scope = of.map_or("", |i| self.model.elements[i].fqn.as_str());
-                self.anonymous_id(def, position, scope)
+                generated::anonymous_id(path, def, position, scope)
             }
         };
         if self.model.views.iter().any(|v| v.id == id) {

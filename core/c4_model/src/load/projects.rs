@@ -153,10 +153,9 @@ impl<'a> Projects<'a> {
     }
 
     fn declarations(&self, project: Option<usize>) -> (Builder<'_>, Vec<ast::File>) {
-        let members = self.members.get(&project).map_or(&[][..], Vec::as_slice);
-        let mut b = Builder::new(self.sources, members, project.and_then(|i| self.configs.get(&i)));
+        let mut b = Builder::new(self.sources, project.and_then(|i| self.configs.get(&i)));
         let mut files = Vec::new();
-        for &i in members {
+        for &i in self.members.get(&project).into_iter().flatten() {
             let (file, errors) = parser::parse(i, &self.sources[i].text);
             for e in errors {
                 b.report(e.span, e.severity, e.message);

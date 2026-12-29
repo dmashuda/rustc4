@@ -374,11 +374,12 @@ Write `view index { ... }` to supply your own landscape.
 An anonymous view such as `view { include shop }` or
 `view of shop { include * }` gets a separate `view_…` id. LikeC4 derives
 it from the document URI, the view's position and the element it is of.
-rustc4 uses LikeC4's in-memory URIs, with `source.c4` for one file and
-paths relative to the files' common directory for multiple files. LikeC4
-tools using absolute file URIs can produce different ids. Give a view an
-explicit id to keep links and export filenames stable when moving files
-or reordering views.
+rustc4 uses the filename in a virtual URI, so adding unrelated files
+keeps view links and comparisons intact. If two files with anonymous
+views share a filename, rustc4 includes their distinct directory paths.
+LikeC4 tools using different document URIs can produce different ids.
+Use explicit ids to keep links and exports stable when renaming files,
+introducing duplicate filenames or reordering views.
 
 Set `"implicitViews": true` in the project's JSON configuration to list
 views in the `Auto` folder for local elements without their own views,
@@ -511,8 +512,9 @@ does.
 
 As in LikeC4, `not` negates the rest of the condition within the current
 parentheses or to the end of the filter. Both `not A and B` and
-`not (A) and B` mean
-`not (A and B)`. Likewise, `not A or B` means `not (A or B)`.
+`not (A) and B` mean `not (A and B)`. Likewise, `not A or B` means
+`not (A or B)`. rustc4 warns when `not` extends across `and` or `or`
+without explicit grouping. Write `not (A and B)` to confirm that intent.
 To negate only the first test, write `(not A) and B` or use `is not`.
 These two filters select the same elements.
 

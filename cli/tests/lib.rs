@@ -415,3 +415,32 @@ fn a_mixed_workspace_can_select_its_unconfigured_files() {
     assert!(err.contains("default, lib"));
     assert!(rustc4(&["views", path, "--project", "default"]).1.starts_with("index\tLandscape view\nlocal\t"));
 }
+
+#[test]
+fn unrelated_files_keep_anonymous_view_links_and_baselines_intact() {
+    let dir = scratch("anonymous-views");
+    let path = dir.to_str().unwrap();
+    std::fs::create_dir_all(dir.join("arch/more")).unwrap();
+    std::fs::write(
+        dir.join("arch/model.c4"),
+        "specification { element box } model { a = box 'A' }
+        views { view of a { include * } view { include * } view filt { include a } }",
+    )
+    .unwrap();
+    let views = rustc4(&["views", path]);
+    assert_eq!(views.0, 0);
+    assert_eq!(views.1.lines().count(), 4);
+    assert_eq!(rustc4(&["accept", path]).0, 0);
+    for extra in ["arch/more/extra.c4", "extra.c4", "model.c4"] {
+        std::fs::write(dir.join(extra), "model {}").unwrap();
+        assert_eq!(rustc4(&["views", path]), views);
+        assert_eq!(
+            rustc4(&["query", path, "--", "changes"]),
+            (0, "No view differs from what it was.\n".into(), String::new())
+        );
+    }
+    let bundle = dir.join("bundle.json");
+    let bundle = bundle.to_str().unwrap();
+    assert_eq!(rustc4(&["bundle", path, "-o", bundle]).0, 0);
+    assert_eq!(rustc4(&["views", bundle]), views);
+}

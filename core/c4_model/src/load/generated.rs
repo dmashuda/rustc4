@@ -1,50 +1,64 @@
 //! Names for anonymous views and the diagrams added by the model.
 
 use super::{Builder, Source};
-use crate::ast::ViewDef;
+use crate::ast::{File, ViewDef};
 use crate::model::View;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-/// A single file uses LikeC4 fromSource's fixed URI. For fromSources,
-/// strip the common directory of this project's files. Moving the
-/// project or loading another one alongside it leaves the IDs intact.
-pub(super) fn view_root(sources: &[Source], members: &[usize]) -> Option<usize> {
-    let (&first, rest) = members.split_first()?;
-    let path = sources[first].name.as_bytes();
-    let common = rest
-        .iter()
-        .map(|&i| path.iter().zip(sources[i].name.as_bytes()).take_while(|(a, b)| a == b).count())
-        .min()?;
-    Some(path[..common].iter().rposition(|&b| b == b'/').map_or(0, |i| i + 1))
+/// Use the filename for both single-file and multi-file loads. Only
+/// anonymous views in identically named files need directory components.
+/// Dropping their shared prefix keeps IDs stable in portable bundles.
+pub(super) fn anonymous_paths<'a>(sources: &'a [Source], files: &[File]) -> Vec<&'a str> {
+    fn directory(path: &str) -> &str {
+        path.trim_end_matches('/').rfind('/').map_or("", |i| &path[..=i])
+    }
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for (i, file) in files.iter().enumerate() {
+        if let Some(def) = file.views.iter().find(|v| v.id.is_none() && v.has_body) {
+            let name = sources[def.span.file].name.as_str();
+            groups.entry(name.rsplit('/').next().unwrap()).or_default().push((i, name));
+        }
+    }
+    let mut paths = vec![""; files.len()];
+    for group in groups.values() {
+        let mut prefix = directory(group[0].1);
+        for &(_, name) in group {
+            while !name.starts_with(prefix) {
+                prefix = directory(prefix);
+            }
+        }
+        for &(i, name) in group {
+            paths[i] = &name[prefix.len()..];
+        }
+    }
+    paths
+}
+
+pub(super) fn anonymous_id(path: &str, def: &ViewDef, position: usize, scope: &str) -> String {
+    let mut uri = String::from("virtual:/workspace/");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            write!(uri, "%{byte:02X}").unwrap();
+        }
+    }
+    // LikeC4 1.62 uses the document URI, AST path and resolved viewOf.
+    // Match JavaScript's UTF-16 code units and unsigned 32-bit arithmetic.
+    write!(uri, ":::/views@{}/views@{position}:::{scope}", def.block).unwrap();
+    let mut hash = uri.encode_utf16().fold(5381u32, |h, c| h.wrapping_mul(33) ^ u32::from(c));
+    let mut digits = String::new();
+    loop {
+        digits.insert(0, char::from_digit(hash % 36, 36).unwrap());
+        hash /= 36;
+        if hash == 0 {
+            return format!("view_{digits}");
+        }
+    }
 }
 
 impl Builder<'_> {
-    pub(super) fn anonymous_id(&self, def: &ViewDef, position: usize, scope: &str) -> String {
-        let file = &self.sources[def.span.file].name;
-        let path = self.view_root.map_or("source.c4", |offset| &file[offset..]);
-        let mut uri = String::from("virtual:/workspace/");
-        for byte in path.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
-                uri.push(char::from(byte));
-            } else {
-                write!(uri, "%{byte:02X}").unwrap();
-            }
-        }
-        // LikeC4 1.62 uses the document URI, AST path and resolved viewOf.
-        // Match JavaScript's UTF-16 code units and unsigned 32-bit arithmetic.
-        write!(uri, ":::/views@{}/views@{position}:::{scope}", def.block).unwrap();
-        let mut hash = uri.encode_utf16().fold(5381u32, |h, c| h.wrapping_mul(33) ^ u32::from(c));
-        let mut digits = String::new();
-        loop {
-            digits.insert(0, char::from_digit(hash % 36, 36).unwrap());
-            hash /= 36;
-            if hash == 0 {
-                return format!("view_{digits}");
-            }
-        }
-    }
-
     pub(super) fn generated_views(&mut self) {
         // Only diagrams with bodies remain after inheritance is resolved.
         if self.model.view_def("index").is_none() {

@@ -46,7 +46,6 @@ impl Scope {
 struct Builder<'a> {
     sources: &'a [Source],
     config: Option<&'a projects::Config>,
-    view_root: Option<usize>,
     model: Model,
     diagnostics: Vec<Diagnostic>,
     kinds: BTreeMap<String, KindSpec>,
@@ -70,11 +69,10 @@ pub fn load(sources: &[Source]) -> Workspace {
 }
 
 impl<'a> Builder<'a> {
-    fn new(sources: &'a [Source], members: &[usize], config: Option<&'a projects::Config>) -> Self {
+    fn new(sources: &'a [Source], config: Option<&'a projects::Config>) -> Self {
         Self {
             sources,
             config,
-            view_root: generated::view_root(sources, members),
             model: Model::default(),
             diagnostics: Vec::new(),
             kinds: BTreeMap::new(),

@@ -1294,19 +1294,25 @@ impl Parser {
 
     /// `where kind is service and (tag is #a or tag is not #b)`
     fn opt_where(&mut self) -> Res<Option<Condition>> {
-        if self.eat_word("where") { Ok(Some(self.cond_or()?)) } else { Ok(None) }
+        if self.eat_word("where") { Ok(Some(self.cond_or(None)?)) } else { Ok(None) }
     }
 
-    fn cond_or(&mut self) -> Res<Condition> {
-        let mut left = self.cond_and()?;
+    fn cond_or(&mut self, negation: Option<Span>) -> Res<Condition> {
+        let mut left = self.cond_and(negation)?;
         while self.eat_word("or") {
-            left = Condition::Or(Box::new(left), Box::new(self.cond_and()?));
+            left = Condition::Or(Box::new(left), Box::new(self.cond_and(None)?));
         }
         Ok(left)
     }
 
-    fn cond_and(&mut self) -> Res<Condition> {
+    fn cond_and(&mut self, negation: Option<Span>) -> Res<Condition> {
         let mut left = self.cond_not()?;
+        if let Some(at) = negation
+            && (self.is_word("and") || self.is_word("or"))
+        {
+            let op = if self.is_word("and") { "and" } else { "or" };
+            self.warn(at, format!("'not A {op} B' means 'not (A {op} B)'. Write '(not A) {op} B' to negate only the first test."));
+        }
         while self.eat_word("and") {
             left = Condition::And(Box::new(left), Box::new(self.cond_not()?));
         }
@@ -1314,17 +1320,15 @@ impl Parser {
     }
 
     fn cond_not(&mut self) -> Res<Condition> {
+        let at = self.span();
         if self.eat_word("not") {
-            // LikeC4 negates the remaining expression up to the enclosing
-            // parenthesis. Only parentheses around the negation shorten it.
-            return Ok(Condition::Not(Box::new(self.cond_or()?)));
+            return Ok(Condition::Not(Box::new(self.cond_or(Some(at))?)));
         }
         if self.eat(&Tok::LParen) {
-            let inner = self.cond_or()?;
+            let inner = self.cond_or(None)?;
             self.expect(Tok::RParen)?;
             return Ok(inner);
         }
-        let at = self.span();
         let mut word = self.ident("'kind', 'tag' or 'metadata'")?;
         let mut of = Whose::Own;
         if matches!(word.as_str(), "source" | "target") && self.eat(&Tok::Dot) {

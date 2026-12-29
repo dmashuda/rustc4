@@ -66,12 +66,12 @@ fn anonymous_ids_match_likec4_positions_and_resolved_scopes() {
     );
     let ids = ["index", "view_1lcj8fz", "view_1lcgyvy", "view_19q15q4", "view_19nyed9", "view_ljxz3"];
     for text in [&text, &text.replace("include a", "title 'Edited' include c")] {
-        let ws = load(&[source("example.c4", text), source("logo.svg", "<svg/>")]);
+        let ws = load(&[source("source.c4", text), source("logo.svg", "<svg/>")]);
         assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
         assert_eq!(ws.model.view_ids(), ids);
     }
     let ws = load(&[source(
-        "app.c4",
+        "source.c4",
         &format!(
             "{MODEL} views {{
         view of b {{ include * }} view of a.b {{ include * }}
@@ -83,14 +83,14 @@ fn anonymous_ids_match_likec4_positions_and_resolved_scopes() {
 
 #[test]
 fn anonymous_views_in_different_documents_have_portable_ids() {
-    // LikeC4 1.62 fromSources with a.c4 and sub/b.c4.
+    // LikeC4 1.62 fromSources with a.c4 and b.c4.
     for prefix in ["", "/home/user/project/"] {
         let a = source(&format!("{prefix}a.c4"), &format!("{MODEL} views {{ view {{ include a }} }}"));
         let b = source(&format!("{prefix}sub/b.c4"), "views { view { include c } }");
         let other = source("other/.likec4rc", r#"{"name":"other"}"#);
         let ws = load(&[a, b, other, source("other/unrelated.c4", "model {}")]);
         assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
-        assert_eq!(ws.model.view_ids(), ["index", "view_p3meir", "view_ctocgb"]);
+        assert_eq!(ws.model.view_ids(), ["index", "view_p3meir", "view_l7zrog"]);
     }
 }
 
@@ -126,6 +126,30 @@ fn implicit_views_only_cover_the_selected_projects_own_elements() {
     ]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     // The bodyless declaration occupies the first position in this file.
-    assert_eq!(ws.model.view_ids(), ["index", "view_1lcgyvy", "__web"]);
+    assert_eq!(ws.model.view_ids(), ["index", "view_bgg17m", "__web"]);
     assert_eq!(ws.model.compute_view("index").unwrap().edges.len(), 1);
+}
+
+#[test]
+fn same_named_files_with_anonymous_views_have_distinct_portable_ids() {
+    let ids = |root: &str, reverse: bool| {
+        let mut files = [
+            source(&format!("{root}arch/model.c4"), &format!("{MODEL} views {{ view {{ include a }} }}")),
+            source(&format!("{root}archive/model.c4"), "views { view { include c } }"),
+        ];
+        if reverse {
+            files.reverse();
+        }
+        let ws = load(&files);
+        assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+        assert_eq!(ws.model.view_ids().len(), 3);
+        let mut ids = ws.model.views.iter().skip(1).map(|v| v.id.clone()).collect::<Vec<_>>();
+        if reverse {
+            ids.reverse();
+        }
+        ids
+    };
+    let expected = ids("", false);
+    assert_ne!(expected[0], expected[1]);
+    assert_eq!(ids("/home/user/project/", true), expected);
 }
