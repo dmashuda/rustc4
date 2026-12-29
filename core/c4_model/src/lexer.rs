@@ -232,7 +232,7 @@ impl Lexer {
     }
 
     /// Takes characters for as long as `wanted` says, and gives them.
-    fn take_while(&mut self, wanted: impl Fn(&Lexer) -> bool) -> String {
+    fn take_while(&mut self, mut wanted: impl FnMut(&Lexer) -> bool) -> String {
         let mut s = String::new();
         while self.more() && wanted(self) {
             s.push(self.chars[self.i]);
@@ -275,7 +275,18 @@ impl Lexer {
             let tok = self.string(c, span);
             self.push(tok, span);
         } else if self.is_raw() {
-            let mut s = self.take_while(|l| !l.chars[l.i].is_whitespace() && l.chars[l.i] != '}');
+            // Keep URL templates such as /users/{id}, leaving a closing
+            // brace for the surrounding block when it has no match here.
+            let mut depth = 0usize;
+            let mut s = self.take_while(|l| {
+                match l.chars[l.i] {
+                    '{' => depth += 1,
+                    '}' if depth == 0 => return false,
+                    '}' => depth -= 1,
+                    c => return !c.is_whitespace(),
+                }
+                true
+            });
             // `icon ./a.svg; color red`: what ends the line is not part of it.
             while s.ends_with([';', ',']) {
                 s.pop();

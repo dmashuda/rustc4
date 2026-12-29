@@ -1183,3 +1183,29 @@ fn colon_properties_work_on_kinds_elements_relationships_and_views() {
     assert_eq!(ws.model.relations[0].links[0].0, "https://example.com/db");
     assert_eq!(ws.model.views[0].links[0].0, "/overview");
 }
+
+#[test]
+fn url_templates_keep_their_braces_and_leave_the_block_closer() {
+    let ws = load(&[
+        Source {
+            name: "links.c4".into(),
+            text: "specification { element box }
+            model {
+                svc = box 'Svc' {
+                    link https://api.example.com/users/{id} 'Users API'
+                    icon ./a.svg}
+                other = box 'Other' { link: /users/{id}/orders/{orderId}}
+                svc -> other
+            }
+            views { view index { include * } }"
+                .into(),
+        },
+        Source { name: "a.svg".into(), text: "<svg/>".into() },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", said(&ws));
+    let svc = ws.model.element("svc").unwrap();
+    assert_eq!(svc.links, [("https://api.example.com/users/{id}".into(), "Users API".into())]);
+    assert!(svc.style.icon.is_some());
+    assert_eq!(ws.model.element("other").unwrap().links[0].0, "/users/{id}/orders/{orderId}");
+    assert_eq!(ws.model.compute_view("index").unwrap().edges.len(), 1);
+}
