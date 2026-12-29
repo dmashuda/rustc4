@@ -594,8 +594,8 @@ fn selecting_a_parallel_line_shows_only_its_own_relationship() {
             views { view index { include a -> b with { multiple true } } }";
     let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
     for (id, description, url) in [
-        ("edge.a->b#1", "First", "https://example.com/one"),
-        ("edge.a->b#2", "Second", "https://example.com/two"),
+        ("edge.a->b#save@a.x:b", "First", "https://example.com/one"),
+        ("edge.a->b#send@a.y:b", "Second", "https://example.com/two"),
     ] {
         let details = ui.tap(id).details.unwrap();
         assert_eq!(said(&details.description), description);

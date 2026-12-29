@@ -2,10 +2,44 @@
 //! become lines between the boxes it shows.
 
 use std::collections::BTreeMap;
+use std::fmt::Write;
 
 use super::{Computing, Connection, ViewEdge, said};
 use crate::model::Relation;
 use crate::style::Arrow;
+
+/// Like `extend`, identify a relationship by its declared ends, kind and
+/// title. Only identical keys need an ordinal. Count them in the whole tree
+/// so that filtering one out of a view cannot renumber the others.
+fn occurrences(relations: &[Relation]) -> Vec<usize> {
+    let mut counts = BTreeMap::new();
+    relations
+        .iter()
+        .map(|rel| {
+            let key = (rel.source, rel.target, &rel.kind, &rel.title);
+            let count = counts.entry(key).or_insert(0);
+            *count += 1;
+            *count
+        })
+        .collect()
+}
+
+/// Keep short titles readable and escape separators and whitespace so the
+/// id can also be used as a review subject. `~` stands for an empty title.
+fn title_id(title: &str) -> String {
+    if title.is_empty() {
+        return "~".into();
+    }
+    let mut id = String::new();
+    for byte in title.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
+            id.push(char::from(byte));
+        } else {
+            write!(id, "%{byte:02X}").unwrap();
+        }
+    }
+    id
+}
 
 impl Computing<'_> {
     /// Project selected relationships onto visible endpoints before merging
@@ -76,9 +110,27 @@ impl Computing<'_> {
         separate
     }
 
+    /// The view may collapse several different sources or targets onto
+    /// the same box. Keep their original names in the id in that case.
+    fn split_id(&self, pair: &str, ends: (usize, usize), rel: &Relation, occurrence: usize) -> String {
+        let mut id = format!("{pair}#{}", title_id(&rel.title));
+        if let Some(kind) = &rel.kind {
+            write!(id, ":{kind}").unwrap();
+        }
+        if ends != (rel.source, rel.target) {
+            let elements = &self.model.elements;
+            write!(id, "@{}:{}", elements[rel.source].fqn, elements[rel.target].fqn).unwrap();
+        }
+        if occurrence > 1 {
+            write!(id, "~{occurrence}").unwrap();
+        }
+        id
+    }
+
     fn lines(&self, by_ends: BTreeMap<(usize, usize), Vec<usize>>) -> Vec<ViewEdge> {
         let mut links: Vec<ViewEdge> = Vec::with_capacity(by_ends.len());
         let mut forward = BTreeMap::<_, usize>::new();
+        let mut numbers = None;
         for ((a, b), mut relations) in by_ends {
             let source = &self.model.elements[a].fqn;
             let target = &self.model.elements[b].fqn;
@@ -93,15 +145,22 @@ impl Computing<'_> {
                 self.draw(&mut edge);
                 edge
             };
-            let id = format!("{source}->{target}");
-            // Split after projection and exclusions. Only declarations that
-            // stay together share a caption or a reciprocal deployment arrow.
-            if relations.len() > 1 {
-                let mut number = 0;
+            let pair = format!("{source}->{target}");
+            let mut split = |r: usize| {
+                let rel = &self.model.relations[r];
+                self.separate(rel).then(|| {
+                    let numbers = numbers.get_or_insert_with(|| occurrences(&self.model.relations));
+                    self.split_id(&pair, (a, b), rel, numbers[r])
+                })
+            };
+            // Keep the same id even when a filter leaves only one line.
+            // A lone deployment line can still share its reciprocal arrow.
+            let id = if let [r] = relations.as_slice() {
+                split(*r).unwrap_or(pair)
+            } else {
                 relations.retain(|&r| {
-                    number += 1;
-                    if self.separate(&self.model.relations[r]) {
-                        links.push(line(format!("{id}#{number}"), vec![r]));
+                    if let Some(id) = split(r) {
+                        links.push(line(id, vec![r]));
                         false
                     } else {
                         true
@@ -110,7 +169,8 @@ impl Computing<'_> {
                 if relations.is_empty() {
                     continue;
                 }
-            }
+                pair
+            };
             let edge = line(id, relations);
             // Share a deployment arrow only if selecting it can show the
             // same caption and description in both directions.

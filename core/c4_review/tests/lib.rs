@@ -288,3 +288,31 @@ fn a_view_says_what_a_subject_is_called() {
     let frame = view.nodes.iter().find(|n| n.frame).unwrap();
     assert_eq!(called(&view, &Subject::Node(frame.id.clone())), None);
 }
+
+#[test]
+fn a_thread_on_a_split_line_follows_the_relationship_across_view_edits() {
+    let source = "specification { element box; tag hide }
+        model { web = box; api = box
+            web -> api 'calls' { #hide }
+            web -> api 'polls'
+            web -> api 'streams' { #hide }
+        }
+        views { view index { include web -> api with { multiple true } } }";
+    let model = |text| c4_model::load(&[Source { name: "m.c4".into(), text }]).model;
+    let view = model(source.into()).compute_view("index").unwrap();
+    let id = &view.edges[1].id;
+    let mut review = Review::default();
+    review.apply(&comment("index", &format!("edge.{id}"), Author::Reviewer, "Why poll?")).unwrap();
+    for text in [
+        source.replace("web -> api 'polls'", "web -> api 'pings'; web -> api 'polls'"),
+        source.replace("multiple true }", "multiple true }; exclude web -> api where tag is #hide"),
+    ] {
+        let current = model(text);
+        let on = review.anchors(&current);
+        assert_eq!(on.get(&1), Some(&Subject::Edge(id.clone())));
+        let view = current.compute_view("index").unwrap();
+        assert_eq!(view.edges.iter().find(|e| e.id == *id).unwrap().label, "polls");
+    }
+    let removed = model(source.replace("web -> api 'polls'", ""));
+    assert!(review.unattached(&removed).contains(&1));
+}

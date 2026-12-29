@@ -462,6 +462,13 @@ in the specification. Other relationships still share a line. A matching
 `with { multiple false }` keeps the relationships together, even when
 another rule asks to split them.
 
+For reviews and design comparisons, give each call a distinct title.
+A separate line keeps its identity when you reorder calls or filter out
+other lines. Its identity comes from the original endpoints, kind and
+title. A label set with `with` can change without moving the thread.
+Calls with the same endpoints, kind and title are distinguished by
+declaration order.
+
 Use `style` to change the look of all elements that match an expression.
 
 ```
