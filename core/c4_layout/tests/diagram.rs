@@ -14,6 +14,8 @@ fn edge(path: &[(f64, f64)]) -> Edge {
         line: LineStyle::Solid,
         markers: Vec::new(),
         caption_fill: None,
+        description: String::new(),
+        notes: String::new(),
         labels: Vec::new(),
         title: String::new(),
         navigate_to: None,

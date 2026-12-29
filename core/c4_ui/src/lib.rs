@@ -886,7 +886,12 @@ impl C4Ui {
                 if !rel.technology.is_empty() {
                     detail = format!("{detail} · {}", rel.technology);
                 }
-                Item::new("", text).detail(detail).hint(whole.words(&rel.description))
+                let row = Item::new("", text).detail(detail);
+                if edge.relations.len() == 1 && edge.description == rel.description {
+                    row
+                } else {
+                    row.hint(whole.words(&rel.description))
+                }
             })
             .collect::<Vec<_>>();
         let ends = vec![
@@ -896,11 +901,14 @@ impl C4Ui {
         // A step says what happens; the relationships it rides on
         // are in the model, if anyone wrote them.
         let (subtitle, description) = if edge.step.is_empty() {
-            (plural(rows.len(), "relationship", "relationships"), Vec::new())
+            (plural(rows.len(), "relationship", "relationships"), self.reader().blocks(&edge.description))
         } else {
-            // What the step is called, then its notes.
             let mut said = self.reader().blocks(&Text::plain(&edge.title));
-            said.extend(self.reader().blocks(&edge.notes));
+            said.extend(self.reader().blocks(&edge.description));
+            if !edge.notes.is_empty() {
+                said.push(Block::Heading { level: 3, spans: vec![Span::Text { text: "Notes".into() }] });
+                said.extend(self.reader().blocks(&edge.notes));
+            }
             (format!("Step {}", edge.step), said)
         };
         // Every link of every relationship the line stands for, once.

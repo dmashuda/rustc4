@@ -172,6 +172,8 @@ pub(crate) fn edge(
         caption_fill: (!labels.is_empty()).then_some(fill),
         labels,
         title: edge.label.clone(),
+        description: edge.description.to_string(),
+        notes: edge.notes.to_string(),
         navigate_to: edge.navigate_to.clone(),
         mark: None,
     }

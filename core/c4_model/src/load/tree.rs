@@ -1,7 +1,7 @@
 //! The two trees: the elements of `model { }` and the nodes and instances
 //! of `deployment { }`, with their relationships, built by the same code.
 
-use crate::ast::{self, ElementDef, ModelItem, Ref, Words};
+use crate::ast::{self, ElementDef, ModelItem, Ref};
 
 use super::extend::Owner;
 use crate::model::{Element, Relation};
@@ -96,7 +96,7 @@ impl Builder<'_> {
             return;
         }
         let specs = self.specs(tree);
-        let (mut style, mut words, mut tags, mut all_links, mut metadata) = match specs.get(&def.kind) {
+        let (mut style, defaults, mut tags, mut all_links, mut metadata) = match specs.get(&def.kind) {
             Some(spec) => (
                 spec.style.clone(),
                 spec.words.clone(),
@@ -121,8 +121,7 @@ impl Builder<'_> {
         all_links.extend(links(&def.links));
         metadata = merged(&metadata, &def.metadata);
         self.element_patch(&def.style).apply(&mut style);
-        // Its own description, from its file if it is kept in one. Of its
-        // kind's words, only its technology and notation are said of it.
+        // Record only its own words so an extend can still replace a default.
         let mut own = def.words.clone();
         if own.description.is_none()
             && let Some((path, span)) = &def.description_file
@@ -132,8 +131,7 @@ impl Builder<'_> {
         let owner = Owner::Element(tree);
         let at = self.model.tree(tree).elements.len();
         self.said_by(owner, at, &own);
-        words =
-            own.over(&Words { technology: words.technology, notation: words.notation, ..Words::default() });
+        let words = own.over(&defaults);
         let index = self.add(
             tree,
             def,

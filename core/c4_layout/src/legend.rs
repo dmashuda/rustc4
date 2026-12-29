@@ -151,6 +151,8 @@ fn sample_edge(edge: &c4_model::ViewEdge, left: f64, top: f64, colors: &BTreeMap
         caption_fill: None,
         labels: Vec::new(),
         title: edge.notation.clone(),
+        description: String::new(),
+        notes: String::new(),
         navigate_to: None,
         mark: None,
     }

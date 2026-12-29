@@ -119,17 +119,9 @@ impl Builder<'_> {
         // one file is fine: repositories gathered into one
         // model each carry the specification they were
         // checked against. Two that disagree is a problem.
-        // Only what it gives its elements is compared, and kept: its
-        // title, description and summary say what the kind is, and are
-        // not given to them (a file its description is kept in is not
-        // read).
         let spec = KindSpec {
             style: resolved,
-            words: Words {
-                technology: def.words.technology.clone(),
-                notation: def.words.notation.clone(),
-                ..Words::default()
-            },
+            words: self.kind_words(def),
             tags: def.tags.clone(),
             links: links(&def.links).collect(),
             metadata: def.metadata.clone(),
@@ -183,7 +175,7 @@ impl Builder<'_> {
         }
     }
 
-    /// What a relationship kind says in words, its description read from
+    /// What a kind says in words, its description read from
     /// its file if it is kept in one.
     fn kind_words(&mut self, def: &ast::KindDef) -> Words {
         let mut words = def.words.clone();

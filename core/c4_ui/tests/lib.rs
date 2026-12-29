@@ -40,17 +40,21 @@ fn the_legend_shows_and_hides_where_there_is_one() {
 }
 
 #[test]
-fn a_line_shows_the_links_of_its_relationships() {
+fn a_line_shows_the_links_and_descriptions_of_its_relationships() {
     let source = "specification { element box }
             model {
                 a = box { inner = box }
                 b = box
-                a -> b 'one' { link https://example.com/one 'One' }
+                a -> b 'one' { description 'First only'; link https://example.com/one 'One' }
                 a.inner -> b 'two' { link https://example.com/two; link https://example.com/one }
             }
             views { view index { include a, b } }";
     let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
     let details = ui.tap("edge.a->b").details.unwrap();
+    assert_eq!(said(&details.description), "First only");
+    let rows = &details.sections[0].rows;
+    assert_eq!(rows[0].hint, "First only");
+    assert!(rows[1].hint.is_empty());
     let links: Vec<_> = details.links.iter().map(|l| (l.text.as_str(), l.url.as_str())).collect();
     assert_eq!(
         links,
@@ -554,4 +558,26 @@ views {
     let details = ui.tap("node.bank").details.expect("details");
     assert_eq!((details.title.as_str(), said(&details.description).as_str()), ("Bank", "**Not** Markdown"));
     assert_eq!(ui.tap("view.money").view, "money");
+}
+
+#[test]
+fn selecting_a_line_shows_its_description_and_any_step_notes() {
+    let source = "specification { element box }
+        model { a = box; b = box; a -> b 'calls' }
+        views {
+            view index { include a -> b with { description 'In this view' } }
+            dynamic view flow { a -> b { description 'Technical' notes 'For the reader' } }
+        }";
+    let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
+    let details = ui.tap("edge.a->b").details.unwrap();
+    assert_eq!(said(&details.description), "In this view");
+    let diagram = ui.tap("view.flow").diagram.unwrap();
+    let edge = &diagram.edges[0];
+    assert_eq!((edge.description.as_str(), edge.notes.as_str()), ("Technical", "For the reader"));
+    let details = ui.tap("edge.a->b#1").details.unwrap();
+    assert_eq!(said(&details.description[..2]), "calls\nTechnical");
+    assert!(
+        matches!(&details.description[2], Block::Heading { spans, .. } if spans == &[Span::Text { text: "Notes".into() }])
+    );
+    assert_eq!(said(&details.description[3..]), "For the reader");
 }

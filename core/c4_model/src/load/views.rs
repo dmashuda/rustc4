@@ -408,6 +408,10 @@ impl Builder<'_> {
             Some(r) => (r.style.clone(), r.title.clone(), r.technology.clone(), r.notation.clone()),
             None => (RelationStyle::default(), String::new(), String::new(), String::new()),
         };
+        let description = match &def.description {
+            Some(text) => tidy_text(Some(text)),
+            None => modelled.map(|r| r.description.clone()).unwrap_or_default(),
+        };
         let modelled_goes_to = modelled.and_then(|r| r.navigate_to.clone());
         if let Some(kind) = &def.kind {
             match self.rel_kinds.get(kind) {
@@ -440,6 +444,7 @@ impl Builder<'_> {
             target,
             title,
             technology,
+            description,
             notes: tidy_text(def.notes.as_ref()),
             metadata: def.metadata.clone(),
             notation,
@@ -551,8 +556,8 @@ impl Builder<'_> {
                 self.named(expr, scope);
                 Predicate::Element { expr: expr.clone(), cond: cond.clone(), with }
             }
-            ast::Predicate::Relation(rel, cond, with) => {
-                let with = self.relation_with(with);
+            ast::Predicate::Relation(rel, cond, with, description) => {
+                let with = self.relation_with(with, description.as_ref());
                 match rel {
                     RelExpr::Direct(a, b) => {
                         self.named(a, scope);

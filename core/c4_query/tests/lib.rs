@@ -51,7 +51,7 @@ fn an_element_in_full() {
     let model = shop();
     let text = element(&model, "shop.api").unwrap();
     assert!(text.starts_with(
-            "shop.api (API, service)\nTechnology: Rust\nDescription: One front door for every client\nWritten in: shop/arch/shop.c4:"
+            "shop.api (API, service)\nTechnology: Rust\nSummary: One front door for every client\nWritten in: shop/arch/shop.c4:"
         ));
     assert!(text.contains("\nInside: shop (Shop, system)"));
     assert!(text.contains("\nIn views: shop, api, orders"), "{text}");
@@ -214,4 +214,18 @@ fn shared_deployment_arrows_report_technology_in_each_direction() {
         answer.ends_with("2 relationships:\n- api -> cache: sync [TCP]\n- cache -> api: sync [UDP]"),
         "{answer}"
     );
+}
+
+#[test]
+fn view_reports_a_relationship_override_and_separates_notes_from_descriptions() {
+    let source = "specification { element box }
+        model { a = box; b = box; a -> b 'calls' }
+        views {
+            view index { include a -> b with { description 'Local' } }
+            dynamic view flow { a -> b { notes 'Explain' description 'Details' } }
+        }";
+    let ws = load(&[Source { name: "m.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert!(view(&ws.model, "index").unwrap().ends_with("calls (description: Local)"));
+    assert!(view(&ws.model, "flow").unwrap().ends_with("calls (description: Details) (notes: Explain)"));
 }

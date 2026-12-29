@@ -88,7 +88,7 @@ specification {
 
 | Statement | Meaning |
 | --- | --- |
-| `element <kind> { }` | A kind of element. Its `style`, `technology`, tags, links, `metadata` and `notation` apply to every element of the kind. Its `title`, `description` (or `descriptionFile`) and `summary` say what the kind is, and are not given to its elements |
+| `element <kind> { }` | A kind of element. Its `title`, `description` (or `descriptionFile`), `summary`, `technology`, `style`, tags, links, `metadata` and `notation` apply to every element of the kind |
 | `relationship <kind> { }` | A kind of relationship. Its `line`, `color`, `head`, `tail`, tags, links, `metadata`, `notation`, `title`, `description` (or `descriptionFile`) and `technology` apply to every relationship of the kind |
 | `deploymentNode <kind> { }` | A kind of [deployment](#deployment) node, with the same properties as an element kind |
 | `tag <name>` | A tag, written `#name` where it is used. `tag <name> { color red }` gives it a color: a theme color, one declared here, `#hex` or `rgb(r, g, b)`. The viewer's panel shows the tag in that color |
@@ -129,9 +129,11 @@ model {
 }
 ```
 
-An element is `name = kind`, optionally followed by up to three strings:
-its title, description and technology. A fourth string is accepted and
-ignored, as in LikeC4: Structurizr writes an element's tags there. Elements
+An element is `name = kind`, optionally followed by its title, summary and
+technology in that order. A nonempty second string sets the box text even
+when the body or the kind also gives a summary. The description can still
+come from the body or the kind. LikeC4 and rustc4 ignore a fourth string,
+where Structurizr writes an element's tags. Elements
 nest to any depth, and an element is referred to by its full name,
 `shop.api`.
 
@@ -139,8 +141,8 @@ Inside the braces:
 
 | Property | Meaning |
 | --- | --- |
-| `title`, `description`, `technology` | The same as the three strings |
-| `summary` | The text shown in the box, when it should differ from the description. The viewer's panel still shows the description |
+| `title`, `summary`, `technology` | The same as the three strings |
+| `description` | The text shown in the viewer's panel. The box shows it when there is no summary |
 | `descriptionFile ./docs/api.md` | Read Markdown (`.md`, `.markdown` or `.mdx`) or plain text (`.txt`) relative to this source file |
 | `#tag` | A tag declared in the specification |
 | `link <url> 'label'` | A link shown in the viewer's panel |
@@ -412,9 +414,15 @@ include shop.api -> shop.worker with {
   color red
   line solid
   title 'everything goes through here'
+  description 'The worker processes each order in the background.'
   navigateTo reporting
 }
 ```
+
+Select the line to read its `description` in the viewer. Other views keep
+the relationship's original description. When a line represents several
+relationships, it shows their description if all the descriptions given
+agree. You can override it with `with` even when they differ.
 
 A `style` rule does the same for every element that matches an expression:
 
@@ -473,7 +481,8 @@ views {
     title 'Placing an order'
     customer -> shop.web 'presses Buy'
     shop.web -> shop.api 'places the order' {
-      notes 'The basket is priced again here.'
+      description 'The API recalculates the basket total.'
+      notes 'Explain how discounts affect the final price.'
     }
     shop.api -> payments -> bank          // a chain is one step after another
     shop.web <- shop.api 'order number'   // a reply
@@ -490,8 +499,11 @@ By default the steps are drawn as numbered lines on a diagram. Add
 containers group their participants across the top. Only elements that
 take part in steps get lifelines.
 
-A step can have `notes`, `metadata` (shown in the viewer's panel when the
-step is selected) and its own `navigateTo`. A step of a kind is
+Select a step to read its `description`, `notes` and `metadata`. A step
+can replace the description of the relationship it follows. Adding notes
+keeps the description. A step can also have its own `navigateTo`.
+
+A step of a kind is
 written `a -[async]-> b` or `a .async b`.
 
 Steps can be grouped into blocks. In a sequence diagram each block is drawn

@@ -391,6 +391,7 @@ pub struct StepDef {
     pub span: Span,
     pub title: Option<String>,
     pub technology: Option<String>,
+    pub description: Option<Text>,
     pub notes: Option<Text>,
     pub metadata: Vec<(String, String)>,
     pub style: StyleProps,
@@ -444,9 +445,9 @@ pub enum Predicate {
         cond: Option<Condition>,
         with: StyleProps,
     },
-    /// With `where`, only relationships it holds for count. The third is
-    /// what `with { }` says of the lines it draws, in just this view.
-    Relation(RelExpr, Option<Condition>, StyleProps),
+    /// With `where`, only relationships it holds for count. Keep the
+    /// description in `with { }` as text so it can carry Markdown.
+    Relation(RelExpr, Option<Condition>, StyleProps, Option<Text>),
 }
 
 /// What comes after `where`: `kind is service and not (tag is #old)`.

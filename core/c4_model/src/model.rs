@@ -165,6 +165,7 @@ pub(crate) struct Step {
     pub title: String,
     pub technology: String,
     pub metadata: Vec<(String, String)>,
+    pub description: Text,
     pub notes: Text,
     pub notation: String,
     pub style: RelationStyle,

@@ -1146,7 +1146,7 @@ fn playground_production_keeps_connected_branches_and_explicit_selections() {
 }
 
 #[test]
-fn reciprocal_deployment_links_share_an_arrow_only_for_the_same_label() {
+fn reciprocal_deployment_links_share_an_arrow_only_for_the_same_label_and_description() {
     let text = "specification { deploymentNode host }
     deployment {
         host prod {
@@ -1155,13 +1155,20 @@ fn reciprocal_deployment_links_share_an_arrow_only_for_the_same_label() {
             eu -> us 'replicates'
             eu -> backup 'writes'
             backup -> eu 'confirms'
+            us -> backup 'sync'
+            backup -> us 'sync'
         }
     }
-    views { deployment view sync { include prod.** } }";
+    views { deployment view sync {
+        include prod.**
+        include prod.us -> prod.backup with { description 'Nightly' }
+    } }";
     let ws = load(&[Source { name: "sync.c4".into(), text: text.into() }]);
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let view = ws.model.compute_view("sync").unwrap();
-    assert_eq!(view.edges.len(), 3);
+    assert_eq!(view.edges.len(), 5);
+    assert_eq!(view.edges[3].description, "Nightly");
+    assert!(view.edges[4].description.is_empty());
     let edge = &view.edges[0];
     assert_eq!(edge.id, "prod.eu->prod.us");
     assert_eq!(edge.relations.len(), 2);
@@ -2094,4 +2101,65 @@ fn shorthand_keeps_a_container_until_a_child_connects_outside_it() {
     assert_eq!(links("external"), ["app.api.read->log"]);
     assert_eq!(links("excluded"), ["app->store"]);
     assert_eq!(links("detail"), ["app.web->store"]);
+}
+
+#[test]
+fn a_description_belongs_to_the_view_or_step_that_overrides_it() {
+    let ws = load(&[Source {
+        name: "views.c4".into(),
+        text: "specification { element box }
+        model { a = box; b = box; a -> b 'calls' { description 'Original' } }
+        views {
+            view custom { include a -> b with { description: '''**Local**''' } }
+            view plain { include * }
+            dynamic view flow {
+                a -> b { description 'First' notes '''**Note**''' }
+                a -> b { notes 'Next' description '''*Second*''' }
+                a -> b { description 'Only' }
+                a -> b { notes 'Last' }
+            }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let custom = ws.model.compute_view("custom").unwrap();
+    assert_eq!(custom.edges[0].description, "**Local**");
+    assert!(custom.edges[0].description.is_markdown());
+    assert_eq!(ws.model.compute_view("plain").unwrap().edges[0].description, "Original");
+    assert_eq!(ws.model.relations[0].description, "Original");
+    let flow = ws.model.compute_view("flow").unwrap();
+    let text: Vec<_> =
+        flow.edges.iter().map(|edge| (edge.description.as_str(), edge.notes.as_str())).collect();
+    assert_eq!(text, [("First", "**Note**"), ("*Second*", "Next"), ("Only", ""), ("Original", "Last")]);
+    assert!(flow.edges[0].notes.is_markdown());
+    assert!(flow.edges[1].description.is_markdown());
+}
+
+#[test]
+fn merged_lines_use_the_one_distinct_description_in_either_order() {
+    let ws = load(&[Source {
+        name: "merged.c4".into(),
+        text: "specification { element box }
+        model {
+            a = box; b = box; c = box
+            a -> b 'reads' { description 'Reads rows' }
+            a -> b 'writes'
+            b -> c 'writes'
+            b -> c 'reads' { description 'Reads rows' }
+            a -> c 'reads' { description 'Reads rows' }
+            a -> c 'writes' { description 'Writes rows' }
+        }
+        views {
+            view index { include * }
+            view custom { include a -> c with { description 'Both' } }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("index").unwrap();
+    assert_eq!(view.edges.len(), 3);
+    assert_eq!(view.edges[0].description, "Reads rows");
+    assert_eq!(view.edges[1].description, "Reads rows");
+    assert!(view.edges[2].description.is_empty());
+    assert_eq!(ws.model.compute_view("custom").unwrap().edges[0].description, "Both");
 }

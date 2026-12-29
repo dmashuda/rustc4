@@ -202,6 +202,11 @@ pub struct Edge {
     pub labels: Vec<Label>,
     /// The whole label, for accessibility.
     pub title: String,
+    /// The description shown on selection, and any separate step notes.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub notes: String,
     /// A view that shows more of what this line stands for, to open from
     /// here.
     pub navigate_to: Option<String>,
