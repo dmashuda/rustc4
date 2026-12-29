@@ -2315,3 +2315,34 @@ fn recursive_relationships_keep_endpoints_and_only_the_containers_that_add_conte
     assert_eq!(siblings.nodes[1].parent.as_deref(), Some("app.api"));
     assert_eq!(summary(&view("collapsed")).0, ["app.api", "app.web", "store"]);
 }
+
+#[test]
+fn direct_queries_skip_pairs_where_one_end_contains_the_other() {
+    let ws = load(&[Source {
+        name: "nested.c4".into(),
+        text: "
+    specification { element box }
+    model {
+        app = box { api = box { client = box; server = box } }
+        app.api.client -> app.api.server 'uses'
+    }
+    views {
+        view leaf { include app.api.client.* -> app }
+        view children { include app.api.* -> app }
+        view reverse { include app -> app.api.server.** }
+        view explicit { include app, app.api.client.* -> app }
+        view siblings { include app.** -> app.** }
+    }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    for id in ["leaf", "children", "reverse"] {
+        let v = view(id);
+        assert!(v.nodes.is_empty() && v.edges.is_empty(), "{id}: {:?}", summary(&v));
+    }
+    assert_eq!(summary(&view("explicit")).0, ["app"]);
+    let siblings = view("siblings");
+    assert_eq!(summary(&siblings).0, ["app.api.client", "app.api.server"]);
+    assert_eq!(summary(&siblings).1, ["app.api.client->app.api.server | uses"]);
+}

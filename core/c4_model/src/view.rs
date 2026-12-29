@@ -1336,7 +1336,12 @@ impl<'a> Computing<'a> {
             }
             let mut select = |a, b| {
                 for &s in from.iter().filter(|&&s| model.is_ancestor_or_self(s, a)) {
-                    for &t in to.iter().filter(|&&t| t != s && model.is_ancestor_or_self(t, b)) {
+                    for &t in to.iter().filter(|&&t| model.is_ancestor_or_self(t, b)) {
+                        // An internal link cannot draw a line between these boxes.
+                        // Skip it before either endpoint becomes visible.
+                        if model.is_ancestor_or_self(s, t) || model.is_ancestor(t, s) {
+                            continue;
+                        }
                         self.mark_endpoint(source, s, r, group);
                         self.mark_endpoint(target, t, r, group);
                         self.select(r);
