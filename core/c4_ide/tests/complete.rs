@@ -70,6 +70,15 @@ fn a_statement_starts_with_what_its_block_takes() {
     assert!(view.contains(&"include".into()) && view.contains(&"autoLayout".into()), "{view:?}");
     assert!(!view.contains(&"shop".into()));
     assert!(view.contains(&"order".into()));
+    let group = labels(&with("  view index", "  view v { group 'Orders' { group { | } } }"));
+    for key in ["size", "padding", "multiple", "textSize", "include", "group"] {
+        assert!(group.contains(&key.into()), "{group:?}");
+    }
+    assert!(!group.contains(&"sizing".into()));
+    let included = labels(&with("  view index", "  view v { group { include shop with { | } } }"));
+    assert!(included.contains(&"sizing".into()), "{included:?}");
+    let inside = labels(&with("  view index", "  deployment view d { group { include | } }"));
+    assert!(inside.contains(&"eu.api".into()), "{inside:?}");
     // A dynamic view's statement may be a step.
     let dynamic = labels(&with("  view index", "  dynamic view v {\n    |\n  }"));
     assert!(dynamic.contains(&"variant".into()) && dynamic.contains(&"shop.api".into()), "{dynamic:?}");
@@ -92,6 +101,7 @@ fn a_property_is_followed_by_its_values() {
     assert!(style("shape ").contains(&"cylinder".to_string()));
     assert_eq!(style("border "), ["solid", "dashed", "dotted", "none"]);
     assert_eq!(style("size "), ["xsmall", "small", "medium", "large", "xlarge"]);
+    assert_eq!(style("sizing "), ["auto", "fixed"]);
     assert_eq!(style("multiple "), ["true", "false"]);
     assert_eq!(style("shape person; iconPosition "), ["left", "right", "top", "bottom"]);
     // The theme's colors, then the specification's.
@@ -181,6 +191,7 @@ fn every_word_suggested_is_one_the_coloring_knows() {
         with("  view index", "  dynamic view v { variant | }"),
         with("  shop.api", "  shop.api -> bank {\n    |\n  }"),
         with("  shop.api", "  shop.api -> bank { head | }"),
+        with("    api", "    style { sizing | }"),
         with("    api", "    style { iconPosition | }"),
     ];
     for place in &places {

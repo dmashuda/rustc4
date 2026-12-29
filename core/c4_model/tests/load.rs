@@ -212,7 +212,6 @@ views {
             "2:'likec4lib' blocks are not supported yet; this one is ignored.",
             "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
             "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
-            "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
             "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
@@ -608,10 +607,7 @@ views {
         },
         Source { name: "v.md".into(), text: "The *view*.".into() },
     ]);
-    assert_eq!(
-        said(&ws),
-        ["25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",]
-    );
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let a = ws.model.element("a").unwrap();
     assert_eq!((a.summary.as_str(), a.technology.as_str()), ("What it does", "Rust"));
     let v = ws.model.views.iter().find(|v| v.id == "v").unwrap();

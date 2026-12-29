@@ -4,7 +4,8 @@
 use crate::ast::{StyleProps, WithProps};
 use crate::lexer::Span;
 use crate::style::{
-    Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, THEME_COLORS, one_of, parse_hex,
+    Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, Sizing, THEME_COLORS, one_of,
+    parse_hex,
 };
 use crate::text::tidy_text;
 use crate::view::{ElementWith, RelationWith};
@@ -146,11 +147,9 @@ impl Builder<'_> {
                     );
                 }
             }
-            "sizing" => match value {
-                "auto" => {}
-                "fixed" => self
-                    .warn(span, "'sizing fixed' is not supported yet; a box grows to fit its words.".into()),
-                _ => self.error(span, format!("'{value}' is not a sizing: use auto or fixed.")),
+            "sizing" => match Sizing::parse(value) {
+                Some(sizing) => patch.sizing = Some(sizing),
+                None => self.error(span, format!("'{value}' is not a sizing: use auto or fixed.")),
             },
             _ => self.error(span, format!("Unknown style property '{key}'.")),
         }

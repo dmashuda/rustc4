@@ -8,8 +8,8 @@ use super::build::{Inputs, LoopPlan, Placed};
 use super::geometry::{Side, Turn, crosses};
 use super::stroke;
 use super::{
-    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, GROUP_PAD_TITLE, Graph, Kind,
-    LABEL_GAP, LOOP, MARGIN, Output, Rect, Route, STUB, TEXT_CLEARANCE,
+    APART, Bounds, CLEAR_BOX, CLEAR_GROUP, CORNER, Chain, Edge, FAN_GAP, Graph, Kind, LABEL_GAP, LOOP,
+    MARGIN, Output, Rect, Route, STUB, TEXT_CLEARANCE,
 };
 use super::{
     Interval,
@@ -1374,7 +1374,7 @@ impl Graph {
         for c in self.groups_from(node.cluster) {
             let group = &groups[c - 1];
             let outer = if side == Side::Top { group.border.top } else { group.border.bottom };
-            if (edge - outer).abs() > GROUP_PAD_TITLE + 1.0 {
+            if (edge - outer).abs() > self.clusters[c].header.band_height() + 1.0 {
                 break;
             }
             let end = group.header.right;

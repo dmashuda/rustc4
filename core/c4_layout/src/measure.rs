@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use c4_model::{ComputedView, IconPosition, Size, ViewEdge, ViewNode, ViewSection};
+use c4_model::{ComputedView, IconPosition, Size, Sizing, ViewEdge, ViewNode, ViewSection};
 
 use crate::{TextRole, graph, sequence, shape, text};
 
@@ -115,6 +115,16 @@ impl TextBlock {
         block
     }
 
+    fn resize(&mut self, scale: f64) {
+        self.w *= scale;
+        self.h *= scale;
+        for line in &mut self.lines {
+            line.width *= scale;
+            line.size *= scale;
+            line.baseline *= scale;
+        }
+    }
+
     fn push(&mut self, text: String, role: TextRole, size: f64, height: f64, gap: f64) {
         if text.is_empty() {
             return;
@@ -128,19 +138,23 @@ impl TextBlock {
     }
 }
 
-fn box_text(node: &ViewNode) -> TextBlock {
-    let scale = text_scale(node.style.text_size);
-    let width = TEXT_MAX * size_scale(node.style.size) * scale;
-    let mut block =
-        TextBlock::wrapped(&node.title, TextRole::Title, width, TITLE_SIZE * scale, TITLE_LINE * scale);
+fn box_text(node: &ViewNode, width: f64, scale: f64) -> TextBlock {
+    let fixed = node.style.sizing == Sizing::Fixed;
+    let mut block = TextBlock::default();
+    let title = text::wrap(&node.title, width, TITLE_SIZE * scale, true);
+    let limit = if fixed { 2 } else { 3 };
+    for line in text::clamp_lines(title, limit) {
+        block.push(line, TextRole::Title, TITLE_SIZE * scale, TITLE_LINE * scale, 0.0);
+    }
     if node.style.size != Size::XSmall {
         let tech = text::fit(node.technology.trim(), width, TECH_SIZE * scale, false);
         block.push(tech, TextRole::Technology, TECH_SIZE * scale, TECH_LINE * scale, 2.0);
         let size = DESC_SIZE * scale;
         let mut lines = text::wrap(&node.description, width, size, false);
-        // Grow by one line or a little width only if the whole
-        // description then fits. Keep long prose at the usual footprint.
-        if lines.len() > 5 {
+        if fixed {
+            lines = text::clamp_lines(lines, 1);
+        } else if lines.len() > 5 {
+            // Grow a little only if the whole description then fits.
             let wider = text::wrap(&node.description, width * 1.1, size, false);
             lines = if wider.len() <= 5 { wider } else { text::clamp_lines(lines, 4) };
         }
@@ -166,12 +180,11 @@ pub(crate) struct Sized {
 
 fn size(node: &ViewNode) -> Sized {
     let look = &node.style;
-    let mut words = box_text(node);
     let big = size_scale(look.size);
     let pad = padding_scale(look.padding);
     let [left, right, above, below] = shape::insets(look.shape);
     let stack = if look.multiple { STACK } else { 0.0 };
-    let side = look.icon.as_ref().map(|_| icon_side(look.icon_scale()));
+    let mut side = look.icon.as_ref().map(|_| icon_side(look.icon_scale()));
     // Direction from the words to the icon. On the other axis they share a centre.
     let (dx, dy) = match look.icon_position {
         IconPosition::Left => (-1.0, 0.0),
@@ -179,39 +192,60 @@ fn size(node: &ViewNode) -> Sized {
         IconPosition::Top => (0.0, -1.0),
         IconPosition::Bottom => (0.0, 1.0),
     };
-    let extent = |text: f64, direction: f64| match side {
-        None => text,
-        Some(side) if direction == 0.0 => text.max(side),
-        Some(side) => text + (side + ICON_GAP),
-    };
-    // Fit type against the default footprint so changing padding never
-    // changes the font. Spend at most half of each inset on the words.
-    let default_w = extent(words.w, dx) + 2.0 * PAD_X;
-    let default_h = extent(words.h, dy) + 2.0 * PAD_Y;
-    if look.text_size == Size::Medium && words.w > 0.0 {
-        let scale = 1.12_f64.min(1.0 + PAD_X / words.w).min(1.0 + PAD_Y / words.h);
-        words.w *= scale;
-        words.h *= scale;
-        for line in &mut words.lines {
-            line.width *= scale;
-            line.size *= scale;
-            line.baseline *= scale;
+    let mut gap = ICON_GAP;
+    let (cw, ch, words) = if look.sizing == Sizing::Fixed {
+        // Reserve the icon first, keeping at least half the space for type.
+        // Tight padding leaves more room but never changes the outline.
+        let (w, h) = (MIN_W * big, MIN_H * big);
+        let inner_w = w - 2.0 * (PAD_X * pad).min(w * 0.2);
+        let inner_h = h - 2.0 * (PAD_Y * pad / 2.0).min(h * 0.2);
+        let along = if dx == 0.0 { inner_h } else { inner_w };
+        gap = gap.min(along * 0.1);
+        side = side.map(|s| s.min(along * 0.4).min(inner_h));
+        let reserved = side.map_or(0.0, |s| s + gap);
+        let room_w = inner_w - if dx == 0.0 { 0.0 } else { reserved };
+        let room_h = inner_h - if dy == 0.0 { 0.0 } else { reserved };
+        let font = text_scale(look.text_size);
+        let mut words = box_text(node, room_w, font);
+        if words.h > room_h {
+            // Rewrap at the smaller size before cutting off the title.
+            words = box_text(node, room_w, font * room_h / words.h);
         }
-    }
-    // Scale the space left around the enlarged text and icon together.
-    let padded = |content: f64, default: f64| content + (default - content) * pad;
-    let cw = padded(extent(words.w, dx), default_w).max(MIN_W * big);
-    let ch = padded(extent(words.h, dy), default_h).max(MIN_H * big);
+        let scale = 1.0_f64.min(room_w / words.w.max(1.0)).min(room_h / words.h.max(1.0));
+        words.resize(scale);
+        (w, h, words)
+    } else {
+        let font = text_scale(look.text_size);
+        let mut words = box_text(node, TEXT_MAX * big * font, font);
+        let extent = |text: f64, direction: f64| match side {
+            None => text,
+            Some(side) if direction == 0.0 => text.max(side),
+            Some(side) => text + (side + ICON_GAP),
+        };
+        // Fit type against the default footprint so changing padding never
+        // changes the font. Spend at most half of each inset on the words.
+        let default_w = extent(words.w, dx) + 2.0 * PAD_X;
+        let default_h = extent(words.h, dy) + 2.0 * PAD_Y;
+        if look.text_size == Size::Medium && words.w > 0.0 {
+            let scale = 1.12_f64.min(1.0 + PAD_X / words.w).min(1.0 + PAD_Y / words.h);
+            words.resize(scale);
+        }
+        // Scale the space left around the enlarged text and icon together.
+        let padded = |content: f64, default: f64| content + (default - content) * pad;
+        let cw = padded(extent(words.w, dx), default_w).max(MIN_W * big);
+        let ch = padded(extent(words.h, dy), default_h).max(MIN_H * big);
+        (cw, ch, words)
+    };
     let w = (cw + left + right).ceil();
     let h = (ch + above + below).ceil();
     // Centre within the usable area after rounding the front outline.
     let (x, y) = ((w + left - right) / 2.0, (h + above - below) / 2.0);
-    let shift = side.map_or(0.0, |side| (side + ICON_GAP) / 2.0);
+    let shift = side.map_or(0.0, |side| (side + gap) / 2.0);
     let centre = x - dx * shift;
     let top = y - words.h / 2.0 - dy * shift;
     let icon = side.map(|side| graph::Rect {
-        x: x - side / 2.0 + dx * (words.w + ICON_GAP) / 2.0,
-        y: y - side / 2.0 + dy * (words.h + ICON_GAP) / 2.0,
+        x: x - side / 2.0 + dx * (words.w + gap) / 2.0,
+        y: y - side / 2.0 + dy * (words.h + gap) / 2.0,
         w: side,
         h: side,
     });
@@ -230,9 +264,14 @@ pub(crate) struct Header {
     pub prefix: f64,
     pub title: f64,
     pub navigate: bool,
+    pub size: Size,
+    pub padding: Size,
+    pub text_size: Size,
+    pub stack: f64,
 }
 
 pub(crate) struct PlacedHeader {
+    pub font: f64,
     pub icon: graph::Rect,
     pub x: f64,
     pub baseline: f64,
@@ -243,11 +282,24 @@ pub(crate) struct PlacedHeader {
 }
 
 impl Header {
+    pub fn pad(self) -> f64 {
+        (graph::GROUP_PAD * size_scale(self.size) * padding_scale(self.padding)).round()
+    }
+
+    fn font(self) -> f64 {
+        GROUP_TITLE_SIZE * text_scale(self.text_size)
+    }
+
+    pub fn band_height(self) -> f64 {
+        let extra = (self.font() - GROUP_TITLE_SIZE) * 1.3 + (self.pad() - graph::GROUP_PAD) / 2.0;
+        graph::GROUP_PAD_TITLE + extra.round()
+    }
+
     pub fn place(self, rect: graph::Rect) -> PlacedHeader {
         use graph::Rect;
-        let inset = 18.0;
-        let gap = graph::GROUP_PAD - inset;
-        let right = rect.x + rect.w;
+        let inset = (self.pad() * 0.75).min(18.0);
+        let gap = (self.pad() - inset).min(6.0);
+        let right = rect.x + rect.w - self.stack;
         let navigation = self.navigate.then(|| {
             let center = crate::diagram::navigation_center(right, rect.y, true);
             let side = crate::Node::NAVIGATION_SIZE;
@@ -256,24 +308,39 @@ impl Header {
         let end = navigation.map_or(right - inset, |target| target.x - gap);
         let x = rect.x + inset + self.prefix;
         let room = (end - x).max(0.0);
-        let baseline = rect.y + GROUP_BASELINE;
+        let font = self.font();
+        let height = self.band_height();
+        let baseline = rect.y
+            + GROUP_BASELINE
+            + (height - graph::GROUP_PAD_TITLE) / 2.0
+            + (font - GROUP_TITLE_SIZE) * 0.35;
         let icon = Rect { x: rect.x + inset, y: baseline - 12.5, w: GROUP_ICON, h: GROUP_ICON };
-        let band = Rect { w: x - rect.x + self.title.min(room) + gap, h: graph::GROUP_PAD_TITLE, ..rect };
+        let band = Rect { w: x - rect.x + self.title.min(room) + gap, h: height, ..rect };
         // Labels need the full band. Lines may use the padding above
         // the type and below its descenders, up to the port stubs.
-        let top = baseline - GROUP_TITLE_SIZE - 6.0;
-        let text = Rect { y: top, h: baseline + 5.0 - top, ..band };
-        PlacedHeader { icon, x, baseline, room, band, text, navigation }
+        let top = baseline - font - 6.0;
+        let text = Rect { y: top, h: baseline + (font * 0.35).max(5.0) - top, ..band };
+        PlacedHeader { font, icon, x, baseline, room, band, text, navigation }
     }
 }
 
 pub(crate) fn measure(node: &ViewNode) -> Measured {
     if node.group {
-        Measured::Group(Header {
+        let mut header = Header {
             prefix: if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 },
-            title: text::width(&node.title, GROUP_TITLE_SIZE, true),
             navigate: node.navigate_to.is_some(),
-        })
+            ..Header::default()
+        };
+        // An expanded element keeps its own box style for collapsed views.
+        // A view group specifies the style of the frame itself.
+        if node.frame {
+            header.size = node.style.size;
+            header.padding = node.style.padding;
+            header.text_size = node.style.text_size;
+            header.stack = if node.style.multiple { STACK } else { 0.0 };
+        }
+        header.title = text::width(&node.title, header.font(), true);
+        Measured::Group(header)
     } else {
         Measured::Box(size(node))
     }
@@ -308,7 +375,7 @@ pub(crate) fn boxes(
                 }
                 Measured::Group(header) => graph::InNode {
                     parent,
-                    w: header.prefix + header.title.min(TEXT_MAX) + 2.0 * graph::GROUP_PAD,
+                    w: header.prefix + header.title.min(TEXT_MAX) + 2.0 * header.pad() + header.stack,
                     h: 0.0,
                     header: Some(*header),
                 },

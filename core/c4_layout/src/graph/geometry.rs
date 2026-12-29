@@ -1,6 +1,6 @@
 //! Geometry shared by placement and routing, including the final turn.
 
-use super::{Direction, GROUP_PAD, GROUP_PAD_TITLE, Rect};
+use super::{Direction, Header, Rect};
 
 /// Everything is worked out as if lines ran top to bottom: this turns it
 /// the way they are to run.
@@ -27,12 +27,14 @@ impl Turn {
     }
 
     /// Left, right, top and bottom in graph coordinates.
-    pub(super) fn padding(self) -> [f64; 4] {
-        match self.title_side() {
-            None => [GROUP_PAD_TITLE, GROUP_PAD, GROUP_PAD, GROUP_PAD],
-            Some(Side::Top) => [GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE, GROUP_PAD],
-            Some(Side::Bottom) => [GROUP_PAD, GROUP_PAD, GROUP_PAD, GROUP_PAD_TITLE],
+    pub(super) fn padding(self, header: Header) -> [f64; 4] {
+        let pad = header.pad();
+        let (left, mut top) = self.axes(pad, header.band_height());
+        let (right, mut bottom) = self.axes(pad + header.stack, pad + header.stack);
+        if self.reversed() {
+            std::mem::swap(&mut top, &mut bottom);
         }
+        [left, right, top, bottom]
     }
 
     pub(super) fn point(self, x: f64, y: f64) -> (f64, f64) {

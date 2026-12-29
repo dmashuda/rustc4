@@ -305,19 +305,19 @@ fn sizes_stacks_and_spacing_reach_the_view() {
     let ws = load(&[Source {
         name: "m.c4".into(),
         text: "specification {
-  element box { style { size lg; multiple true } }
-  element odd { style { size huge; multiple yes } }
+  element box { style { size lg; multiple true; sizing fixed } }
+  element odd { style { size huge; multiple yes; sizing huge } }
 }
 model {
   a = box
-  b = box { style { size xsmall; padding xl; textSize small; multiple false } }
+  b = box { style { size xsmall; padding xl; textSize small; multiple false; sizing auto } }
   c = odd
 }
 views {
-  view v { include *, c with { textSize xl }
+  view v { include *, c with { textSize xl; sizing fixed }
     style a { padding sm }
     autoLayout BottomTop 90 30 }
-  view w { include *
+  view w { include *; style a { sizing auto }
     autoLayout TopBottom 0 24 }
   view x { include *; autoLayout LeftRight 90 0 }
   view y { include *; autoLayout LeftRight 0 0 }
@@ -331,6 +331,7 @@ views {
         [
             "3:'huge' is not a size: use xsmall, small, medium, large or xlarge (or xs, sm, md, lg, xl).",
             "3:'yes' is not true or false: write 'multiple true'.",
+            "3:'huge' is not a sizing: use auto or fixed.",
             "18:'2001' is not a distance: use a number of pixels, like 120.",
         ]
     );
@@ -346,6 +347,11 @@ views {
         (view.direction, view.rank_gap, view.node_gap),
         (Direction::BottomTop, Some(90.0), Some(30.0))
     );
+    use crate::Sizing;
+    assert_eq!(view.nodes[0].style.sizing, Sizing::Fixed);
+    assert_eq!(view.nodes[1].style.sizing, Sizing::Auto);
+    assert_eq!(view.nodes[2].style.sizing, Sizing::Fixed);
+    assert_eq!(ws.model.compute_view("w").unwrap().nodes[0].style.sizing, Sizing::Auto);
     let looks: Vec<_> = view
         .nodes
         .iter()
@@ -1456,15 +1462,15 @@ views {
         [
             "8:Unknown color 'pink'. Use one of primary, secondary, muted, slate, blue, indigo, sky, red, gray, green, amber, or define it: specification { color pink #rrggbb }.",
             "9:Expected 'include', 'exclude' or 'group', found 'shape'.",
-            "10:'multiple' on a group is not supported yet; its frame is drawn once.",
             "11:There is no element 'nope'.",
             "12:A group holds what it includes: use 'global predicate' here, and 'global style' in the view itself.",
             "13:There is no global predicate group 'missing'. Define it in a 'global { }' block.",
             "17:LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.",
         ]
     );
-    // The frame is drawn all the same, in its usual color.
+    // The valid properties still apply.
     let view = ws.model.compute_view("v").unwrap();
+    assert!(view.nodes[0].style.multiple);
     assert_eq!((view.nodes[0].id.as_str(), view.nodes[0].style.color.as_str()), ("@group1", "gray"));
     assert_eq!(ws.model.compute_view("d").unwrap().nodes.len(), 2);
 }

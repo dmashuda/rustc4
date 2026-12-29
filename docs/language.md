@@ -8,7 +8,7 @@ differences produce no warning, so compare your diagrams before migrating.
 A feature that `check` does catch is reported as a warning and skipped:
 
 ```
-shop.c4:3:13: warning: 'sizing fixed' is not supported yet; a box grows to fit its words.
+shop.c4:3:13: warning: 'iconColor' is not supported yet; an icon is drawn in its own colors.
 ```
 
 The rest of the model is still drawn.
@@ -714,11 +714,20 @@ view index {
     color muted
     border dashed
     opacity 30%
+    size lg
+    padding sm
+    textSize lg
+    multiple true
     include payments, mail
   }
   include *
 }
 ```
+
+`size` scales the space around the members and `padding` adjusts it further.
+`textSize` changes the heading. `multiple true` draws a second frame behind
+the first. These settings apply to the frame and leave its members' styles
+alone.
 
 Groups nest. An element stays in the first group that includes it, and an
 element drawn inside its parent stays there. In a deployment view, the
@@ -928,10 +937,19 @@ a view.
 | `border` | `solid`, `dashed`, `dotted`, `none` |
 | `opacity` | A percentage, such as `40%` |
 | `size`, `padding`, `textSize` | `xsmall`, `small`, `medium`, `large`, `xlarge`, or `xs`, `sm`, `md`, `lg`, `xl` |
+| `sizing` | `auto` (default) or `fixed` |
 | `multiple true` | Draw the box as a stack, for something that runs as several copies |
 | `icon` | A quoted `data:image/…` URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an [image alias](#image-aliases), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
 | `iconSize` | As `size` |
 | `iconPosition` | `left`, `right`, `top`, `bottom` |
+
+With `sizing auto`, the box can grow to fit its contents. With
+`sizing fixed`, boxes of the same `size` and `shape` keep the same dimensions.
+For example, `style { size lg; sizing fixed }` gives a row of services equal
+space even when their descriptions differ. The icon and text fit inside
+the box. A title can take two lines, technology and description one each.
+Longer text ends in an ellipsis. The full title stays available in the SVG.
+An element or view can set `sizing auto` to override a fixed kind.
 
 `icon` can also be written directly in an element, outside `style`. See
 [Icons and description files](cli.md#icons-and-description-files) for how
@@ -992,12 +1010,10 @@ Views:
 
 - manual layout (the view is laid out automatically), and `ortho` line
   routing (lines are drawn as curves)
-- `multiple`, `size`, `padding` and `textSize` on a `group`
 
 Styles:
 
 - colors with transparency (drawn solid)
-- `sizing fixed` (a box grows to fit its text)
 - `iconColor`
 - HTTP and HTTPS icons. Save the image locally or use a
   [data URL](cli.md#icons-and-description-files). Ordinary links still

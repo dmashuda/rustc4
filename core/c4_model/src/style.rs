@@ -107,6 +107,16 @@ words! {
 }
 
 words! {
+    /// Whether the box can grow to accommodate its contents.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    Sizing {
+        #[default]
+        Auto = "auto",
+        Fixed = "fixed",
+    }
+}
+
+words! {
     /// Which side of a box's words its icon is on.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     IconPosition {
@@ -142,6 +152,7 @@ pub struct ElementStyle {
     pub opacity: f64,
     /// How big its box is at the least. At `XSmall` it says only its title.
     pub size: Size,
+    pub sizing: Sizing,
     /// How much room its box leaves around its words.
     pub padding: Size,
     pub text_size: Size,
@@ -173,6 +184,7 @@ impl Default for ElementStyle {
             border: Line::Solid,
             opacity: 1.0,
             size: Size::Medium,
+            sizing: Sizing::Auto,
             padding: Size::Medium,
             text_size: Size::Medium,
             multiple: false,
@@ -217,6 +229,7 @@ pub(crate) struct ElementPatch {
     pub border: Option<Line>,
     pub opacity: Option<f64>,
     pub size: Option<Size>,
+    pub sizing: Option<Sizing>,
     pub padding: Option<Size>,
     pub text_size: Option<Size>,
     pub multiple: Option<bool>,
@@ -240,6 +253,7 @@ impl ElementPatch {
         over(&self.border, &mut style.border);
         over(&self.opacity, &mut style.opacity);
         over(&self.size, &mut style.size);
+        over(&self.sizing, &mut style.sizing);
         over(&self.padding, &mut style.padding);
         over(&self.text_size, &mut style.text_size);
         over(&self.multiple, &mut style.multiple);

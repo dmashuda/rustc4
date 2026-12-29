@@ -472,22 +472,6 @@ impl Builder<'_> {
                 compound_gap: *compound_gap,
             },
             ViewRule::Group { title, style, rules } => {
-                if let Some((.., span)) =
-                    style.0.iter().find(|(key, value, _)| key == "multiple" && value == "true")
-                {
-                    self.warn(
-                        *span,
-                        "'multiple' on a group is not supported yet; its frame is drawn once.".into(),
-                    );
-                }
-                for (key, _, span) in
-                    style.0.iter().filter(|(key, ..)| ["size", "padding", "textSize"].contains(&key.as_str()))
-                {
-                    self.warn(
-                        *span,
-                        format!("'{key}' on a group is not supported yet; its frame is drawn the same size as any other."),
-                    );
-                }
                 let style = self.element_patch(style);
                 let mut inside = Vec::new();
                 for inner in rules {

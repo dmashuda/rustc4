@@ -359,6 +359,29 @@ fn node(out: &mut String, node: &Node, gray: &str) {
     marked(out, node.mark.as_ref());
     let _ = write!(out, "><title>{}</title>", esc(&node.title));
     if node.group {
+        // Only the exposed edges of a back frame should show through
+        // the translucent front. Round its corners like the front rect.
+        for back in &node.behind {
+            let right = back.x + node.width;
+            let bottom = back.y + node.height;
+            let edge = format!(
+                "M{} {} q8 0 8 8 V{} q0 8 -8 8 H{} q-8 0 -8 -8",
+                n(right - 8.0),
+                n(back.y),
+                n(bottom - 8.0),
+                n(back.x + 8.0),
+            );
+            // Tint the exposed strip even when the border is hidden.
+            let _ = write!(
+                out,
+                r#"<path d="{edge} H{} q8 0 8 -8 Z" fill="{}" fill-opacity="{}"/><path d="{edge}" fill="none" stroke="{}" stroke-opacity="0.42" stroke-width="1.5"{}/>"#,
+                n(node.x + node.width - 8.0),
+                esc(&node.fill),
+                n(node.fill_opacity),
+                esc(&node.stroke),
+                dash(node.border),
+            );
+        }
         let _ = write!(
             out,
             r#"<rect x="{}" y="{}" width="{}" height="{}" rx="8" fill="{}" fill-opacity="{}" stroke="{}" stroke-opacity="0.42" stroke-width="1.5"{}/>"#,

@@ -545,13 +545,7 @@ impl Model {
                 parent,
                 kind: "group".into(),
                 title: frame.title.trim().to_string(),
-                // A frame has a color, a border and a tint, and no more.
-                style: ElementStyle {
-                    color: style.color,
-                    border: style.border,
-                    opacity: style.opacity,
-                    ..ElementStyle::default()
-                },
+                style,
                 group: true,
                 frame: true,
                 ..ViewNode::default()
