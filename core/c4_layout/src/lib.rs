@@ -137,7 +137,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
                 graph::ortho::route(&mut placed, &in_nodes, &in_edges);
             }
             let mut d = draw(placed, horizontal);
-            graph::labels::associate(&mut d, &in_nodes);
+            graph::labels::associate(&mut d, &in_nodes, view.routing);
             d
         };
         graph::planning::plan(view, &in_nodes, &in_edges, &ranks, render)

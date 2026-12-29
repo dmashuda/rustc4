@@ -3,7 +3,7 @@
 //! along lanes through the ports and beside nearby obstacles.
 
 use super::{
-    Bounds, InEdge, InNode, LABEL_GAP, MARGIN, Output, Rect, Route, STUB,
+    APART, Bounds, InEdge, InNode, LABEL_GAP, MARGIN, Output, Rect, Route, STUB, TEXT_CLEARANCE,
     path::{self, Point},
 };
 use crate::draw::round;
@@ -97,21 +97,27 @@ pub(crate) fn route(out: &mut Output, nodes: &[InNode], edges: &[InEdge]) {
         let ends = [bounds(out.nodes[edge.source]), bounds(out.nodes[edge.target])];
         // Opposite ports can differ by a fraction of a pixel after placement.
         let (first, last) = (stub(a, ends[0], STUB), stub(b, ends[1], STUB));
-        if (a.0 - b.0).abs() < 0.5 && first.0 == a.0 && last.0 == b.0 {
+        // Ports on the same side of neighboring boxes can also line up.
+        // A direct route there would run along both box borders.
+        let direct = if (a.0 - b.0).abs() < 0.5 && first.0 == a.0 && last.0 == b.0 {
             b.0 = a.0;
-        }
-        if (a.1 - b.1).abs() < 0.5 && first.1 == a.1 && last.1 == b.1 {
+            true
+        } else if (a.1 - b.1).abs() < 0.5 && first.1 == a.1 && last.1 == b.1 {
             b.1 = a.1;
-        }
-        let blocks = obstacles(nodes, &out.nodes, edge, &labels);
-        if aligned(a, b) && a != b && clear(a, b, &blocks) && clear(a, b, &ends) {
+            true
+        } else {
+            false
+        };
+        let mut blocks = obstacles(nodes, &out.nodes, edge, &labels);
+        if direct && a != b && clear(a, b, &blocks) && clear(a, b, &ends) && !shared(a, b, done) {
             *line = vec![a, b];
             continue;
         }
         let window =
             Bounds::enclosing(line.iter().map(|&(x, y)| Bounds { left: x, top: y, right: x, bottom: y }))
                 .grown(2.0 * STUB);
-        let mut nearby: Vec<_> = blocks.into_iter().filter(|r| window.overlaps(r.grown(LABEL_GAP))).collect();
+        let mut nearby: Vec<_> =
+            blocks.iter().copied().filter(|r| window.overlaps(r.grown(LABEL_GAP))).collect();
         let mut connected = None;
         for (gap, length) in [(LABEL_GAP, STUB), (2.0, STUB), (0.1, 2.0)] {
             let (start, end) = (stub(a, ends[0], length), stub(b, ends[1], length));
@@ -130,6 +136,62 @@ pub(crate) fn route(out: &mut Output, nodes: &[InNode], edges: &[InEdge]) {
             nearby.extend(ends);
             elbows(line, &nearby)
         });
+        // A shift can leave the search window, so check all obstacles.
+        blocks.extend(ends);
+        separate(line, done, &blocks, canvas);
+    }
+}
+
+/// Compare parallel runs in coordinates along and across the first run.
+/// A perpendicular crossing can still be followed through the junction.
+fn shared(p: Point, q: Point, done: &[Route]) -> bool {
+    let axes = |(x, y): Point| if p.1 == q.1 { (x, y) } else { (y, x) };
+    let ((a, axis), (b, _)) = (axes(p), axes(q));
+    done.iter().any(|r| {
+        r.points.windows(2).any(|pair| {
+            let ((c, y), (d, z)) = (axes(pair[0]), axes(pair[1]));
+            y == z && (axis - y).abs() <= TEXT_CLEARANCE && a.min(b) < c.max(d) && c.min(d) < a.max(b)
+        })
+    })
+}
+
+/// A grid step can be shorter than the shared port allowance in
+/// path::penalty. Check again on whole runs after merging the steps,
+/// including routes made by the elbow fallback.
+fn separate(line: &mut [Point], done: &[Route], blocks: &[Bounds], canvas: Bounds) {
+    for i in 2..line.len().saturating_sub(1) {
+        let (a, p, q, b) = (line[i - 2], line[i - 1], line[i], line[i + 1]);
+        if !shared(p, q, done) {
+            continue;
+        }
+        // Slide both bends together, preserving turn directions and
+        // enough of each adjacent leg for a marker at either port.
+        let horizontal = p.1 == q.1;
+        let normal = |(x, y): Point| if horizontal { y } else { x };
+        let shift = |(x, y): Point, by| if horizontal { (x, y + by) } else { (x + by, y) };
+        let room = |end: Point, by: f64| {
+            let old = normal(p) - normal(end);
+            (old + by) * old.signum() >= STUB.min(old.abs())
+        };
+        for by in [-APART, APART, -2.0 * APART, 2.0 * APART] {
+            if !room(a, by) || !room(b, by) {
+                continue;
+            }
+            let (u, v) = (shift(p, by), shift(q, by));
+            // The swept rectangle includes any extension of the adjacent legs.
+            let swept =
+                Bounds { left: p.0.min(v.0), right: p.0.max(v.0), top: p.1.min(v.1), bottom: p.1.max(v.1) };
+            if swept.within(canvas)
+                && !blocks.iter().any(|r| swept.grown(TEXT_CLEARANCE).overlaps(*r))
+                && !shared(p, u, done)
+                && !shared(u, v, done)
+                && !shared(v, q, done)
+            {
+                line[i - 1] = u;
+                line[i] = v;
+                break;
+            }
+        }
     }
 }
 
@@ -260,6 +322,11 @@ impl Grid {
                 }
                 let penalty: f64 = done.iter().map(|line| path::penalty(p, q, &line.points)).sum();
                 price += (penalty * 100.0) as u64;
+                // Four extra units per unit of occupied lane make a short
+                // detour cheaper even on steps below the stub allowance.
+                if shared(p, q, done) {
+                    price += (4.0 * distance(p, q)).round() as u64;
+                }
                 if price < cost[dest] {
                     cost[dest] = price;
                     prev[dest] = Some(key);
