@@ -1,4 +1,4 @@
-//! What is said at length: a description, a summary, a step's notes.
+//! What is said at length: a description, a summary, a view's notes.
 //! Each knows whether it is Markdown, which `c4_markdown` reads, and the
 //! model says what a name in one names.
 
@@ -26,6 +26,10 @@ impl Text {
     /// Words in Markdown.
     pub fn markdown(said: impl Into<String>) -> Text {
         Text { said: said.into(), markdown: true }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.said.is_empty()
     }
 
     pub fn is_markdown(&self) -> bool {

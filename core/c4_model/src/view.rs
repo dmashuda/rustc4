@@ -29,6 +29,7 @@ pub struct ViewNode {
     pub kind: String,
     pub title: String,
     pub description: String,
+    pub notes: Text,
     pub technology: String,
     /// What a legend says a box that looks like this is; empty for none.
     pub notation: String,
@@ -56,6 +57,8 @@ pub struct ViewEdge {
     /// Indexes into [`Model::relations`]: every relationship this line
     /// stands for.
     pub relations: Vec<usize>,
+    /// Full, instance-qualified paths of relationships to internal parts.
+    pub deployed_ends: Vec<(String, String)>,
     /// How it looks here: as the relationship drawn does, then as the
     /// view says.
     pub style: RelationStyle,
@@ -66,7 +69,7 @@ pub struct ViewEdge {
     pub title: String,
     /// The description in this view, including any override on a line or step.
     pub description: Text,
-    /// What a step's `notes` say.
+    /// Notes on the line in this view or on the step.
     pub notes: Text,
     /// A step's `metadata`; empty for any other line.
     pub metadata: Vec<(String, String)>,
@@ -312,6 +315,7 @@ pub(crate) enum Predicate {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ElementWith {
     pub look: ElementPatch,
+    pub notes: Option<Text>,
     pub title: Option<String>,
     /// What the box says under its title: `description`, or `summary`.
     pub description: Option<String>,
@@ -325,6 +329,7 @@ pub(crate) struct ElementWith {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RelationWith {
     pub look: RelationPatch,
+    pub notes: Option<Text>,
     pub description: Option<Text>,
     pub title: Option<String>,
     pub technology: Option<String>,
@@ -720,6 +725,9 @@ impl<'a> Computing<'a> {
             with.look.apply(&mut style);
             said(&with.title, &mut node.title);
             said(&with.description, &mut node.description);
+            if let Some(notes) = &with.notes {
+                node.notes.clone_from(notes);
+            }
             said(&with.technology, &mut node.technology);
             said(&with.notation, &mut node.notation);
             if let Some(to) = with.navigate_to.as_ref().filter(|id| self.whole.view_def(id).is_some()) {
@@ -757,6 +765,7 @@ impl<'a> Computing<'a> {
                 },
                 technology: step.technology.clone(),
                 relations,
+                deployed_ends: Vec::new(),
                 style: step.style.clone(),
                 step: step.number.clone(),
                 title: step.title.clone(),

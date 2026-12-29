@@ -339,7 +339,7 @@ impl Builder<'_> {
                 ModelItem::ExtendRelation(_) => {}
                 ModelItem::Relation(def) => {
                     let source = match &def.source {
-                        Some(reference) => self.find(reference, scope),
+                        Some(reference) => self.relation_end(reference, scope),
                         None => {
                             if scope.inside.is_none() {
                                 self.error(
@@ -347,11 +347,14 @@ impl Builder<'_> {
                                     "A relationship outside any element needs a source: a -> b.".into(),
                                 );
                             }
-                            scope.inside
+                            scope.inside.map(|i| (i, None))
                         }
                     };
-                    let target = self.find(&def.target, scope);
-                    let (Some(source), Some(target)) = (source, target) else { continue };
+                    let target = self.relation_end(&def.target, scope);
+                    let (Some((source, source_element)), Some((target, target_element))) = (source, target)
+                    else {
+                        continue;
+                    };
                     if source == target {
                         self.error(def.span, "A relationship needs two different elements.".into());
                         continue;
@@ -401,6 +404,8 @@ impl Builder<'_> {
                     self.model.tree_mut(scope.tree).relations.push(Relation {
                         source,
                         target,
+                        source_element,
+                        target_element,
                         kind: def.kind.clone(),
                         title: tidy(words.title.as_deref().unwrap_or_default()),
                         description: tidy_text(words.description.as_ref()),
@@ -437,9 +442,12 @@ impl Builder<'_> {
                 }
                 ModelItem::Relation(_) => {}
                 ModelItem::ExtendRelation(def) => {
-                    let source = def.source.as_ref().and_then(|r| self.find(r, scope));
-                    let target = self.find(&def.target, scope);
-                    let (Some(source), Some(target)) = (source, target) else { continue };
+                    let source = def.source.as_ref().and_then(|r| self.relation_end(r, scope));
+                    let target = self.relation_end(&def.target, scope);
+                    let (Some((source, source_element)), Some((target, target_element))) = (source, target)
+                    else {
+                        continue;
+                    };
                     // A title in its body is an error, and leaves which
                     // relationship is meant unclear: nothing is changed.
                     if def.said.iter().any(|(key, _)| key == "title") {
@@ -451,6 +459,8 @@ impl Builder<'_> {
                     for (r, rel) in self.model.tree_mut(scope.tree).relations.iter_mut().enumerate() {
                         if rel.source != source
                             || rel.target != target
+                            || rel.source_element != source_element
+                            || rel.target_element != target_element
                             || rel.kind != def.kind
                             || title.as_ref().is_some_and(|t| *t != rel.title)
                         {

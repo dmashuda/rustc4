@@ -118,6 +118,7 @@ pub(crate) fn node(
         parent: node.parent.clone(),
         kind: node.kind.clone(),
         title: node.title.clone(),
+        notes: node.notes.clone(),
         shape: node.style.shape,
         group: node.group,
         depth,
@@ -165,6 +166,11 @@ pub(crate) fn edge(
         id: edge.id.clone(),
         source: edge.source.clone(),
         target: edge.target.clone(),
+        deployed_ends: edge
+            .deployed_ends
+            .iter()
+            .map(|(source, target)| crate::DeployedEnds { source: source.clone(), target: target.clone() })
+            .collect(),
         path: stroke.path,
         color: theme::line(&edge.style.color, colors),
         line: line_of(edge.style.line),

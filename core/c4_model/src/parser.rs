@@ -123,13 +123,7 @@ impl Parser {
     }
 
     fn opt_string(&mut self) -> Option<String> {
-        match self.peek() {
-            Tok::Str(_) => match self.next() {
-                Tok::Str(s) => Some(s),
-                _ => unreachable!(),
-            },
-            _ => None,
-        }
+        matches!(self.peek(), Tok::Str(_)).then(|| self.string("a string").ok()).flatten()
     }
 
     /// After an error: on to the first token of a later line, stepping over
@@ -1213,21 +1207,27 @@ impl Parser {
                 None => of_kind,
             });
         }
-        let mut with = StyleProps::default();
-        let mut description = None;
+        Ok(Predicate::Relation(rel, cond, self.with_props(true)?))
+    }
+
+    fn with_props(&mut self, relation: bool) -> Res<WithProps> {
+        let mut props = WithProps::default();
         if self.is_word("with") && *self.peek_at(1) == Tok::LBrace {
             self.next();
             self.block(|p| {
-                if p.eat_word("description") {
-                    p.eat(&Tok::Colon);
-                    description = Some(p.text("a string")?);
-                    Ok(())
+                let text = if p.eat_word("notes") {
+                    &mut props.notes
+                } else if relation && p.eat_word("description") {
+                    &mut props.description
                 } else {
-                    p.style_prop(&mut with)
-                }
+                    return p.style_prop(&mut props.style);
+                };
+                p.eat(&Tok::Colon);
+                *text = Some(p.text("a string")?);
+                Ok(())
             })?;
         }
-        Ok(Predicate::Relation(rel, cond, with, description))
+        Ok(props)
     }
 
     /// The arrow of a relationship predicate, if one is next: whether it
@@ -1285,11 +1285,7 @@ impl Parser {
                 "'source.' and 'target.' ask about a relationship's ends: use them after a relationship, like '-> a where source.kind is x'.",
             );
         }
-        let mut with = StyleProps::default();
-        if self.eat_word("with") {
-            self.block(|p| p.style_prop(&mut with))?;
-        }
-        Ok(Predicate::Element { expr, cond, with })
+        Ok(Predicate::Element { expr, cond, with: self.with_props(false)? })
     }
 
     /// `where kind is service and (tag is #a or tag is not #b)`

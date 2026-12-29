@@ -530,6 +530,7 @@ include * where kind is not app and tag is #pii
 ```
 include shop.api with {
   title 'The API, simplified'
+  notes 'This diagram omits the internal queues.'
   color red
 }
 
@@ -538,9 +539,15 @@ include shop.api -> shop.worker with {
   line solid
   title 'everything goes through here'
   description 'The worker processes each order in the background.'
+  notes '''**Retry** failed orders from the operations panel.'''
   navigateTo reporting
 }
 ```
+
+Select a box or line to read its `notes` under **Notes** in the viewer.
+The notes belong to this view. A view that extends it can replace them or
+clear them with `notes ''`. They are separate from the description and
+are also available through `rustc4 query` and JSON export.
 
 Select the line to read its `description` in the viewer. Other views keep
 the relationship's original description. When a line represents several
@@ -747,6 +754,27 @@ is preferred over one in another region.
 A relationship that exists only in the deployment, such as replication, is
 written inside the `deployment` block, between nodes or instances.
 
+A relationship can name a component inside an instance at either end.
+For example, if `shop` contains `api` and `db`, a deployment can say
+
+```
+deployment {
+  cluster prod {
+    primary = instanceOf shop
+    backup = instanceOf shop
+    primary.api -> backup.db 'checks availability'
+  }
+}
+```
+
+The diagram connects `prod.primary` and `prod.backup`. Select the line or
+query the view to see the full paths `prod.primary.api` and
+`prod.backup.db`. A relationship selector such as
+`include prod.primary.api -> prod.backup.db` selects the connections
+between those instances, as in LikeC4. A style on an internal component
+applies to its instance. To draw a component as its own box, deploy it
+with its own `instanceOf`.
+
 ### Deployment views
 
 A `deployment view` takes the same `include`, `exclude`, `where`, `style`,
@@ -823,7 +851,7 @@ image files are found and bundled.
 
 ## Markdown
 
-A `description`, a `summary` or a step's `notes` written in three quotes is
+A `description`, a `summary` or `notes` written in three quotes is
 read as Markdown, as in LikeC4. So is a `descriptionFile` whose name does
 not end in `.txt`. A string in ordinary quotes is plain text: asterisks
 stay asterisks.
@@ -877,7 +905,6 @@ Views:
 - manual layout (the view is laid out automatically), and `ortho` line
   routing (lines are drawn as curves)
 - a third distance in `autoLayout`, between a box and what is around it
-- `notes` on a box or a line in `with { }` (a step's notes are shown)
 - `order` (views are listed in the order they are written)
 - `multiple`, `size`, `padding` and `textSize` on a `group`
 
@@ -898,8 +925,3 @@ Model:
 
 - `diff` and `likec4lib` blocks (ignored)
 - a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`
-
-Deployment:
-
-- naming something inside an instance: `vm.db.log` is read as the instance
-  `vm.db`

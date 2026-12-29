@@ -9,6 +9,7 @@ fn edge(path: &[(f64, f64)]) -> Edge {
         id: "a->b".into(),
         source: "a".into(),
         target: "b".into(),
+        deployed_ends: Vec::new(),
         path: path.iter().map(|&(x, y)| Point { x, y }).collect(),
         color: String::new(),
         line: LineStyle::Solid,

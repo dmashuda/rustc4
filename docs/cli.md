@@ -69,8 +69,11 @@ before its title: `Payments / Checkout`.
 `export` writes each view to a file named `<view id>.<format>` and prints
 each path. The format is `svg`, `png` or `json`.
 
-JSON includes line descriptions and step notes when present. If you want
-to share only what appears in the drawing, export SVG or PNG.
+JSON includes line descriptions and notes on boxes, lines and steps when
+present. For deployment relationships that name internal components,
+`deployedEnds` lists their full source and target paths. The edge's own
+`source` and `target` still identify the visible boxes. To share only what
+appears in the drawing, export SVG or PNG.
 
 ```bash
 rustc4 export svg examples/shop.c4 -o out

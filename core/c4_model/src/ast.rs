@@ -442,6 +442,14 @@ pub enum ViewRule {
     },
 }
 
+/// Overrides in a view. Keep Markdown separate from plain style values.
+#[derive(Debug, Clone, Default)]
+pub struct WithProps {
+    pub style: StyleProps,
+    pub description: Option<Text>,
+    pub notes: Option<Text>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Predicate {
     /// `with` holds overrides for just these elements in just this view:
@@ -450,11 +458,9 @@ pub enum Predicate {
         expr: ElementExpr,
         /// `where ...`: only those of them this holds for.
         cond: Option<Condition>,
-        with: StyleProps,
+        with: WithProps,
     },
-    /// With `where`, only relationships it holds for count. Keep the
-    /// description in `with { }` as text so it can carry Markdown.
-    Relation(RelExpr, Option<Condition>, StyleProps, Option<Text>),
+    Relation(RelExpr, Option<Condition>, WithProps),
 }
 
 /// What comes after `where`: `kind is service and not (tag is #old)`.

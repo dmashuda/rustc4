@@ -229,3 +229,21 @@ fn inserting_or_removing_a_split_line_only_changes_that_line() {
     let removed = before.compare_view(&after, "index").unwrap();
     assert_eq!(said(&removed.edges), pairs(&[("web->api#pings", "removed")]));
 }
+
+#[test]
+fn view_notes_and_deployment_endpoints_are_compared() {
+    let source = "specification { element box deploymentNode vm }
+        model { a = box { x = box y = box } b = box a -> b }
+        deployment { vm prod { first = instanceOf a second = instanceOf b first.x -> second } }
+        views {
+            view index { include a with { notes 'Old' } include a -> b with { notes 'Old' } }
+            deployment view live { include prod.** }
+        }";
+    let before = model(source);
+    let now = model(&source.replace("Old", "New").replace("first.x", "first.y"));
+    let diff = now.compare_view(&before, "index").unwrap();
+    assert_eq!(said(&diff.nodes), pairs(&[("a", "changed: notes")]));
+    assert_eq!(said(&diff.edges), pairs(&[("a->b", "changed: notes")]));
+    let live = now.compare_view(&before, "live").unwrap();
+    assert_eq!(said(&live.edges), pairs(&[("prod.first->prod.second", "changed: endpoints")]));
+}

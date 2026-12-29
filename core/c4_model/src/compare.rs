@@ -111,6 +111,7 @@ fn boxes(before: &ComputedView, now: &ComputedView, view: &mut ComputedView) -> 
             (was.kind == node.kind, "kind"),
             (was.technology == node.technology, "technology"),
             (was.description == node.description, "description"),
+            (was.notes == node.notes, "notes"),
             (was.tags == node.tags, "tags"),
             (was.style == node.style, "look"),
             (inside(before, was) == inside(now, node), "what it is inside"),
@@ -143,6 +144,7 @@ fn line_changes(was: &ViewEdge, now: &ViewEdge) -> Vec<&'static str> {
         (was.technology == now.technology, "technology"),
         (was.description == now.description, "description"),
         (was.notes == now.notes, "notes"),
+        (was.deployed_ends == now.deployed_ends, "endpoints"),
         (was.metadata == now.metadata, "metadata"),
         (was.style == now.style, "look"),
     ])

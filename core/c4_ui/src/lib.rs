@@ -792,6 +792,13 @@ impl C4Ui {
         text::Reader { model, tree: model.view_def(&self.view).map_or(TreeKind::Logical, |v| v.kind.tree()) }
     }
 
+    fn add_notes(&self, blocks: &mut Vec<Block>, notes: &Text) {
+        if !notes.is_empty() {
+            blocks.push(Block::Heading { level: 3, spans: vec![Span::Text { text: "Notes".into() }] });
+            blocks.extend(self.reader().blocks(notes));
+        }
+    }
+
     /// What is known of a box: what it is, what it uses and is used by,
     /// what is in it and where else it is shown.
     fn node_details(&self, fqn: &str) -> Option<Details> {
@@ -811,7 +818,7 @@ impl C4Ui {
             );
         }
         let mut sections = Vec::new();
-        let (outgoing, incoming) = uses(model, index);
+        let (outgoing, incoming) = uses(whole, model, index);
         if !outgoing.is_empty() {
             sections.push(Section { title: "Uses".into(), rows: outgoing });
         }
@@ -847,6 +854,10 @@ impl C4Ui {
         if !el.metadata.is_empty() {
             sections.push(metadata_section(&el.metadata));
         }
+        let mut description = self.reader().blocks(el.description_or_summary());
+        if let Some(node) = here {
+            self.add_notes(&mut description, &node.notes);
+        }
         Some(Details {
             title: el.title.clone(),
             subtitle: match el.instance_of {
@@ -856,7 +867,7 @@ impl C4Ui {
                 None => format!("{} · {}", el.kind, el.fqn),
             },
             technology: el.technology.clone(),
-            description: self.reader().blocks(el.description_or_summary()),
+            description,
             tags: el.tags.iter().map(|t| Tag::of(whole, t)).collect(),
             links: el.links.iter().map(|(url, title)| Link::new(url, title)).collect(),
             actions,
@@ -886,7 +897,10 @@ impl C4Ui {
                 let rel = &model.relations[r];
                 let (from, to) = (&model.elements[rel.source], &model.elements[rel.target]);
                 let text = if rel.title.is_empty() { "(untitled)".to_string() } else { rel.title.clone() };
-                let mut detail = format!("{} → {}", from.title, to.title);
+                let mut detail = match whole.deployed_ends(rel) {
+                    Some((a, b)) => format!("{a} → {b}"),
+                    None => format!("{} → {}", from.title, to.title),
+                };
                 if !rel.technology.is_empty() {
                     detail = format!("{detail} · {}", rel.technology);
                 }
@@ -904,17 +918,14 @@ impl C4Ui {
         ];
         // A step says what happens; the relationships it rides on
         // are in the model, if anyone wrote them.
-        let (subtitle, description) = if edge.step.is_empty() {
+        let (subtitle, mut description) = if edge.step.is_empty() {
             (plural(rows.len(), "relationship", "relationships"), self.reader().blocks(&edge.description))
         } else {
             let mut said = self.reader().blocks(&Text::plain(&edge.title));
             said.extend(self.reader().blocks(&edge.description));
-            if !edge.notes.is_empty() {
-                said.push(Block::Heading { level: 3, spans: vec![Span::Text { text: "Notes".into() }] });
-                said.extend(self.reader().blocks(&edge.notes));
-            }
             (format!("Step {}", edge.step), said)
         };
+        self.add_notes(&mut description, &edge.notes);
         // Every link of every relationship the line stands for, once.
         let mut links: Vec<Link> = Vec::new();
         for (url, title) in edge.relations.iter().flat_map(|&r| &model.relations[r].links) {
@@ -965,7 +976,7 @@ fn metadata_section(metadata: &[(String, String)]) -> Section {
 
 /// A row for each relationship from something, or from inside it, and one
 /// for each to it: the other end, with what the relationship says.
-fn uses(model: &c4_model::Tree, index: usize) -> (Vec<Item>, Vec<Item>) {
+fn uses(whole: &c4_model::Model, model: &c4_model::Tree, index: usize) -> (Vec<Item>, Vec<Item>) {
     // A relationship of something inside it counts, and says
     // which part it is about.
     let row = |other: usize, near: usize, rel: &c4_model::Relation, arrow: &str| {
@@ -978,7 +989,12 @@ fn uses(model: &c4_model::Tree, index: usize) -> (Vec<Item>, Vec<Item>) {
                 format!("{detail} · {}", rel.technology)
             };
         }
-        if near != index {
+        if let Some((from, to)) = whole.deployed_ends(rel) {
+            if !detail.is_empty() {
+                detail.push_str(" · ");
+            }
+            detail.push_str(&format!("{from} → {to}"));
+        } else if near != index {
             let via = format!("via {}", model.elements[near].title);
             detail = if detail.is_empty() { via } else { format!("{detail} · {via}") };
         }

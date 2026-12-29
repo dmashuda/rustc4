@@ -125,8 +125,8 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
             _ => {
                 // An instance is of an element of the model, wherever it
                 // is written.
-                let of = statement.iter().any(|l| word(l) == Some("instanceOf"));
-                out.inside(if of { &model.logical } else { tree }, &path.join("."));
+                let instance_of = statement.iter().any(|l| word(l) == Some("instanceOf"));
+                out.inside(if instance_of { TreeKind::Logical } else { of }, &path.join("."));
             }
         }
         return out.found;
@@ -458,7 +458,10 @@ impl Out<'_> {
                 self.elements(tree);
             }
             Some(Block::With) => {
-                self.words(&["title", "description", "technology", "notation"], CompletionKind::Property);
+                self.words(
+                    &["title", "description", "notes", "technology", "notation"],
+                    CompletionKind::Property,
+                );
                 self.words(
                     &["navigateTo", "color", "shape", "border", "opacity", "icon"],
                     CompletionKind::Property,
@@ -567,11 +570,20 @@ impl Out<'_> {
 
     /// What is inside whatever `path` names: its full name, or the end
     /// of it, as a name written inside another may be.
-    fn inside(&mut self, tree: &Tree, path: &str) {
+    fn inside(&mut self, of: TreeKind, path: &str) {
+        let model = self.model;
+        let tree = model.tree(of);
+        if of == TreeKind::Deployment
+            && let Some(base) = model.deployed_element(path)
+        {
+            for &child in &model.elements[base].children {
+                self.element(&model.logical, child, &model.elements[child].name);
+            }
+        }
         let ending = format!(".{path}");
         for parent in tree.elements.iter().filter(|e| e.fqn == path || e.fqn.ends_with(&ending)) {
             for &child in &parent.children {
-                self.element(tree, child, &tree.elements[child].name.clone());
+                self.element(tree, child, &tree.elements[child].name);
             }
         }
     }

@@ -611,7 +611,6 @@ views {
     assert_eq!(
         said(&ws),
         [
-            "17:Notes on a box or a line in a view are not supported yet; they are not shown. A step's notes are.",
             "19:A third distance in 'autoLayout' (between a box and what is around it) is not supported yet; it is ignored.",
             "25:'textSize' on a group is not supported yet; its frame is drawn the same size as any other.",
         ]
