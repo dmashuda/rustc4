@@ -221,7 +221,7 @@ impl C4Ui {
     pub fn say(&mut self, id: &str, text: &str) -> Screen {
         let change = match id.split_once('.') {
             None if id == "comment" => self.subject().and_then(|on| {
-                let view = self.workspace.model.compute_view(&self.view)?;
+                let view = self.model().compute_view(&self.view)?;
                 let about = c4_review::called(&view, &on)?;
                 let (view, author, text) = (view.id, Author::Reviewer, text.to_string());
                 Some(Change::Comment { view, on, about, author, text })
@@ -298,7 +298,7 @@ impl C4Ui {
     /// to be.
     pub(crate) fn review_changed(&mut self) {
         if let Some(reviewing) = &mut self.review {
-            reviewing.anchors = reviewing.said.anchors(&self.workspace.model);
+            reviewing.anchors = reviewing.said.anchors(self.against.model(&self.workspace));
         }
     }
 
@@ -408,7 +408,7 @@ impl C4Ui {
 
     fn conversation(&self, thread: &Thread) -> Conversation {
         let title = if self.unattached(thread) {
-            let model = &self.workspace.model;
+            let model = self.model();
             let view = model.view_def(&thread.view).map_or_else(|| thread.view.clone(), View::named);
             match &thread.on {
                 Subject::View => format!("#{} · was on “{view}”, which is gone", thread.id),
@@ -512,7 +512,7 @@ impl C4Ui {
         // still what differs from the design last accepted.
         let nothing = Review::default();
         let review = self.review.as_ref().map_or(&nothing, |r| &r.said);
-        let model = &self.workspace.model;
+        let model = self.model();
         let view = model.view_def(&self.view)?;
         let row = |thread: &Thread, detail: String| {
             Item::new(format!("thread.{}", thread.id), &thread.about).detail(detail).hint(opening(thread))

@@ -3,7 +3,7 @@
 
 use crate::ast::{self, ElementDef, ModelItem, Ref};
 
-use super::extend::Owner;
+use super::extend::{Extension, Owner};
 use crate::model::{Element, Relation};
 use crate::style::Arrow;
 
@@ -21,24 +21,27 @@ impl Builder<'_> {
         // `extend` once every file's elements are in: it may come before
         // what it extends, in the file or in the files read.
         for file in files {
-            self.extend_elements(&file.model, Scope::ELEMENTS);
+            self.extend_elements(&file.model, Scope::ELEMENTS, Extension::Model);
         }
     }
 
-    pub(super) fn trees(&mut self, files: &[ast::File]) {
+    pub(super) fn logical_relations(&mut self, files: &[ast::File]) {
         for file in files {
             self.relations(&file.model, Scope::ELEMENTS);
         }
         for file in files {
             self.extend_relations(&file.model, Scope::ELEMENTS);
         }
+    }
+
+    pub(super) fn deployment(&mut self, files: &[ast::File]) {
         // The deployment model the same way, once the elements it deploys and
         // their relationships are all there.
         for file in files {
             self.elements(&file.deployment, Scope::DEPLOYMENT);
         }
         for file in files {
-            self.extend_elements(&file.deployment, Scope::DEPLOYMENT);
+            self.extend_elements(&file.deployment, Scope::DEPLOYMENT, Extension::Model);
         }
         for file in files {
             self.relations(&file.deployment, Scope::DEPLOYMENT);
@@ -322,7 +325,7 @@ impl Builder<'_> {
         self.model.deployment.relations.extend(derived);
     }
 
-    fn relations(&mut self, items: &[ModelItem], scope: Scope) {
+    pub(super) fn relations(&mut self, items: &[ModelItem], scope: Scope) {
         for item in items {
             match item {
                 ModelItem::Element(def) => {
@@ -407,6 +410,7 @@ impl Builder<'_> {
                         source_element,
                         target_element,
                         kind: def.kind.clone(),
+                        title_inherited: own.title.is_none() && kind_words.title.is_some(),
                         title: tidy(words.title.as_deref().unwrap_or_default()),
                         description: tidy_text(words.description.as_ref()),
                         technology: tidy(words.technology.as_deref().unwrap_or_default()),

@@ -163,4 +163,20 @@ assert.ok(missing.problems.some((p) => p.text.includes("lib/moved/db.svg")));
 assert.equal(JSON.parse(projects.setSource(2, config("icons"))).problems.length, 0);
 projects.free();
 
+// The viewer can compare a proposal using only the bundled source.
+const receipts = await readFile(new URL("../../examples/receipts.c4", import.meta.url), "utf8");
+const preview = new C4Ui(JSON.stringify([{ name: "receipts.c4", text: receipts }]), false);
+const checkout = JSON.parse(preview.tap("view.checkout"));
+const current = preview.svg(undefined);
+assert.deepEqual(checkout.proposals.rows.map((item) => item.text), ["Current design", "Queue receipts"]);
+screen = JSON.parse(preview.tap(checkout.proposals.rows[1].id));
+assert.equal(screen.changes.detail, "4");
+assert.match(preview.svg(undefined), /data-id="queue"/);
+assert.match(preview.svg(undefined), /Sends receipt/);
+preview.tap("marks");
+assert.doesNotMatch(preview.svg(undefined), /Sends receipt/);
+preview.tap(checkout.proposals.rows[0].id);
+assert.equal(preview.svg(undefined), current);
+preview.free();
+
 console.log("ok");

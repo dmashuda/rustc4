@@ -88,10 +88,23 @@ The first command writes seven files, `out/index.svg` to
 | Option | Meaning |
 | --- | --- |
 | `-o`, `--out <dir>` | Where to write. Default: the current directory |
+| `--diff <name>` | Mark a [named proposal](language.md#named-diffs) against the current design |
 | `--view <id>` | Export only this view. Repeat it for several. [`views`](#views) lists the ids |
 | `--background <color>` | SVG and PNG only. Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
 | `--scale <n>` | PNG only. Pixels per diagram unit, up to 8. Default: 2 |
 | `--no-legend` | Leave out the [legend](#legends) |
+
+### Export a proposal
+
+```bash
+rustc4 export svg examples/receipts.c4 --diff asyncReceipts --view checkout -o proposed
+```
+
+The export uses the proposal's view list, including any dynamic views it
+adds. SVG and PNG show the same marks as the viewer. In JSON, each affected
+box or line has a `mark.delta` of `Added`, `Changed` or `Removed`. Output
+filenames still use the view ID, so choose a separate directory to keep
+both versions. With no `--diff`, exports show the current model.
 
 ### Generated views
 

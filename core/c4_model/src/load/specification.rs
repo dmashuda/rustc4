@@ -14,7 +14,7 @@ use crate::lexer::Span;
 /// What a kind of element or node gives every one of its kind: each is
 /// theirs unless they say otherwise. Tags, links and metadata are added to
 /// theirs, a key of metadata they give replacing the kind's.
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct KindSpec {
     pub(super) style: ElementStyle,
     pub(super) words: Words,
@@ -23,7 +23,7 @@ pub(super) struct KindSpec {
     pub(super) metadata: Vec<(String, String)>,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct RelKindSpec {
     pub(super) style: RelationStyle,
     pub(super) words: Words,

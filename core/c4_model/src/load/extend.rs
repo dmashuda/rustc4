@@ -62,11 +62,17 @@ fn said<'a>(said: &'a [(String, Span)], words: &Words, may: &[Given]) -> Vec<Sai
         .collect()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Extension {
+    Model,
+    Proposal,
+}
+
 impl Builder<'_> {
     /// Each `extend` in `items`, and in what is inside them, once every
     /// element is in: more tags, links and metadata, the words it may give,
     /// and the elements it adds inside.
-    pub(super) fn extend_elements(&mut self, items: &[ModelItem], scope: Scope) {
+    pub(super) fn extend_elements(&mut self, items: &[ModelItem], scope: Scope, mode: Extension) {
         for item in items {
             match item {
                 // Only inside what was put in: a duplicate was reported and
@@ -74,34 +80,61 @@ impl Builder<'_> {
                 // inside it.
                 ModelItem::Element(def) if def.instance_of.is_none() => {
                     if let Some(i) = self.put_in(def, scope) {
-                        self.extend_elements(&def.items, scope.within(i));
+                        self.extend_elements(&def.items, scope.within(i), mode);
                     }
                 }
                 ModelItem::Extend { target, more } => match self.resolve(target, scope) {
-                    Some(i) => self.extend_element(scope, i, more),
+                    Some(i) => self.extend_element(scope, i, more, mode),
                     None => {
                         let what = scope.tree.noun();
                         self.error(target.span, format!("There is no {what} '{}' to extend.", target.text()))
                     }
                 },
+                ModelItem::ExtendRelation(rel) if mode == Extension::Proposal => {
+                    self.error(
+                        rel.span,
+                        "A diff cannot extend a relationship. Remove it and add its replacement.".into(),
+                    );
+                }
                 ModelItem::Element(_) | ModelItem::Relation(_) | ModelItem::ExtendRelation(_) => {}
             }
         }
     }
 
     /// One `extend` of the element at `index`.
-    fn extend_element(&mut self, scope: Scope, index: usize, more: &ElementDef) {
-        // An instance's kind is its element's, of the elements.
-        let el = &self.model.tree(scope.tree).elements[index];
-        let kinds = if el.instance_of.is_some() { TreeKind::Logical } else { scope.tree };
-        let kind_metadata = self.specs(kinds).get(&el.kind).map(|k| k.metadata.clone());
+    fn extend_element(&mut self, scope: Scope, index: usize, more: &ElementDef, mode: Extension) {
         let el = &mut self.model.tree_mut(scope.tree).elements[index];
         add_tags(&mut el.tags, &more.tags);
-        extend_metadata(&mut el.metadata, kind_metadata.as_deref().unwrap_or_default(), &more.metadata);
         el.links.extend(links(&more.links));
-        self.extend_element_words(scope.tree, index, more);
+        match mode {
+            Extension::Proposal => {
+                // A diff can replace a key, including one the element set itself.
+                el.metadata = super::merged(&el.metadata, &more.metadata);
+                for span in more
+                    .said
+                    .iter()
+                    .map(|(_, span)| span)
+                    .chain(more.description_file.iter().map(|(_, span)| span))
+                {
+                    self.error(*span, "Inside a diff, extend can only add tags, links and metadata.".into());
+                }
+            }
+            Extension::Model => {
+                // An instance's kind is its element's, of the elements.
+                let kinds = if el.instance_of.is_some() { TreeKind::Logical } else { scope.tree };
+                let kind = el.kind.clone();
+                let kind_metadata = self.specs(kinds).get(&kind).map(|k| k.metadata.clone());
+                let el = &mut self.model.tree_mut(scope.tree).elements[index];
+                extend_metadata(
+                    &mut el.metadata,
+                    kind_metadata.as_deref().unwrap_or_default(),
+                    &more.metadata,
+                );
+                self.extend_element_words(scope.tree, index, more);
+            }
+        }
         self.elements(&more.items, scope.within(index));
-        self.extend_elements(&more.items, scope.within(index));
+        self.extend_elements(&more.items, scope.within(index), mode);
     }
 
     /// Notes which of the words an extend may give the thing at `index`

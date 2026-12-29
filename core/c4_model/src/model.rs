@@ -106,6 +106,8 @@ pub struct Relation {
     pub source_element: Option<usize>,
     pub target_element: Option<usize>,
     pub kind: Option<String>,
+    /// A removal identifies a relationship by its own title, before inheritance.
+    pub title_inherited: bool,
     pub title: String,
     pub description: Text,
     pub technology: String,
@@ -127,7 +129,7 @@ pub struct Relation {
 
 /// A view as written. What its rules name is found when it is computed
 /// (see `view.rs`), from the element it is of.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct View {
     pub id: String,
     /// What it is called in its folder: `Checkout` of `Payments / Checkout`.
@@ -158,7 +160,7 @@ pub struct View {
 }
 
 /// One step of a dynamic view, resolved.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Step {
     /// `3`, or `3.1` for one of several at once.
     pub number: String,
@@ -221,7 +223,7 @@ impl TreeKind {
 
 /// Things inside one another, and the relationships between them. A model
 /// has two: its elements, and what its `deployment` blocks hold.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Tree {
     /// In the order written, parents before their children.
     pub elements: Vec<Element>,
@@ -229,7 +231,7 @@ pub struct Tree {
     pub(crate) by_fqn: BTreeMap<String, usize>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Model {
     /// The elements and their relationships: what `model { }` blocks hold.
     /// The model reads as this (`model.elements`, `model.relations`).
@@ -267,11 +269,21 @@ impl std::ops::Deref for Model {
     }
 }
 
+/// The proposed design for one named diff. Its model is independent of
+/// the base and every other proposal in the workspace.
+#[derive(Debug)]
+pub struct Diff {
+    pub title: String,
+    pub description: Text,
+    pub model: Model,
+}
+
 /// A parsed set of files. Always usable: whatever could not be understood is
 /// in `diagnostics` and left out of the model.
 #[derive(Debug, Default)]
 pub struct Workspace {
     pub model: Model,
+    pub diffs: BTreeMap<String, Diff>,
     pub diagnostics: Vec<Diagnostic>,
     /// Files the sources name (an icon's image) that were not among them,
     /// each by the name it would have beside the source that asks for it.

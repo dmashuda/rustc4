@@ -9,6 +9,7 @@ use crate::lexer::Span;
 use crate::model::{Diagnostic, Model, Origin, Reference, Severity, Source, Target, TreeKind, Workspace};
 use crate::parser;
 
+mod diff;
 mod extend;
 mod files;
 mod generated;
@@ -86,7 +87,9 @@ impl<'a> Builder<'a> {
     }
 
     fn finish(mut self, files: &[ast::File]) -> Workspace {
-        self.trees(files);
+        self.logical_relations(files);
+        let diffs = self.diffs(files);
+        self.deployment(files);
         self.globals(files);
         self.views(files);
         if !files.is_empty() {
@@ -99,6 +102,7 @@ impl<'a> Builder<'a> {
         self.references.dedup();
         Workspace {
             model: self.model,
+            diffs,
             diagnostics: self.diagnostics,
             wanted: self.wanted,
             references: self.references,

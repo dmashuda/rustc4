@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use c4_layout::{Delta, Mark};
-use c4_model::{Comparison, Source, Workspace, plural};
+use c4_model::{Comparison, Model, Source, Workspace, plural};
 use c4_review::{Change, Subject};
 
 use crate::{C4Ui, Item, Screen, Section, Selection};
@@ -32,9 +32,12 @@ enum ViewChange {
 pub(crate) struct Baseline {
     /// `None` until someone says what was accepted: then nothing is
     /// compared.
-    accepted: Option<Workspace>,
+    accepted: Option<Model>,
+    /// Compare this proposal with the current design. Keep the review
+    /// baseline intact, including updates that arrive during a preview.
+    pub(super) proposal: Option<String>,
     /// Whether what differs is left off the diagram for now.
-    hidden: bool,
+    pub(super) hidden: bool,
     /// The views that differ, by id.
     views: BTreeMap<String, ViewChange>,
     /// The views that are gone, by their folders and titles: `Payments / Checkout`.
@@ -42,6 +45,14 @@ pub(crate) struct Baseline {
 }
 
 impl Baseline {
+    pub(super) fn model<'a>(&self, ws: &'a Workspace) -> &'a Model {
+        self.proposal.as_ref().and_then(|id| ws.diffs.get(id)).map_or(&ws.model, |d| &d.model)
+    }
+
+    fn before<'a>(&'a self, ws: &'a Workspace) -> Option<&'a Model> {
+        if self.proposal.is_some() { Some(&ws.model) } else { self.accepted.as_ref() }
+    }
+
     fn differs(&self) -> bool {
         !self.views.is_empty() || !self.gone.is_empty()
     }
@@ -54,10 +65,46 @@ pub(crate) fn still_there(mark: &Option<Mark>) -> bool {
 }
 
 impl C4Ui {
+    pub(super) fn model(&self) -> &Model {
+        self.against.model(&self.workspace)
+    }
+
+    pub(super) fn preview(&mut self, id: Option<&str>) {
+        if self.against.proposal.as_deref() == id {
+            return;
+        }
+        let previous = self.where_listed();
+        self.against.proposal = id.map(str::to_owned);
+        self.against.hidden = false;
+        self.selected = Selection::Nothing;
+        self.refresh_model(previous);
+    }
+
+    pub(super) fn proposals(&self) -> Option<Section> {
+        if self.workspace.diffs.is_empty() {
+            return None;
+        }
+        let mut base = Item::new("base", "Current design");
+        base.selected = self.against.proposal.is_none();
+        let mut rows = vec![base];
+        for (id, diff) in &self.workspace.diffs {
+            let title = if diff.title.is_empty() { id } else { &diff.title };
+            let description = diff.model.words(&diff.description);
+            let mut item = Item::new(format!("diff.{id}"), title).hint(if description.is_empty() {
+                format!("Compare {id} with the current design")
+            } else {
+                format!("{id} — {description}")
+            });
+            item.selected = self.against.proposal.as_ref() == Some(id);
+            rows.push(item);
+        }
+        Some(Section { title: "Proposals".into(), rows })
+    }
+
     /// The design last accepted, as its sources: from now on the screen
     /// shows what differs from it. Returns the screen.
     pub fn set_baseline(&mut self, sources: Vec<Source>) -> Screen {
-        self.against.accepted = Some(c4_model::load(&sources));
+        self.against.accepted = Some(c4_model::load(&sources).model);
         self.compare_all();
         self.layout();
         self.drop_stale_selection();
@@ -66,8 +113,12 @@ impl C4Ui {
 
     /// After the model or the design accepted changed: which views differ.
     pub(crate) fn compare_all(&mut self) {
-        let Some(accepted) = &self.against.accepted else { return };
-        let (now, before) = (&self.workspace.model, &accepted.model);
+        let Some(before) = self.against.before(&self.workspace) else {
+            self.against.views.clear();
+            self.against.gone.clear();
+            return;
+        };
+        let now = self.model();
         let mut views = BTreeMap::new();
         for view in &now.views {
             match now.compare_view(before, &view.id) {
@@ -91,8 +142,10 @@ impl C4Ui {
 
     /// The view showing beside what it was, if it differs.
     fn difference(&self) -> Option<Comparison> {
-        let accepted = self.against.accepted.as_ref()?;
-        let compared = self.workspace.model.compare_view(&accepted.model, &self.view)?;
+        let compared = match &self.against.proposal {
+            Some(id) => self.workspace.diffs.get(id)?.compare_view(&self.workspace.model, &self.view)?,
+            None => self.model().compare_view(self.against.accepted.as_ref()?, &self.view)?,
+        };
         (compared.count() > 0).then_some(compared)
     }
 
@@ -129,8 +182,10 @@ impl C4Ui {
             }
             // Where a review is kept, which is told of it; and with
             // nothing changed, there is nothing to accept.
-            "accept" if self.review.is_some() && self.against.differs() => {
-                self.against.accepted = Some(c4_model::load(&self.sources));
+            "accept"
+                if self.against.proposal.is_none() && self.review.is_some() && self.against.differs() =>
+            {
+                self.against.accepted = Some(c4_model::load(&self.sources).model);
                 // Naming the design that was looked at: whoever keeps the
                 // review may by now have another.
                 self.change(Change::Accept { design: c4_review::fingerprint(&self.sources) });
@@ -177,7 +232,9 @@ impl C4Ui {
     pub(crate) fn marks_item(&self) -> Option<Item> {
         self.against.differs().then(|| {
             Item::new("marks", if self.against.hidden { "Show the marks" } else { "Hide the marks" }).hint(
-                if self.against.hidden {
+                if self.against.hidden && self.against.proposal.is_some() {
+                    "Mark the proposed changes on the diagram"
+                } else if self.against.hidden {
                     "Mark on the diagram what differs from the design you last accepted"
                 } else {
                     "Show the diagram as it is, with nothing marked"
@@ -190,8 +247,11 @@ impl C4Ui {
     /// anything does, anywhere. `detail` is how much in this view.
     pub(crate) fn changes_item(&self) -> Option<Item> {
         let baseline = Some(&self.against).filter(|b| b.differs())?;
-        let mut item = Item::new("changes", "Changes")
-            .hint("What differs from the design you last accepted, in this view");
+        let mut item = Item::new("changes", "Changes").hint(if baseline.proposal.is_some() {
+            "Proposed changes in this view"
+        } else {
+            "What differs from the design you last accepted, in this view"
+        });
         item.detail = match baseline.views.get(&self.view) {
             Some(ViewChange::Changed(count)) => count.to_string(),
             Some(ViewChange::New) => "new".to_string(),
@@ -204,6 +264,9 @@ impl C4Ui {
     /// The button that accepts the design as it stands, where a review is
     /// kept; not enabled when it is as it was accepted.
     pub(crate) fn accept_item(&self) -> Option<Item> {
+        if self.against.proposal.is_some() {
+            return None;
+        }
         self.review.as_ref()?;
         let baseline = Some(&self.against).filter(|b| b.accepted.is_some())?;
         let differing = baseline.views.len() + baseline.gone.len();
@@ -248,11 +311,27 @@ impl C4Ui {
         }
         let mut sections = Vec::new();
         if !rows.is_empty() {
-            sections.push(Section { title: "Changed since accepted".into(), rows });
+            sections.push(Section {
+                title: if baseline.proposal.is_some() {
+                    "Proposed changes"
+                } else {
+                    "Changed since accepted"
+                }
+                .into(),
+                rows,
+            });
         }
         if !baseline.gone.is_empty() {
             let rows = baseline.gone.iter().map(|title| Item::new("", title).detail("removed")).collect();
-            sections.push(Section { title: "Views removed since".into(), rows });
+            sections.push(Section {
+                title: if baseline.proposal.is_some() {
+                    "Views removed by proposal"
+                } else {
+                    "Views removed since"
+                }
+                .into(),
+                rows,
+            });
         }
         sections
     }

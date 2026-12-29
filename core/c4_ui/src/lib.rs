@@ -40,6 +40,7 @@
 //! | `resolved` | shows the resolved threads of what is selected, or hides them |
 //! | `discard.<n>` | takes back what was written in a thread and not sent |
 //! | `send` | sends everything written and not sent to the agent |
+//! | `diff.<name>`, `base` | preview one proposal against the current design, or leave the preview |
 //! | `changes` | shows what differs from the design last accepted in the view showing; again, hides it |
 //! | `marks` | takes the marks of what differs off the diagram, or puts them back |
 //! | `accept` | accepts the design as it stands: what changes after is shown against it |
@@ -254,6 +255,8 @@ pub struct Screen {
     pub view: String,
     /// The heading over the list of views.
     pub views_title: String,
+    /// Current design and named proposals, if any.
+    pub proposals: Option<Section>,
     /// The folders of views at the top of the list, to draw before `views`.
     pub folders: Vec<Folder>,
     /// The views in no folder.
@@ -372,7 +375,15 @@ impl C4Ui {
         // Where the view showing is listed, to open its folders if that changes.
         let where_it_was = self.where_listed();
         self.workspace = c4_model::load(&self.sources);
-        let model = &self.workspace.model;
+        if self.against.proposal.as_ref().is_some_and(|id| !self.workspace.diffs.contains_key(id)) {
+            self.against.proposal = None;
+            self.against.hidden = false;
+        }
+        self.refresh_model(where_it_was);
+    }
+
+    fn refresh_model(&mut self, where_it_was: Option<(String, Vec<String>)>) {
+        let model = self.against.model(&self.workspace);
         self.history.retain(|id| model.view_def(id).is_some());
         if model.view_def(&self.view).is_none() {
             self.view = self
@@ -393,7 +404,7 @@ impl C4Ui {
     }
 
     fn layout(&mut self) {
-        let model = &self.workspace.model;
+        let model = self.against.model(&self.workspace);
         let view = model.compute_view(&self.view);
         self.has_legend = view.as_ref().is_some_and(c4_layout::has_legend);
         let options = c4_layout::Options { legend: self.legend };
@@ -405,7 +416,7 @@ impl C4Ui {
     }
 
     fn drop_stale_selection(&mut self) {
-        let model = self.workspace.model.tree_of(&self.view);
+        let model = self.model().tree_of(&self.view);
         let still_there = match &self.selected {
             Selection::Node(fqn) => model.element(fqn).is_some(),
             Selection::Edge(id) => self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(|e| e.id == *id)),
@@ -419,7 +430,7 @@ impl C4Ui {
     }
 
     fn show(&mut self, view: &str) {
-        if self.workspace.model.view_def(view).is_none() || view == self.view {
+        if self.model().view_def(view).is_none() || view == self.view {
             return;
         }
         if !self.view.is_empty() {
@@ -453,7 +464,7 @@ impl C4Ui {
 
     /// Any view's diagram, for exporting more than the one showing.
     pub fn diagram_of(&self, view: &str) -> Option<Diagram> {
-        let model = &self.workspace.model;
+        let model = self.model();
         let options = c4_layout::Options { legend: self.legend };
         model.compute_view(view).map(|v| c4_layout::layout_with(&v, &model.colors, options))
     }
@@ -465,17 +476,19 @@ impl C4Ui {
     }
 
     pub fn view_ids(&self) -> Vec<String> {
-        self.workspace.model.views.iter().map(|v| v.id.clone()).collect()
+        self.model().views.iter().map(|v| v.id.clone()).collect()
     }
 
     /// The user activated the thing with this id. Unknown ids do nothing:
     /// a front end may be a version behind.
     pub fn tap(&mut self, id: &str) -> Screen {
         match id.split_once('.') {
+            Some(("diff", id)) if self.workspace.diffs.contains_key(id) => self.preview(Some(id)),
+            None if id == "base" => self.preview(None),
             Some(("view", view)) => self.show(view),
             Some(("folder", folder)) => self.tap_folder(folder),
             Some(("node", fqn)) => {
-                if self.workspace.model.tree_of(&self.view).element(fqn).is_some() {
+                if self.model().tree_of(&self.view).element(fqn).is_some() {
                     self.selected = Selection::Node(fqn.to_string());
                 }
             }
@@ -566,14 +579,14 @@ impl C4Ui {
     /// A view in the list.
     fn view_item(&self, view: &c4_model::View) -> Item {
         let mut item = Item::new(format!("view.{}", view.id), &view.title)
-            .hint(self.workspace.model.words(&view.description))
+            .hint(self.model().words(&view.description))
             .detail(self.view_change(&view.id));
         item.selected = view.id == self.view;
         item
     }
 
     pub fn screen(&self) -> Screen {
-        let model = &self.workspace.model;
+        let model = self.model();
         let showing = model.view_def(&self.view);
         let (folders, views) = self.listed();
         let back = self
@@ -590,6 +603,7 @@ impl C4Ui {
                 .unwrap_or_default(),
             view: self.view.clone(),
             views_title: "Views".into(),
+            proposals: self.proposals(),
             folders,
             views,
             back,
@@ -635,14 +649,14 @@ impl C4Ui {
 
     /// How big the model is, or how much is wrong with it.
     fn status(&self, errors: usize) -> String {
-        let model = &self.workspace.model;
+        let model = self.model();
         if errors > 0 { plural(errors, "problem", "problems") } else { model.counts().join(" · ") }
     }
 
     /// What to say where the diagram would be, when there is none or it
     /// is empty.
     fn empty(&self, errors: usize) -> String {
-        let showing = self.workspace.model.view_def(&self.view);
+        let showing = self.model().view_def(&self.view);
         // A generated landscape already includes everything. If it is
         // empty, suggest adding model elements or repairing the source.
         let landscape = showing.is_some_and(|v| v.origin.is_none() && v.id == "index");
@@ -788,7 +802,7 @@ impl C4Ui {
 
     /// Reads a text for the panel, in the view showing.
     fn reader(&self) -> text::Reader<'_> {
-        let model = &self.workspace.model;
+        let model = self.model();
         text::Reader { model, tree: model.view_def(&self.view).map_or(TreeKind::Logical, |v| v.kind.tree()) }
     }
 
@@ -802,7 +816,7 @@ impl C4Ui {
     /// What is known of a box: what it is, what it uses and is used by,
     /// what is in it and where else it is shown.
     fn node_details(&self, fqn: &str) -> Option<Details> {
-        let whole = &self.workspace.model;
+        let whole = self.model();
         // What is showing is of the deployment model in a deployment
         // view, of the elements in any other.
         let model = whole.tree_of(&self.view);
@@ -880,7 +894,7 @@ impl C4Ui {
     /// What is known of a line: the relationships it stands for, or the
     /// step it is.
     fn edge_details(&self, id: &str) -> Option<Details> {
-        let whole = &self.workspace.model;
+        let whole = self.model();
         // What is showing is of the deployment model in a deployment
         // view, of the elements in any other.
         let model = whole.tree_of(&self.view);

@@ -34,6 +34,8 @@ pub struct ViewNode {
     /// What a legend says a box that looks like this is; empty for none.
     pub notation: String,
     pub tags: Vec<String>,
+    pub links: Vec<(String, String)>,
+    pub metadata: Vec<(String, String)>,
     /// How it looks here: as the model has it, then as the view says.
     pub style: ElementStyle,
     /// Whether any of its descendants are in the view: drawn as a group.
@@ -711,6 +713,8 @@ impl<'a> Computing<'a> {
             // `with` says, below, over both.
             notation: style.notation.clone().unwrap_or_else(|| el.notation.clone()),
             tags: el.tags.clone(),
+            links: el.links.clone(),
+            metadata: el.metadata.clone(),
             group: shown.iter().any(|&other| tree.is_ancestor(i, other)),
             // A view is of an element: nothing is a view of a node.
             navigate_to: self

@@ -57,6 +57,7 @@ Questions for query:
 
 Options:
   -o, --out <dir>       Where to write (default: the current directory; for build, ./dist)
+  --diff <name>         Export the proposal with changes marked against the current design
   --view <id>           Only this view (may be repeated)
   --background <color>  Paint behind the diagram, e.g. '#ffffff' (default: transparent)
   --scale <n>           PNG pixels per diagram pixel (default: 2)
@@ -91,6 +92,7 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
 struct Options {
     paths: Vec<PathBuf>,
     project: Option<String>,
+    diff: Option<String>,
     out: PathBuf,
     views: BTreeSet<String>,
     background: Option<String>,
@@ -109,6 +111,14 @@ fn host(text: &str) -> Result<IpAddr, String> {
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
+    let options = parse_options(args)?;
+    if options.diff.is_some() {
+        return Err("--diff is only available with export".into());
+    }
+    Ok(options)
+}
+
+fn parse_options(args: &[String]) -> Result<Options, String> {
     // This machine only, unless told otherwise: the model is not everyone's
     // to read. A container is told by its image, where nothing outside it
     // could reach a server that listened only inside.
@@ -119,6 +129,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         paths: Vec::new(),
         project: None,
+        diff: None,
         out: PathBuf::from("."),
         views: BTreeSet::new(),
         background: None,
@@ -135,6 +146,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         match arg.as_str() {
             "-o" | "--out" => o.out = PathBuf::from(value("--out")?),
             "--project" => o.project = Some(value("--project")?),
+            "--diff" => o.diff = Some(value("--diff")?),
             "--view" => {
                 o.views.insert(value("--view")?);
             }
@@ -325,34 +337,57 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
     let Some(format) = Format::named(word) else {
         return Err(format!("export what? 'svg', 'png' or 'json', not '{word}'"));
     };
-    let o = options(&args[1..])?;
+    let o = parse_options(&args[1..])?;
     // Problems are reported, and whatever could be understood is
     // still drawn: a diagram with a gap says more than no diagram.
     let (_, ws, failed) = read(&o, err)?;
+    let proposal = o
+        .diff
+        .as_ref()
+        .map(|id| {
+            ws.diffs.get(id).ok_or_else(|| {
+                let names = ws.diffs.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+                format!("there is no diff '{id}' (available diffs: {names})")
+            })
+        })
+        .transpose()?;
+    let model = proposal.map_or(&ws.model, |diff| &diff.model);
     for wanted in &o.views {
-        if ws.model.view_def(wanted).is_none() {
-            return Err(format!(
-                "there is no view '{wanted}' (there are: {})",
-                ws.model.view_ids().join(", ")
-            ));
+        if model.view_def(wanted).is_none() {
+            return Err(format!("there is no view '{wanted}' (there are: {})", model.view_ids().join(", ")));
         }
     }
     std::fs::create_dir_all(&o.out).map_err(|e| format!("{}: {e}", o.out.display()))?;
     // Every listed view, or just those asked for (which may be
     // the generated view of an element nobody wrote one for).
     let ids: Vec<&str> =
-        if o.views.is_empty() { ws.model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
+        if o.views.is_empty() { model.view_ids() } else { o.views.iter().map(String::as_str).collect() };
     for id in ids {
-        let path = export_view(&ws, id, &format, &o)?;
+        let path = export_view(&ws.model, proposal, id, &format, &o)?;
         let _ = writeln!(out, "{}", path.display());
     }
     Ok(i32::from(failed))
 }
 
 /// Writes one view as a file of a format; where it was written.
-fn export_view(ws: &Workspace, id: &str, format: &Format, o: &Options) -> Result<PathBuf, String> {
-    let view = ws.model.compute_view(id).expect("listed views exist");
-    let diagram = c4_layout::layout_with(&view, &ws.model.colors, c4_layout::Options { legend: o.legend });
+fn export_view(
+    base: &c4_model::Model,
+    proposal: Option<&c4_model::Diff>,
+    id: &str,
+    format: &Format,
+    o: &Options,
+) -> Result<PathBuf, String> {
+    let options = c4_layout::Options { legend: o.legend };
+    let diagram = match proposal {
+        Some(diff) => {
+            let compared = diff.compare_view(base, id).expect("listed views exist");
+            c4_layout::layout_compared(&compared, &diff.model.colors, options)
+        }
+        None => {
+            let view = base.compute_view(id).expect("listed views exist");
+            c4_layout::layout_with(&view, &base.colors, options)
+        }
+    };
     let svg = c4_render::svg(&diagram, &SvgOptions { background: o.background.clone() });
     let path = o.out.join(format!("{id}.{}", format.name()));
     let bytes = match format {

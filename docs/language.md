@@ -24,6 +24,7 @@ most of what it says applies here.
 - [Files](#files)
 - [specification](#specification): the kinds of element and relationship
 - [model](#model): elements and relationships
+- [Named diffs](#named-diffs)
 - [views](#views): what to draw
 - [Dynamic views](#dynamic-views): steps in order, or a sequence diagram
 - [deployment](#deployment): where things run
@@ -317,6 +318,59 @@ relationship it extends. The exception is an element that another `extend`
 adds, such as `cache` above: extend that one further down the same file, or
 in a file that is read later. Paths are read in the order you give them,
 and the files in a directory in the order of their names.
+
+## Named diffs
+
+A `diff` proposes changes to the current model. Give it a name and, optionally,
+a title and description. Here the shop would send orders to a queue instead of
+calling the email service directly.
+
+```
+specification { element service }
+model {
+  shop = service 'Shop'
+  mail = service 'Email'
+  shop -> mail 'Sends receipt'
+}
+views {
+  view checkout { include * }
+}
+diff asyncReceipts 'Queue receipts' {
+  description 'Deliver receipts asynchronously.'
+  remove { shop -> mail 'Sends receipt' }
+  add {
+    queue = service 'Queue'
+    shop -> queue 'Publishes order'
+    queue -> mail 'Delivers order'
+  }
+}
+```
+
+Run `rustc4 serve examples/receipts.c4` and choose **Queue receipts** under
+**Proposals**. Open **Changes** to see what differs in the selected view.
+Green marks additions, amber marks changes, and faded pink marks removals.
+**Hide the marks** shows the proposed design on its own. Choose **Current
+design** to return to the base model. You can also
+[export the comparison](cli.md#export).
+
+- Blocks with the same name in one project contribute to a single proposal,
+  even across files. Each proposal starts from the current model.
+- `remove` takes an element and its descendants out of the design, along
+  with their relationships. To remove just a relationship, repeat its
+  endpoints, direction, kind and written title. A missing title matches
+  only a relationship with no title of its own. All exact matches go.
+- `add` declares elements and relationships with the [model](#model)
+  syntax. Use `extend` to add tags, links, metadata or children to an
+  element. Proposal metadata replaces the values of keys it specifies.
+  To change a relationship, remove it and add its replacement.
+- A `views` block inside a diff can add [dynamic views](#dynamic-views)
+  visible only when that proposal is selected. Existing views use their
+  normal selection rules, so an added element may appear in only some views.
+
+Previewing leaves the source files and the [review baseline](cli.md#accept)
+alone. **Accept** is unavailable during a preview. Review comments still
+use the same view and item IDs across proposals. To adopt a proposal, edit
+the model and remove the corresponding diff blocks.
 
 ## views
 
@@ -923,5 +977,6 @@ Styles:
 
 Model:
 
-- `diff` and `likec4lib` blocks (ignored)
+- `likec4lib` blocks (ignored)
+- Automatic application, discard and overlap checks for named diffs
 - a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`

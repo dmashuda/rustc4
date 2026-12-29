@@ -473,3 +473,45 @@ fn json_keeps_view_notes_and_internal_deployment_paths_off_the_visible_ids() {
     assert_eq!(edge["description"], "Details");
     assert_eq!(edge["notes"], "Line");
 }
+
+#[test]
+fn exporting_a_named_diff_marks_only_the_requested_proposal() {
+    let dir = scratch("diff");
+    let source = dir.join("proposal.c4");
+    std::fs::write(
+        &source,
+        "specification { element box }
+        model { a = box; b = box; a -> b 'Old' }
+        diff plan {
+            remove { a -> b 'Old' }
+            add { c = box; a -> c }
+            views { dynamic view example { a -> c 'New' } }
+        }",
+    )
+    .unwrap();
+    let source = source.to_str().unwrap();
+    let out = dir.to_str().unwrap();
+    let export = |extra: &[&str]| {
+        let mut args = vec!["export", "json", source, "-o", out];
+        args.extend_from_slice(extra);
+        rustc4(&args)
+    };
+    let diagram = || {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(dir.join("index.json")).unwrap()).unwrap()
+    };
+    let (code, _, err) = export(&[]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(diagram()["nodes"].as_array().unwrap().len(), 2);
+    assert!(!dir.join("example.json").exists());
+    let (code, _, err) = export(&["--diff", "plan"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(dir.join("example.json").exists());
+    let diff = diagram();
+    assert_eq!(diff["nodes"][2]["mark"]["delta"], "Added");
+    assert_eq!(diff["edges"][0]["mark"]["delta"], "Added");
+    assert_eq!(diff["edges"][1]["mark"]["delta"], "Removed");
+    let (code, _, err) = export(&["--diff", "missing"]);
+    assert_ne!(code, 0);
+    assert!(err.contains("missing") && err.contains("plan"), "{err}");
+    assert_eq!(diagram(), diff);
+}

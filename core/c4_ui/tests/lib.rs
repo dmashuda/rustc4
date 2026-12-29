@@ -375,6 +375,7 @@ fn the_screen_is_json_without_the_diagram() {
             "pins",
             "problems",
             "problemsTitle",
+            "proposals",
             "related",
             "review",
             "selected",
