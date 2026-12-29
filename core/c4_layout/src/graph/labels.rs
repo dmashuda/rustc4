@@ -98,9 +98,13 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 && !rival(r, 2.0 * LABEL_GAP)
         };
         if let Some(r) = closest(edge, old, detached, clear) {
+            // Move wrapped lines by the same rounded amount. A half-step
+            // offset can otherwise round adjacent baselines in opposite directions.
+            let first = edge.labels[0].y;
+            let dy = round(first + (r.top - old.top)) - first;
             for l in &mut d.edges[i].labels {
                 l.x = round(l.x + (r.left - old.left));
-                l.y = round(l.y + (r.top - old.top));
+                l.y = round(l.y + dy);
             }
             labels[i] = ink(&d.edges[i]);
         }

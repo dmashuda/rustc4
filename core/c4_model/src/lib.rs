@@ -17,7 +17,7 @@ mod style;
 mod text;
 mod view;
 
-pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
+pub use ast::{Direction, GlobalKind, Rank, Routing, StepWord, Variant, ViewKind};
 pub use compare::{Comparison, Delta, Difference, compare};
 pub use edit::{DiffAction, SourceEdit};
 pub use lexer::{Lexeme, LexemeKind, lexemes};

@@ -77,17 +77,38 @@ pub(crate) struct Stroke {
     pub markers: Vec<Marker>,
 }
 
+fn ends(points: &mut [Corner], style: &RelationStyle) -> Vec<Marker> {
+    let mut markers = Vec::new();
+    let n = points.len();
+    if n >= 2 {
+        markers.extend(mark(points, 0, 1, style.tail));
+        markers.extend(mark(points, n - 1, n - 2, style.head));
+    }
+    markers
+}
+
+/// Preserve the diagram's cubic path format. Collinear controls one
+/// third and two thirds along a leg give a straight, constant-speed run.
+pub(crate) fn straight(mut points: Vec<Corner>, style: &RelationStyle) -> Stroke {
+    let markers = ends(&mut points, style);
+    let point = |(x, y): Corner| Point { x: round(x), y: round(y) };
+    let mut path = Vec::new();
+    path.extend(points.first().copied().map(point));
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let third = |p: Corner, q: Corner| point((p.0 + (q.0 - p.0) / 3.0, p.1 + (q.1 - p.1) / 3.0));
+        path.extend([third(a, b), third(b, a), point(b)]);
+    }
+    Stroke { path, markers }
+}
+
 pub(crate) fn finish(
     mut points: Vec<Corner>,
     style: &RelationStyle,
     mut ink: impl Iterator<Item = [f64; 4]>,
 ) -> Stroke {
-    let mut markers = Vec::new();
+    let markers = ends(&mut points, style);
     let n = points.len();
-    if n >= 2 {
-        markers.extend(mark(&mut points, 0, 1, style.tail));
-        markers.extend(mark(&mut points, n - 1, n - 2, style.head));
-    }
     let mut path = smooth(&points);
     // A curve can cut across text even when both straight legs clear it.
     // Halve the spacing of controls without moving the tips or labels.

@@ -110,6 +110,9 @@ fn a_property_is_followed_by_its_values() {
     assert_eq!(colors.len(), 12);
     assert_eq!(colors.last().unwrap(), "brand");
     assert_eq!(labels(&with("  view index", "  view v { autoLayout | }")), Direction::NAMES);
+    for prefix in ["routing", "routing:", "autoLayout LeftRight", "autoLayout TopBottom 90 40 60"] {
+        assert_eq!(labels(&with("  view index", &format!("  view v {{ {prefix} | }}"))), Routing::NAMES);
+    }
     assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { head | }")), Arrow::NAMES);
     assert_eq!(labels(&with("  shop.api", "  shop.api -> bank { line | }")), ["solid", "dashed", "dotted"]);
     let relation = labels(&with("  shop.api", "  shop.api -> bank {\n    |\n  }"));

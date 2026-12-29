@@ -253,6 +253,16 @@ words! {
     }
 }
 
+words! {
+    /// How a view connects its boxes.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+    Routing {
+        #[default]
+        Spline = "spline",
+        Ortho = "ortho",
+    }
+}
+
 impl Direction {
     /// Whether its rows are side by side, its lines going across.
     pub fn is_horizontal(self) -> bool {
@@ -328,6 +338,7 @@ pub struct ViewDef {
     /// (url, title)
     pub links: Vec<(String, Option<String>)>,
     pub rules: Vec<ViewRule>,
+    pub routing: Option<Routing>,
     pub kind: ViewKind,
     /// Of a dynamic view: what it shows.
     pub steps: Vec<StepItem>,
@@ -443,6 +454,7 @@ pub enum ViewRule {
         rank_gap: Option<f64>,
         node_gap: Option<f64>,
         compound_gap: Option<f64>,
+        routing: Option<Routing>,
     },
     /// `rank same { a, b }`: which row the boxes named are put in.
     Rank {

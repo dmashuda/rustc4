@@ -101,7 +101,7 @@ fn an_error_does_not_hide_the_rest() {
 }
 
 #[test]
-fn what_is_read_and_not_drawn_is_a_warning_and_the_rest_an_error() {
+fn valid_routing_survives_a_malformed_layout() {
     use crate::Severity;
     let (file, problems) = parse(
         0,
@@ -114,7 +114,8 @@ fn what_is_read_and_not_drawn_is_a_warning_and_the_rest_an_error() {
         }",
     );
     let found: Vec<_> = problems.iter().map(|p| (p.severity, p.span.line)).collect();
-    assert_eq!(found, [(Severity::Warning, 3), (Severity::Error, 5)]);
+    assert_eq!(found, [(Severity::Error, 5)]);
+    assert_eq!(file.views[0].routing, Some(crate::Routing::Ortho));
     // The view is still read.
     assert_eq!(file.views.len(), 1);
 }

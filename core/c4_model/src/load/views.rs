@@ -258,7 +258,20 @@ impl Builder<'_> {
             }
         }
         let scope = Scope { tree: def.kind.tree(), inside: self.model.views[at].of };
-        let rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, scope)).collect();
+        // A view's routing property takes precedence over the last autoLayout
+        // suffix. Leave it absent to inherit the base view's routing.
+        let routing = def.routing.or_else(|| {
+            rules
+                .iter()
+                .rev()
+                .find_map(|rule| match rule {
+                    ViewRule::AutoLayout { routing, .. } => Some(*routing),
+                    _ => None,
+                })
+                .flatten()
+        });
+        let mut rules: Vec<Rule> = rules.iter().map(|rule| self.rule(rule, scope)).collect();
+        rules.extend(routing.map(Rule::Routing));
         let view = &mut self.model.views[at];
         view.shared = shared.to_vec();
         view.rules = rules;
@@ -465,7 +478,7 @@ impl Builder<'_> {
                 }
                 Rule::Style { targets, style }
             }
-            ViewRule::AutoLayout { direction, rank_gap, node_gap, compound_gap } => Rule::AutoLayout {
+            ViewRule::AutoLayout { direction, rank_gap, node_gap, compound_gap, .. } => Rule::AutoLayout {
                 direction: *direction,
                 rank_gap: *rank_gap,
                 node_gap: *node_gap,

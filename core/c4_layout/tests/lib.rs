@@ -1266,3 +1266,23 @@ fn exporting_a_viewer_diagram_matches_layout_for_the_same_background() {
         assert!(fixed.legend.unwrap().labels.iter().all(|l| !l.neutral));
     }
 }
+
+#[test]
+fn orthogonal_loops_keep_their_four_corners_on_steps_and_lifelines() {
+    for variant in ["", "variant sequence"] {
+        let source = |routing| {
+            format!(
+                "specification {{ element box }}
+            model {{ a = box }}
+            views {{ dynamic view index {{ {routing} {variant} a -> a 'Retry' }} }}"
+            )
+        };
+        assert_eq!(drawn(&source("")), drawn(&source("routing spline")));
+        let diagram = drawn(&source("routing: ortho"));
+        let edge = &diagram.edges[0];
+        assert_eq!(edge.markers.len(), 1);
+        assert_eq!(edge.path.len(), 10);
+        let [a, b, c, d] = [0, 3, 6, 9].map(|i| edge.path[i]);
+        assert!(a.y == b.y && b.x == c.x && c.y == d.y || a.x == b.x && b.y == c.y && c.x == d.x);
+    }
+}

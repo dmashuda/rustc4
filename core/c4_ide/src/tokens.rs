@@ -11,8 +11,8 @@
 use std::collections::BTreeMap;
 
 use c4_model::{
-    Arrow, Direction, IconPosition, Lexeme, LexemeKind, Line, Rank, Shape, Size, Sizing, THEME_COLORS,
-    Target, TreeKind, Variant, Workspace, lexemes,
+    Arrow, Direction, IconPosition, Lexeme, LexemeKind, Line, Rank, Routing, Shape, Size, Sizing,
+    THEME_COLORS, Target, TreeKind, Variant, Workspace, lexemes,
 };
 
 /// What a token is. The order is the order of [`TokenKind::ALL`], which an
@@ -149,11 +149,12 @@ pub(crate) const PROPERTIES: &[&str] = &[
     "kind",
     "sizing",
     "order",
+    "routing",
 ];
 
 /// Values the model has no list of: a look's, a direction, a rank and a
 /// variant are its own.
-const VALUES: &[&str] = &["true", "false", "ortho", "spline", "rgb", "rgba"];
+const VALUES: &[&str] = &["true", "false", "rgb", "rgba"];
 
 /// Whether a word is a value a property or a rule takes: a shape, a line,
 /// an arrow, a size, a side, a direction, a rank, a variant, a color of the
@@ -166,6 +167,7 @@ pub(crate) fn is_value(word: &str) -> bool {
         || Sizing::parse(word).is_some()
         || IconPosition::parse(word).is_some()
         || Direction::parse(word).is_some()
+        || Routing::parse(word).is_some()
         || Rank::parse(word).is_some()
         || Variant::parse(word).is_some()
         || THEME_COLORS.contains(&word)

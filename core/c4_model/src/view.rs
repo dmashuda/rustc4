@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use crate::text::Text;
 
 use crate::ast::{
-    Condition, Direction, ElementExpr, GlobalKind, Rank, Ref, RelExpr, StepWord, ViewKind, Whose,
+    Condition, Direction, ElementExpr, GlobalKind, Rank, Ref, RelExpr, Routing, StepWord, ViewKind, Whose,
 };
 use crate::model::{Model, Relation, Tree, View};
 use crate::style::words;
@@ -184,6 +184,7 @@ pub struct ComputedView {
     pub folder: Vec<String>,
     pub description: String,
     pub direction: Direction,
+    pub routing: Routing,
     /// A direction chosen by an autoLayout rule, including inherited rules.
     pub explicit_direction: bool,
     /// How far apart rows are, and the boxes in a row, if the view says:
@@ -278,6 +279,7 @@ pub(crate) enum Rule {
         targets: Vec<ElementExpr>,
         style: ElementPatch,
     },
+    Routing(Routing),
     AutoLayout {
         direction: Direction,
         rank_gap: Option<f64>,
@@ -589,9 +591,11 @@ impl Model {
         let rules = self.rules_of(view);
         // A sequence reads across, unless the view says otherwise.
         let mut direction = if view.kind.is_dynamic() { Direction::LeftRight } else { Direction::TopBottom };
+        let mut routing = Routing::default();
         let (mut rank_gap, mut node_gap, mut compound_gap) = (None, None, None);
         for rule in &rules {
             match rule {
+                Rule::Routing(mode) => routing = *mode,
                 Rule::AutoLayout { direction: d, rank_gap: r, node_gap: n, compound_gap: g } => {
                     (direction, rank_gap, node_gap, compound_gap) = (*d, *r, *n, *g);
                 }
@@ -624,6 +628,7 @@ impl Model {
             folder: view.folder.clone(),
             description: self.words(&view.description),
             direction,
+            routing,
             explicit_direction: rules.iter().any(|r| matches!(r, Rule::AutoLayout { .. })),
             rank_gap,
             node_gap,

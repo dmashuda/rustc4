@@ -29,9 +29,6 @@ struct Parser {
 struct Failed;
 type Res<T> = Result<T, Failed>;
 
-/// Said wherever a view asks for lines with corners.
-const ORTHO: &str = "'ortho' routing is not supported yet; lines are drawn as curves.";
-
 impl Parser {
     fn peek(&self) -> &Tok {
         &self.tokens[self.at].tok
@@ -810,11 +807,10 @@ impl Parser {
                 self.eat(&Tok::Colon);
                 let at = self.span();
                 let how = self.ident("'spline' or 'ortho'")?;
-                match how.as_str() {
-                    "spline" => {}
-                    "ortho" => self.warn(at, ORTHO),
-                    _ => return self.fail(at, format!("Unknown routing '{how}': use spline or ortho.")),
-                }
+                let Some(routing) = Routing::parse(&how) else {
+                    return self.fail(at, format!("Unknown routing '{how}': use spline or ortho."));
+                };
+                view.routing.get_or_insert(routing);
             }
             "include" => {
                 let predicates = self.predicates()?;
@@ -901,14 +897,20 @@ impl Parser {
                 }
             }
         }
-        // Lines here are always curves.
-        if self.is_word("ortho") {
-            self.warn_here(ORTHO);
-        }
-        if self.is_word("ortho") || self.is_word("spline") {
+        let routing = match self.peek() {
+            Tok::Ident(word) => Routing::parse(word),
+            _ => None,
+        };
+        if routing.is_some() {
             self.next();
         }
-        Ok(ViewRule::AutoLayout { direction, rank_gap: gaps[0], node_gap: gaps[1], compound_gap: gaps[2] })
+        Ok(ViewRule::AutoLayout {
+            direction,
+            rank_gap: gaps[0],
+            node_gap: gaps[1],
+            compound_gap: gaps[2],
+            routing,
+        })
     }
 
     /// A warning: something LikeC4 reads that is not drawn here yet.

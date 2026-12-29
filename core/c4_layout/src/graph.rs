@@ -26,6 +26,7 @@ mod build;
 mod geometry;
 pub(crate) mod labels;
 mod local;
+pub(crate) mod ortho;
 mod pack;
 pub(crate) use pack::wide;
 mod path;
