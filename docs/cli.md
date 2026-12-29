@@ -91,7 +91,7 @@ The first command writes seven files, `out/index.svg` to
 | `-o`, `--out <dir>` | Where to write. Default: the current directory |
 | `--diff <name>` | Mark a [named proposal](language.md#named-diffs) against the current design |
 | `--view <id>` | Export only this view. Repeat it for several. [`views`](#views) lists the ids |
-| `--background <color>` | SVG and PNG only. Fill behind the diagram, such as `'#ffffff'`. Default: transparent |
+| `--background <color>` | Set the background and choose contrasting label colors in SVG, PNG and JSON. The default is transparent. |
 | `--scale <n>` | PNG only. Pixels per diagram unit, up to 8. Default: 2 |
 | `--no-legend` | Leave out the [legend](#legends) |
 
@@ -130,7 +130,10 @@ includes Liberation Sans.
 
 `export json` writes the finished diagram: every box, line and label with
 its position, size and colors. Use it to draw the diagram with a renderer
-of your own. The format may change between releases.
+of your own. With `--background`, the diagram includes that `background`
+and the label colors for it. On a transparent page, labels with
+`neutral: true` use the viewer's text color in dark mode. The format may
+change between releases.
 
 ## diff
 

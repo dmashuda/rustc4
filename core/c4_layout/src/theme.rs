@@ -3,6 +3,59 @@
 
 use std::collections::BTreeMap;
 
+use crate::Diagram;
+
+/// Round only after combining color alpha and group opacity.
+pub(crate) fn opacity(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
+}
+
+/// Resolve page-dependent paints once the diagram and its legend are complete.
+pub(crate) fn finish(diagram: &mut Diagram) {
+    let background = diagram.background.as_deref();
+    let gray = label_gray(background);
+    for node in &mut diagram.nodes {
+        let opacity = node.fill_opacity;
+        let ink = (!node.group && opacity < 1.0).then(|| ink_on(&node.fill, opacity, background));
+        let neutral = background.is_none()
+            && (node.group || ink.is_some())
+            && ink_on(&node.fill, opacity, Some("black")) == "#fff";
+        for label in &mut node.labels {
+            label.neutral = neutral;
+            if node.group {
+                let preferred = if gray == LABEL_GRAY { &label.color } else { gray };
+                label.color = group_ink(preferred, &node.fill, opacity, background).to_owned();
+            } else if background.is_some()
+                && let Some(color) = ink
+            {
+                color.clone_into(&mut label.color);
+            }
+        }
+        node.navigation_color = node
+            .navigate_to
+            .as_ref()
+            .map(|_| if node.group { node.stroke.clone() } else { ink.unwrap_or("#fff").to_owned() });
+    }
+    for edge in &mut diagram.edges {
+        if let Some(fill) = &edge.caption_fill
+            && translucent(fill)
+        {
+            let ink = ink_on(fill, 1.0, background);
+            let neutral = background.is_none() && ink_on(fill, 1.0, Some("black")) == "#fff";
+            for label in &mut edge.labels {
+                ink.clone_into(&mut label.color);
+                label.neutral = neutral;
+            }
+        }
+    }
+    let frames = diagram.frames.iter_mut().flat_map(|frame| &mut frame.labels);
+    let legend = diagram.legend.iter_mut().flat_map(|legend| &mut legend.labels);
+    for label in frames.chain(legend) {
+        gray.clone_into(&mut label.color);
+        label.neutral = background.is_none();
+    }
+}
+
 /// What one element color means on the page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Swatch {
@@ -21,7 +74,7 @@ pub const LABEL_GRAY: &str = "#29384f";
 
 /// Pick the neutral ink for a known page background. Keep the model's
 /// own colours independent of the page.
-pub fn label_gray(background: Option<&str>) -> &'static str {
+fn label_gray(background: Option<&str>) -> &'static str {
     match background {
         Some(bg)
             if bg.eq_ignore_ascii_case("black")
@@ -54,7 +107,7 @@ fn contrast(a: f64, b: f64) -> f64 {
 }
 
 /// Keep the group's heading color when it reads clearly against the tint.
-pub fn group_ink<'a>(preferred: &'a str, fill: &str, opacity: f64, background: Option<&str>) -> &'a str {
+fn group_ink<'a>(preferred: &'a str, fill: &str, opacity: f64, background: Option<&str>) -> &'a str {
     let light = surface(fill, opacity, background);
     if c4_model::parse_hex(preferred).is_some_and(|rgb| contrast(luminance(rgb), light) >= 4.5) {
         preferred
@@ -66,12 +119,12 @@ pub fn group_ink<'a>(preferred: &'a str, fill: &str, opacity: f64, background: O
 }
 
 /// Contrast for captions and boxes when the export specifies a background.
-pub fn ink_on(fill: &str, opacity: f64, background: Option<&str>) -> &'static str {
+fn ink_on(fill: &str, opacity: f64, background: Option<&str>) -> &'static str {
     if surface(fill, opacity, background) > INK_THRESHOLD { "#000" } else { "#fff" }
 }
 
 /// Whether a caption's ink depends on the export background.
-pub fn translucent(fill: &str) -> bool {
+fn translucent(fill: &str) -> bool {
     c4_model::parse_rgba(fill).is_some_and(|(_, _, _, a)| a < 255)
 }
 

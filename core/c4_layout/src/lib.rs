@@ -24,16 +24,18 @@ pub use text::FONT_FAMILY;
 
 /// What to draw besides the view itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Options {
+pub struct Options<'a> {
+    /// A fixed export background. Without one the viewer can switch themes.
+    pub background: Option<&'a str>,
     /// A legend over the diagram: a sample of each look whose kind has a
     /// `notation`, with what it says. None, if nothing shown has one.
     pub legend: bool,
 }
 
 /// With a legend: a diagram explains itself unless told not to.
-impl Default for Options {
+impl Default for Options<'_> {
     fn default() -> Self {
-        Options { legend: true }
+        Options { legend: true, background: None }
     }
 }
 
@@ -46,7 +48,7 @@ pub fn has_legend(view: &ComputedView) -> bool {
 pub fn layout(view: &ComputedView, colors: &BTreeMap<String, String>) -> Diagram {
     layout_with(view, colors, Options::default())
 }
-pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, options: Options) -> Diagram {
+pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, options: Options<'_>) -> Diagram {
     let sequence = view.kind.is_sequence();
     let participants;
     let view = if sequence {
@@ -105,6 +107,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
             })
             .collect();
         Diagram {
+            background: None,
             id: view.id.clone(),
             title: view.title.clone(),
             description: view.description.clone(),
@@ -138,6 +141,8 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     {
         legend::put_over(&mut diagram, legend);
     }
+    diagram.background = options.background.map(str::to_owned);
+    theme::finish(&mut diagram);
     diagram
 }
 
@@ -146,7 +151,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
 pub fn layout_compared(
     compared: &Comparison,
     colors: &BTreeMap<String, String>,
-    options: Options,
+    options: Options<'_>,
 ) -> Diagram {
     let mut diagram = layout_with(&compared.view, colors, options);
     for node in &mut diagram.nodes {

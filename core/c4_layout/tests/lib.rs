@@ -551,7 +551,7 @@ fn noted(view: &str, legend: bool) -> Diagram {
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let view = ws.model.compute_view(view).unwrap();
     assert_eq!(has_legend(&view), view.id != "quiet");
-    layout_with(&view, &ws.model.colors, Options { legend })
+    layout_with(&view, &ws.model.colors, Options { legend, background: None })
 }
 
 #[test]
@@ -774,7 +774,7 @@ fn frames_move_down_with_everything_under_a_legend() {
     let ws = load(&[Source { name: "t.c4".into(), text: source.into() }]);
     let view = ws.model.compute_view("index").unwrap();
     let with = layout(&view, &ws.model.colors);
-    let without = layout_with(&view, &ws.model.colors, Options { legend: false });
+    let without = layout_with(&view, &ws.model.colors, Options { legend: false, background: None });
     let down = with.edges[0].path[0].y - without.edges[0].path[0].y;
     assert!(down > 0.0);
     assert!((with.frames[0].y - without.frames[0].y - down).abs() < 0.01);
@@ -1230,7 +1230,7 @@ fn transparent_paints_reach_groups_boxes_captions_and_legend_samples() {
     } }",
     );
     let node = |id| d.nodes.iter().find(|n| n.id == id).unwrap();
-    let alpha = 128.0 / 255.0;
+    let alpha = 0.502;
     assert_eq!(node("a").fill_opacity, alpha);
     assert_eq!(node("b").fill_opacity, 1.0);
     assert_eq!(node("a").labels[0].color, "#000000");
@@ -1244,4 +1244,25 @@ fn transparent_paints_reach_groups_boxes_captions_and_legend_samples() {
     let samples = d.legend.unwrap().nodes;
     assert_eq!(samples.len(), 2);
     assert_ne!(samples[0].fill_opacity, samples[1].fill_opacity);
+}
+
+#[test]
+fn exporting_a_viewer_diagram_matches_layout_for_the_same_background() {
+    let ws = load(&[Source {
+        name: "test.c4".into(),
+        text: "
+        specification { color mist #12345640 element service { notation 'A service' style { color mist } } }
+        model { a = service 'API' b = service 'Store' a -> b 'calls' { color mist } }
+        views { view index { group 'System' { color mist; include a, b } } }"
+            .into(),
+    }]);
+    let view = ws.model.compute_view("index").unwrap();
+    let viewer = layout(&view, &ws.model.colors);
+    assert!(viewer.nodes.iter().flat_map(|n| &n.labels).all(|l| l.neutral));
+    for bg in ["#111", "#fff"] {
+        let options = Options { background: Some(bg), ..Default::default() };
+        let fixed = layout_with(&view, &ws.model.colors, options);
+        assert_eq!(viewer.on_background(bg.into()), fixed);
+        assert!(fixed.legend.unwrap().labels.iter().all(|l| !l.neutral));
+    }
 }

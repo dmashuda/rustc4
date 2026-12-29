@@ -126,12 +126,13 @@ fn sample_node(node: &ViewNode, left: f64, top: f64, colors: &BTreeMap<String, S
         height: SAMPLE_H,
         fill: swatch.fill,
         stroke: swatch.stroke,
-        fill_opacity: swatch.opacity,
+        fill_opacity: theme::opacity(swatch.opacity),
         border: line_of(node.style.border),
         behind: Vec::new(),
         icon: None,
         labels: Vec::new(),
         navigate_to: None,
+        navigation_color: None,
         mark: None,
     }
 }

@@ -44,6 +44,7 @@ fn group_title(node: &ViewNode, header: PlacedHeader, swatch: &theme::Swatch) ->
         size: header.font,
         bold: true,
         color: theme::heading(&swatch.stroke).to_owned(),
+        neutral: false,
         anchor: Anchor::Start,
         role: TextRole::GroupTitle,
     };
@@ -65,6 +66,7 @@ pub(crate) fn labels<'a>(
         size: round(line.size),
         bold: line.role == TextRole::Title,
         color: color(line.role).to_string(),
+        neutral: false,
         anchor,
         role: line.role,
     })
@@ -133,12 +135,13 @@ pub(crate) fn node(
         height: round(rect.h),
         fill: swatch.fill,
         stroke,
-        fill_opacity,
+        fill_opacity: theme::opacity(fill_opacity),
         border: line_of(node.style.border),
         behind,
         icon,
         labels,
         navigate_to: node.navigate_to.clone(),
+        navigation_color: None,
         mark: None,
     }
 }
@@ -231,6 +234,7 @@ pub(crate) fn mark_edge(edge: &mut Edge, delta: Delta) {
         let ink = theme::caption_ink(fill);
         for label in &mut edge.labels {
             ink.clone_into(&mut label.color);
+            label.neutral = false;
         }
     }
     if delta == Delta::Removed {
@@ -248,6 +252,7 @@ pub(crate) fn caption(x: f64, y: f64, text: String, size: f64, bold: bool, role:
         size,
         bold,
         color: theme::LABEL_GRAY.to_string(),
+        neutral: false,
         anchor: Anchor::Start,
         role,
     }

@@ -129,7 +129,7 @@ fn alpha_and_icon_color_are_applied_once_in_the_png() {
     assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
     let view = ws.model.compute_view("index").unwrap();
     let diagram = c4_layout::layout(&view, &ws.model.colors);
-    let svg = c4_render::svg(&diagram, &Default::default());
+    let svg = c4_render::svg(&diagram);
     let png = png(&Renderer::new(), &svg, 1.0);
     let node = &diagram.nodes[0];
     let icon = node.icon.as_ref().unwrap();

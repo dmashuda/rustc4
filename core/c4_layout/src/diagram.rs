@@ -103,6 +103,9 @@ pub struct Label {
     pub size: f64,
     pub bold: bool,
     pub color: String,
+    /// On a transparent page, follow the viewer's text color in dark mode.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub neutral: bool,
     pub anchor: Anchor,
     pub role: TextRole,
 }
@@ -158,6 +161,9 @@ pub struct Node {
     pub labels: Vec<Label>,
     /// A view of this element, to open from here.
     pub navigate_to: Option<String>,
+    /// Stroke and hit area of the magnifying glass, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub navigation_color: Option<String>,
     /// How it differs from the design it is compared with, if it is and
     /// it does.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -297,6 +303,9 @@ pub struct Legend {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagram {
+    /// The page behind the drawing. Omitted for a transparent viewer page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
     pub id: String,
     pub title: String,
     pub description: String,
@@ -316,6 +325,14 @@ pub struct Diagram {
 }
 
 impl Diagram {
+    /// Export the viewer's diagram on a fixed page without laying it out again.
+    pub fn on_background(&self, background: String) -> Self {
+        let mut diagram = self.clone();
+        diagram.background = Some(background);
+        crate::theme::finish(&mut diagram);
+        diagram
+    }
+
     /// Moves everything drawn so far down, and makes the diagram that
     /// much higher. A legend stays where it is: it is put over the rest.
     pub(crate) fn move_down(&mut self, by: f64) {

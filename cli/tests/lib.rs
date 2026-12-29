@@ -561,3 +561,48 @@ fn diff_edits_the_selected_project_only_and_refuses_conflicts_before_writing() {
     assert_eq!((read(&dir.join("two/a.c4")), read(&dir.join("two/b.c4"))), original);
     assert_ne!(run("apply", "q", false).0, 0);
 }
+
+#[test]
+fn json_and_svg_share_the_background_label_colors_and_opacity() {
+    let dir = scratch("export-background");
+    let model = dir.join("orders.c4");
+    std::fs::write(
+        &model,
+        "specification {
+        color glass rgba(18, 111, 201, 24%)
+        element service { style { color glass } }
+    }
+    model { api = service 'Orders'; db = service 'Storage'; api -> db 'Writes' { color glass } }
+    views { view index { group 'Services' { color glass; opacity 50%; include api, db } } }",
+    )
+    .unwrap();
+    for background in [None, Some("#fff"), Some("#111")] {
+        let export = |format: &str| {
+            let mut args = vec!["export", format, model.to_str().unwrap(), "-o", dir.to_str().unwrap()];
+            if let Some(color) = background {
+                args.extend(["--background", color]);
+            }
+            let (code, _, err) = rustc4(&args);
+            assert_eq!((code, err.as_str()), (0, ""));
+            std::fs::read_to_string(dir.join(format!("index.{format}"))).unwrap()
+        };
+        let diagram: serde_json::Value = serde_json::from_str(&export("json")).unwrap();
+        let svg = export("svg");
+        assert_eq!(diagram["background"].as_str(), background);
+        let nodes = diagram["nodes"].as_array().unwrap();
+        let api = nodes.iter().find(|node| node["id"] == "api").unwrap();
+        let group = nodes.iter().find(|node| node["group"] == true).unwrap();
+        assert_eq!(api["fillOpacity"], 0.239);
+        assert_eq!(group["fillOpacity"], 0.12);
+        assert!(svg.contains(r#"opacity="0.239""#) && svg.contains(r#"fill-opacity="0.12""#));
+        for item in [api, group, &diagram["edges"][0]] {
+            let label = &item["labels"][0];
+            let color = label["color"].as_str().unwrap();
+            let text = label["text"].as_str().unwrap();
+            let neutral = label["neutral"].as_bool().unwrap_or(false);
+            assert_eq!(neutral, background.is_none());
+            let attr = if neutral { r#" data-neutral="true""# } else { "" };
+            assert!(svg.contains(&format!(r#"fill="{color}"{attr}>{text}</text>"#)), "{label}");
+        }
+    }
+}
