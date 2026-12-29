@@ -17,8 +17,13 @@ pub struct File {
     pub views_blocks: Vec<ViewsBlock>,
     /// What `global { }` blocks define, for views to ask for by name.
     pub globals: Vec<GlobalDef>,
-    /// Each imported name, with or without braces, where it was written.
-    pub imports: Vec<Ref>,
+    pub imports: Vec<Import>,
+}
+
+#[derive(Debug)]
+pub struct Import {
+    pub names: Vec<Ref>,
+    pub project: Option<(String, Span)>,
 }
 
 /// A named set of rules from a `global { }` block: `style name * { }`,

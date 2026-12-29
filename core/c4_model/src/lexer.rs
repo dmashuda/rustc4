@@ -405,8 +405,14 @@ impl Lexer {
     fn is_raw(&self) -> bool {
         let scheme = self.chars[self.i..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
         let is_url = scheme > 0 && self.starts(scheme, "://");
-        // `@/x.svg` is a path too: from wherever images are kept.
-        is_url || self.starts(0, "/") || self.starts(0, "./") || self.starts(0, "../") || self.starts(0, "@/")
+        if self.at(0) == Some('@') {
+            let prefix = self.chars[self.i + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                .count();
+            return self.at(prefix + 1) == Some('/');
+        }
+        is_url || self.starts(0, "/") || self.starts(0, "./") || self.starts(0, "../")
     }
 
     /// An arrow, a brace or another mark; anything else cannot be read.

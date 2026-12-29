@@ -31,7 +31,7 @@ fn tool(server: &mut Server, name: &str, arguments: Value) -> (String, bool) {
 
 #[test]
 fn the_handshake_and_the_list() {
-    let mut server = Server::new(vec![PathBuf::from("examples/shop.c4")]);
+    let mut server = Server::new(vec![PathBuf::from("examples/shop.c4")], None);
     let reply = call(
         &mut server,
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2024-11-05" } }),
@@ -80,7 +80,7 @@ fn the_handshake_and_the_list() {
 
 #[test]
 fn tools_answer_in_text() {
-    let mut server = Server::new(vec![PathBuf::from("examples/shop.c4")]);
+    let mut server = Server::new(vec![PathBuf::from("examples/shop.c4")], None);
     let (text, failed) = tool(&mut server, "overview", json!({}));
     assert!(!failed && text.starts_with("14 elements, 15 relationships, 7 views."), "{text}");
     let (text, _) = tool(&mut server, "search", json!({ "query": "kafka" }));
@@ -115,7 +115,7 @@ fn answers_follow_the_files() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("m.c4"), "specification { element box } model { a = box 'A' }").unwrap();
-    let mut server = Server::new(vec![dir.clone()]);
+    let mut server = Server::new(vec![dir.clone()], None);
     assert!(tool(&mut server, "overview", json!({})).0.starts_with("1 element, "));
     std::fs::write(
         dir.join("m.c4"),
@@ -142,7 +142,7 @@ fn a_whole_session_over_the_wire() {
         "\n"
     );
     let mut output = Vec::new();
-    serve(vec![PathBuf::from("examples/shop.c4")], input.as_bytes(), &mut output);
+    serve(vec![PathBuf::from("examples/shop.c4")], None, input.as_bytes(), &mut output);
     let lines: Vec<Value> =
         String::from_utf8(output).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), 2, "one reply per request, none for the notification");
@@ -157,7 +157,7 @@ fn reviewed(name: &str) -> (PathBuf, Server) {
         model { a = box 'Storefront'; b = box 'API'; a -> b 'calls' }
         views { view index { title 'Landscape'; include * } }";
     std::fs::write(dir.join("m.c4"), model).unwrap();
-    let server = Server::new(vec![dir.clone()]);
+    let server = Server::new(vec![dir.clone()], None);
     (dir, server)
 }
 

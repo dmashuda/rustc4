@@ -184,6 +184,7 @@ pub struct Server {
     listener: TcpListener,
     watched: Vec<String>,
     paths: Vec<PathBuf>,
+    project: Option<String>,
     shared: Arc<Shared>,
 }
 
@@ -194,13 +195,14 @@ impl Server {
     /// if one is wanted.
     pub fn bind(
         paths: Vec<PathBuf>,
+        project: Option<String>,
         host: IpAddr,
         port: u16,
         legend: bool,
         review: Option<PathBuf>,
         err: &mut dyn Write,
     ) -> Result<Server, String> {
-        let inputs::Inputs { sources, watched } = inputs::read(&paths, err)?;
+        let inputs::Inputs { sources, watched } = inputs::read(&paths, project.as_deref(), err)?;
         let (mut said, mut baseline) = (String::new(), Vec::new());
         if let Some(file) = &review {
             // One that is not a review is not written over: say so now.
@@ -225,7 +227,7 @@ impl Server {
             let mut live = lock(&shared.live);
             live.bundle = shared.bundle(&live.sources, &live.baseline)?;
         }
-        Ok(Server { listener, paths, shared: Arc::new(shared), watched })
+        Ok(Server { listener, paths, project, shared: Arc::new(shared), watched })
     }
 
     pub fn addr(&self) -> Result<SocketAddr, String> {
@@ -236,7 +238,7 @@ impl Server {
     /// the process is stopped.
     pub fn run(self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
         let addr = self.addr()?;
-        let Server { listener, paths, shared, mut watched } = self;
+        let Server { listener, paths, project, shared, mut watched } = self;
         {
             let live = lock(&shared.live);
             let ws = c4_model::load(&live.sources);
@@ -250,6 +252,12 @@ impl Server {
         }
         let _ = out.flush();
 
+        // An editor can save as soon as it receives the first response.
+        // Record the initial state before accepting requests.
+        let mut before = stamp(&paths, &watched);
+        let kept = |file: &Path| (Followed::of(file), Followed::of(&review::baseline_for(file)));
+        let mut reviewed = shared.review.as_deref().map(kept).unwrap_or_default();
+
         let serving = Arc::clone(&shared);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -259,9 +267,6 @@ impl Server {
             }
         });
 
-        let mut before = stamp(&paths, &watched);
-        let kept = |file: &Path| (Followed::of(file), Followed::of(&review::baseline_for(file)));
-        let mut reviewed = shared.review.as_deref().map(kept).unwrap_or_default();
         loop {
             std::thread::sleep(POLL);
             follow_review(&shared, &mut reviewed, err);
@@ -270,7 +275,7 @@ impl Server {
                 continue;
             }
             let mut live = lock(&shared.live);
-            let read = inputs::read(&paths, &mut std::io::sink())
+            let read = inputs::read(&paths, project.as_deref(), &mut std::io::sink())
                 .and_then(|input| Ok((shared.bundle(&input.sources, &live.baseline)?, input)));
             match read {
                 // Written again with the same in it.

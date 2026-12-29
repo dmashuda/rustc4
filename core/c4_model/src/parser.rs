@@ -252,31 +252,32 @@ impl Parser {
         }
     }
 
-    /// Names are global. Both spellings check that each name exists.
     fn import(&mut self) -> Res<()> {
         self.next();
+        let mut names = Vec::new();
         let braced = self.peek() == &Tok::LBrace;
         if braced {
-            self.block(Self::import_name)?;
+            self.block(|p| {
+                names.push(p.reference()?);
+                Ok(())
+            })?;
         } else {
-            self.import_name()?;
+            names.push(self.reference()?);
             while self.eat(&Tok::Comma) {
-                self.import_name()?;
+                names.push(self.reference()?);
             }
             self.eat(&Tok::Semi);
         }
-        if self.eat_word("from") {
-            self.string("a project name in quotes")?;
-        } else if !braced {
+        let project = if self.eat_word("from") {
+            let span = self.span();
+            Some((self.string("a project name in quotes")?, span))
+        } else if braced {
+            None
+        } else {
             return self.unexpected("'from'");
-        }
+        };
+        self.out.imports.push(Import { names, project });
         self.eat(&Tok::Semi);
-        Ok(())
-    }
-
-    fn import_name(&mut self) -> Res<()> {
-        let name = self.reference()?;
-        self.out.imports.push(name);
         Ok(())
     }
 

@@ -61,9 +61,76 @@ Properties such as `link`, `icon`, `descriptionFile` and `routing` accept
 an optional colon. For example, `link: /docs/runbook 'Details'` opens
 the runbook at the root of the site hosting the viewer.
 
-Every name is visible from every file. Both `import { a, b } from 'project'`
-and `import a, b from 'project'` check that the elements exist in the
-combined model. The project name does not limit where rustc4 looks.
+### Projects and imports
+
+Files in the same project share names. Files without a configuration
+belong to one default project. To give a project its own names, put a
+JSON file called `.likec4rc`, `.likec4.config.json` or `likec4.config.json`
+in its directory. The nearest configuration among the supplied files
+applies to each model file.
+
+For example, put `{"name":"payments"}` in `payments/.likec4rc` and the
+following in `payments/model.c4`.
+
+```c4
+specification { element system element service }
+model {
+  billing = system 'Billing' {
+    api = service 'Invoices'
+  }
+}
+```
+
+Give `shop/.likec4rc` a different name and an image directory.
+
+```json
+{
+  "name": "shop",
+  "imageAliases": { "@assets": "./art" }
+}
+```
+
+In `shop/model.c4`, import the top-level element to use it and its children.
+
+```c4
+import { billing } from 'payments'
+
+specification { element service }
+model {
+  checkout = service 'Checkout' {
+    icon @assets/cart.svg
+    link @docs/help.md 'Help'
+  }
+  checkout -> billing.api 'Creates invoices'
+}
+views { view index { include * } }
+```
+
+Save a cart icon as `shop/art/cart.svg`, then run
+`rustc4 check shop payments --project shop`. A reference to `billing.api`
+identifies `@payments.billing.api` in the diagram. The import brings in
+the element tree with its styles. Relationships, views and other roots
+stay in the project that defines them. An unconnected imported root
+needs an explicit include to appear in a landscape view.
+
+Both `import { a, b } from 'payments'` and `import a, b from 'payments'`
+work. A missing project or root is an error, as is importing a name
+already used for another root. Each project needs a unique name.
+rustc4 reads the JSON fields `name` and `imageAliases`. It does not run
+JavaScript or TypeScript configurations.
+
+### Image aliases
+
+An alias in `imageAliases` starts with `@` and can contain letters,
+digits, underscores and hyphens. Its directory is relative to the
+configuration file, even for icons used in a subdirectory. In a
+configured project `@/cart.svg` defaults to `images/cart.svg`. Set the
+`@` key to change the directory. An unknown alias warns and leaves out
+the icon. A missing file under a known alias is an error.
+
+A link such as `link @docs/help.md 'Help'` keeps the URL `@docs/help.md`.
+Image aliases only apply to icons. The viewer resolves relative links
+against the page URL.
 
 ## specification
 
@@ -715,7 +782,7 @@ a view.
 | `opacity` | A percentage, such as `40%` |
 | `size`, `padding`, `textSize` | `xsmall`, `small`, `medium`, `large`, `xlarge`, or `xs`, `sm`, `md`, `lg`, `xl` |
 | `multiple true` | Draw the box as a stack, for something that runs as several copies |
-| `icon` | A quoted `data:image/…` URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
+| `icon` | A quoted `data:image/…` URL, a local name (`tech:rust` → `./icons/tech/rust.svg`), an [image alias](#image-aliases), an image file beside the source (`./icons/db.svg`, `./logo.png`), or `none` |
 | `iconSize` | As `size` |
 | `iconPosition` | `left`, `right`, `top`, `bottom` |
 
@@ -794,8 +861,6 @@ Styles:
 - LikeC4's bundled icon packs. A name such as `tech:rust` is looked for as
   `./icons/tech/rust.svg` beside the source file, and is a warning when
   that file is not there.
-- `@/` image aliases. Write the path from the source file instead, such as
-  `./images/logo.svg`.
 - icon files that are not SVG, PNG, JPEG, GIF or WebP
 
 Model:

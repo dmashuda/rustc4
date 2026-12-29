@@ -213,7 +213,7 @@ views {
             "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
             "4:'iconColor' is not supported yet; an icon is drawn in its own colors.",
             "5:'sizing fixed' is not supported yet; a box grows to fit its words.",
-            "5:Image aliases ('@/...') are not supported yet; write the path from this file, like './images/logo.svg'.",
+            "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
             "12:'ortho' routing is not supported yet; lines are drawn as curves.",
@@ -380,22 +380,15 @@ views {{
 }
 
 #[test]
-fn an_import_names_what_is_already_in_the_model() {
-    let ws = load(&[
-        Source { name: "fleet.c4".into(), text: FLEET.into() },
-        Source {
-            name: "mine.c4".into(),
-            text: "import { api, ghost } from 'fleet'
-model { mine = service 'Mine' { -> api 'calls' } }"
-                .into(),
-        },
-    ]);
-    let messages: Vec<_> = ws.diagnostics.iter().map(|d| format!("{}:{}", d.line, d.message)).collect();
-    assert_eq!(
-        messages,
-        ["1:There is no element 'ghost' to import: read the files that define it along with these."]
-    );
-    assert_eq!(ws.model.relations.len(), 5);
+fn a_local_name_cannot_satisfy_a_missing_project_import() {
+    let ws = load(&[Source {
+        name: "mine.c4".into(),
+        text: "import { api, ghost } from 'fleet'
+specification { element service } model { api = service }"
+            .into(),
+    }]);
+    assert_eq!(said(&ws), ["1:There is no project 'fleet'. Include its directory in the inputs."]);
+    assert_eq!(ws.diagnostics[0].col, 28);
 }
 
 // ------------------------------------------------------- deployment --
@@ -1136,19 +1129,28 @@ fn positional_text_sets_the_summary_and_leaves_the_description_independent() {
 
 #[test]
 fn imports_without_braces_check_each_name_and_keep_following_blocks() {
-    let ws = load(&[Source {
-        name: "imports.c4".into(),
-        text: "import api, ghost from 'fleet';
+    let ws = load(&[
+        Source {
+            name: "imports.c4".into(),
+            text: "import api, ghost from 'fleet';
             import db from 'data'
             specification { element service }
-            model { api = service; db = service }"
-            .into(),
-    }]);
-    assert_eq!(
-        said(&ws),
-        ["1:There is no element 'ghost' to import: read the files that define it along with these."]
-    );
-    assert_eq!(ws.model.elements.len(), 2);
+            model { local = service }"
+                .into(),
+        },
+        Source { name: "fleet/.likec4rc".into(), text: r#"{"name":"fleet"}"#.into() },
+        Source {
+            name: "fleet/main.c4".into(),
+            text: "specification { element box } model { api = box }".into(),
+        },
+        Source { name: "data/.likec4rc".into(), text: r#"{"name":"data"}"#.into() },
+        Source {
+            name: "data/main.c4".into(),
+            text: "specification { element box } model { db = box }".into(),
+        },
+    ]);
+    assert_eq!(said(&ws), ["1:Project 'fleet' has no top-level element 'ghost'."]);
+    assert_eq!(ws.model.elements.len(), 3);
 }
 
 #[test]

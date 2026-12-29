@@ -933,7 +933,16 @@ impl<'a> Computing<'a> {
                     }
                     out
                 }
-                None => model.roots().collect(),
+                None => model
+                    .roots()
+                    .filter(|&i| {
+                        !model.elements[i].fqn.starts_with('@')
+                            || model.relations.iter().any(|r| {
+                                model.is_ancestor_or_self(i, r.source)
+                                    || model.is_ancestor_or_self(i, r.target)
+                            })
+                    })
+                    .collect(),
             },
             ElementExpr::Ref(r) => self.find(r).into_iter().collect(),
             ElementExpr::Children(r) => {

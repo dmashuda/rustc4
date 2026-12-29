@@ -140,7 +140,7 @@ fn the_folders_are_read() {
         json!({ "workspaceFolders": [{ "uri": folder, "name": "examples" }] }),
     );
     assert!(!server.disk.is_empty());
-    assert!(!server.workspace.model.elements.is_empty());
+    assert!(!server.workspaces[&None].model.elements.is_empty());
     // An open file is the one on disk, with the editor's text.
     let file = &server.disk[0].name.clone();
     let uri = path_uri(file);
@@ -395,7 +395,7 @@ fn assets_stay_under_the_workspace_roots() {
     server.read_disk();
     server.rebuild();
     assert_eq!(server.sources.len(), 1);
-    assert_eq!(server.workspace.wanted.len(), 1);
+    assert_eq!(server.workspaces[&None].wanted.len(), 1);
 }
 
 #[test]
@@ -438,4 +438,28 @@ fn formatting_preserves_one_final_newline_and_uses_the_requested_width() {
     let edit = &reply["result"][0];
     assert_eq!(edit["range"]["end"], json!({"line":4,"character":0}));
     assert_eq!(edit["newText"], "model {\n    a = system\n}\n");
+}
+
+#[test]
+fn cross_project_definitions_and_renames_use_the_provider_declaration() {
+    let mut server = started();
+    let provider = "file:///work/lib/main.c4";
+    let consumer = "file:///work/shop/main.c4";
+    open(&mut server, "file:///work/lib/.likec4rc", r#"{"name":"lib"}"#);
+    open(&mut server, "file:///work/shop/likec4.config.json", r#"{"name":"shop"}"#);
+    open(&mut server, provider, "specification { element box } model { db = box }");
+    open(
+        &mut server,
+        consumer,
+        "import db from 'lib'\nspecification { element box } model { web = box web -> db }",
+    );
+    let at = json!({"textDocument":{"uri":consumer},"position":{"line":0,"character":7}});
+    let reply = request(&mut server, 2, "textDocument/definition", at.clone());
+    assert_eq!(reply["result"]["uri"], provider);
+    let mut rename = at;
+    rename["newName"] = json!("storage");
+    let reply = request(&mut server, 3, "textDocument/rename", rename);
+    let changes = &reply["result"]["changes"];
+    assert_eq!(changes[provider].as_array().unwrap().len(), 1);
+    assert_eq!(changes[consumer].as_array().unwrap().len(), 2);
 }

@@ -461,6 +461,9 @@ impl Tree {
     /// The element a name means when nothing says where it was written: a
     /// full name (`shop.api`), or a short one that only one element has.
     pub fn find(&self, name: &str) -> Option<usize> {
+        if let Some(i) = self.index_of(name) {
+            return Some(i);
+        }
         let parts: Vec<String> = name.split('.').map(str::to_string).collect();
         if parts.iter().any(|p| p.is_empty()) {
             return None;
@@ -540,7 +543,8 @@ impl Tree {
             }
         }
         if found.is_none() {
-            let mut named = self.elements.iter().enumerate().filter(|(_, e)| e.name == *first);
+            let mut named =
+                self.elements.iter().enumerate().filter(|(_, e)| e.name == *first && !e.fqn.starts_with('@'));
             if let (Some((i, _)), None) = (named.next(), named.next()) {
                 found = Some(i);
             }

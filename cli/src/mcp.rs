@@ -336,6 +336,7 @@ fn tool_question(name: &str, args: &Value) -> Result<Question, String> {
 
 pub struct Server {
     paths: Vec<PathBuf>,
+    project: Option<String>,
     sources: Vec<Source>,
     workspace: Workspace,
     /// The file the review is kept in.
@@ -349,10 +350,10 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(paths: Vec<PathBuf>) -> Server {
+    pub fn new(paths: Vec<PathBuf>, project: Option<String>) -> Server {
         let review = review::file_for(&paths);
         let (sources, workspace) = (Vec::new(), Workspace::default());
-        let mut server = Server { paths, sources, workspace, review, tell: TELL, told: None };
+        let mut server = Server { paths, project, sources, workspace, review, tell: TELL, told: None };
         server.refresh();
         server
     }
@@ -411,7 +412,11 @@ impl Server {
     /// they cannot be read just now (a file half written, a checkout in
     /// progress), the last model that could be stays.
     fn refresh(&mut self) {
-        let Ok(sources) = crate::read_sources(&self.paths) else { return };
+        let Ok(inputs) = crate::inputs::read(&self.paths, self.project.as_deref(), &mut std::io::sink())
+        else {
+            return;
+        };
+        let sources = inputs.sources;
         let same = sources.len() == self.sources.len()
             && sources.iter().zip(&self.sources).all(|(a, b)| a.name == b.name && a.text == b.text);
         if !same {
@@ -653,8 +658,13 @@ impl Waiting {
 }
 
 /// Answers messages from `input` on `output` until `input` ends.
-pub fn serve(paths: Vec<PathBuf>, input: impl BufRead + Send, output: &mut dyn Write) {
-    Server::new(paths).run(input, output);
+pub fn serve(
+    paths: Vec<PathBuf>,
+    project: Option<String>,
+    input: impl BufRead + Send,
+    output: &mut dyn Write,
+) {
+    Server::new(paths, project).run(input, output);
 }
 
 #[cfg(test)]

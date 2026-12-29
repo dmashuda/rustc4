@@ -4,8 +4,7 @@
 //! `views`) are
 //! read into one [`Model`] by [`load`], and [`Model::compute_view`] works out
 //! what a view shows. Nothing here knows how a diagram is laid out or drawn,
-//! and nothing here depends on a crate that is not this repository's: only
-//! on `c4_markdown`, which reads what is said in Markdown.
+//! and even project configurations are supplied as in-memory sources.
 
 mod ast;
 mod compare;
@@ -20,7 +19,7 @@ mod view;
 pub use ast::{Direction, GlobalKind, Rank, StepWord, Variant, ViewKind};
 pub use compare::{Comparison, Delta, Difference, compare};
 pub use lexer::{Lexeme, LexemeKind, lexemes};
-pub use load::load;
+pub use load::{CONFIG_FILES, Projects, is_config, load};
 pub use model::{
     Diagnostic, Element, Kind, Model, Origin, Reference, Relation, Severity, Source, Target, Tree, TreeKind,
     View, Workspace, named,

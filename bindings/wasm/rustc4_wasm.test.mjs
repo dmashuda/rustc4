@@ -145,4 +145,22 @@ assert.equal(empty.svg(undefined), "");
 assert.equal(screen.editor, null);
 assert.match(screen.empty, /^No model is open/);
 
+// A viewer opened from a bundle has only in-memory sources. Editing the
+// provider's config must change the imported icon without a CLI reload.
+const config = (dir) => JSON.stringify({ name: "lib", imageAliases: { "@art": dir } });
+const projects = new C4Ui(JSON.stringify([
+  { name: "shop/.likec4rc", text: '{"name":"shop"}' },
+  { name: "shop/main.c4", text: "import db from 'lib' views { view index { include db } }" },
+  { name: "lib/.likec4rc", text: config("icons") },
+  { name: "lib/main.c4", text: "specification { element box } model { db = box { icon @art/db.svg } }" },
+  { name: "lib/icons/db.svg", text: "<svg/>" },
+]), true);
+assert.equal(JSON.parse(projects.screen()).problems.length, 0);
+assert.match(projects.svg(undefined), /data-id="@lib\.db"/);
+assert.match(projects.svg(undefined), /data:image\/svg\+xml;base64,PHN2Zy8\+/);
+const missing = JSON.parse(projects.setSource(2, config("moved")));
+assert.ok(missing.problems.some((p) => p.text.includes("lib/moved/db.svg")));
+assert.equal(JSON.parse(projects.setSource(2, config("icons"))).problems.length, 0);
+projects.free();
+
 console.log("ok");

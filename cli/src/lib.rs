@@ -40,7 +40,9 @@ Usage:
                                                 stdio (default: the editor's folders)
 
 A <path> is a .c4 (or .likec4) file, a directory searched for them, or a
-bundle. Give several, one per repository, to read them as one model.
+bundle. With multiple projects, use --project <name> to choose one.
+Unconfigured files share the default project. check validates all projects
+unless you select one. lsp uses each document's project.
 
 Questions for query:
   overview                      What is in the model
@@ -88,6 +90,7 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
 
 struct Options {
     paths: Vec<PathBuf>,
+    project: Option<String>,
     out: PathBuf,
     views: BTreeSet<String>,
     background: Option<String>,
@@ -115,6 +118,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     };
     let mut o = Options {
         paths: Vec::new(),
+        project: None,
         out: PathBuf::from("."),
         views: BTreeSet::new(),
         background: None,
@@ -130,6 +134,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
             "-o" | "--out" => o.out = PathBuf::from(value("--out")?),
+            "--project" => o.project = Some(value("--project")?),
             "--view" => {
                 o.views.insert(value("--view")?);
             }
@@ -178,7 +183,7 @@ fn slashed(name: &str, separator: char) -> String {
 
 /// Every source file under the paths given, in a fixed order.
 pub fn read_sources(paths: &[PathBuf]) -> Result<Vec<Source>, String> {
-    Ok(inputs::read(paths, &mut std::io::sink())?.sources)
+    Ok(inputs::read(paths, None, &mut std::io::sink())?.sources)
 }
 
 /// Prints the problems; returns whether any is an error.
@@ -195,8 +200,8 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
 
 /// The sources under the paths, the model they make, and whether anything
 /// in it is an error: its problems are printed.
-fn read(paths: &[PathBuf], err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
-    let sources = inputs::read(paths, err)?.sources;
+fn read(o: &Options, err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
+    let sources = inputs::read(&o.paths, o.project.as_deref(), err)?.sources;
     let ws = c4_model::load(&sources);
     let failed = report(&ws, err);
     Ok((sources, ws, failed))
@@ -221,13 +226,13 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
         "query" => query(rest, out, err),
         "serve" => {
             let o = options(rest)?;
-            serve::Server::bind(o.paths, o.host, o.port, o.legend, o.review, err)?.run(out, err)
+            serve::Server::bind(o.paths, o.project, o.host, o.port, o.legend, o.review, err)?.run(out, err)
         }
         "mcp" => {
             let o = options(rest)?;
             // Fail now, in words, rather than serve nothing.
-            inputs::read(&o.paths, err)?;
-            mcp::serve(o.paths, std::io::BufReader::new(std::io::stdin()), out);
+            inputs::read(&o.paths, o.project.as_deref(), err)?;
+            mcp::serve(o.paths, o.project, std::io::BufReader::new(std::io::stdin()), out);
             Ok(0)
         }
         "lsp" => {
@@ -245,8 +250,31 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 /// `check`: what is wrong with a model, or how big it is.
 fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
-    let (_, ws, failed) = read(&o.paths, err)?;
-    if failed {
+    let selection = o.project.as_deref().map_or(inputs::Selection::All, inputs::Selection::Named);
+    let sources = inputs::read_models(&o.paths, selection, err)?.sources;
+    let projects = c4_model::Projects::new(&sources);
+    if o.project.is_none() && projects.ids().len() > 1 {
+        let mut failed = false;
+        for id in projects.ids() {
+            let mut ws = projects.load(id);
+            // Each provider's diagnostics are printed in its own project.
+            ws.diagnostics.retain(|d| {
+                if c4_model::is_config(&d.file) {
+                    Some(id) == projects.ids().next()
+                } else {
+                    projects.owner(&d.file) == id
+                }
+            });
+            if report(&ws, err) {
+                failed = true;
+            } else {
+                let _ = writeln!(out, "{}: {}", projects.name(id), ws.model.counts().join(", "));
+            }
+        }
+        return Ok(i32::from(failed));
+    }
+    let ws = projects.load(projects.first());
+    if report(&ws, err) {
         return Ok(1);
     }
     let _ = writeln!(out, "ok: {}", ws.model.counts().join(", "));
@@ -256,7 +284,7 @@ fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
 /// `views`: each view's id and title.
 fn views(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
-    let (_, ws, failed) = read(&o.paths, err)?;
+    let (_, ws, failed) = read(&o, err)?;
     for view in &ws.model.views {
         let _ = writeln!(out, "{}\t{}", view.id, view.path());
     }
@@ -300,7 +328,7 @@ fn export(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
     let o = options(&args[1..])?;
     // Problems are reported, and whatever could be understood is
     // still drawn: a diagram with a gap says more than no diagram.
-    let (_, ws, failed) = read(&o.paths, err)?;
+    let (_, ws, failed) = read(&o, err)?;
     for wanted in &o.views {
         if ws.model.view_def(wanted).is_none() {
             return Err(format!(
@@ -357,7 +385,7 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
     if !args.iter().any(|a| a == "-o" || a == "--out") {
         o.out = PathBuf::from("dist");
     }
-    let (sources, ws, failed) = read(&o.paths, err)?;
+    let (sources, ws, failed) = read(&o, err)?;
     // For a review: with the design last accepted, which until one is
     // accepted is the design as it is first built.
     let baseline = match &o.review {
@@ -384,7 +412,7 @@ fn build(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
 /// this. A `serve` that is running follows the file, and shows it.
 fn accept(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
-    let (sources, ws, failed) = read(&o.paths, err)?;
+    let (sources, ws, failed) = read(&o, err)?;
     let file = review::file_for(&o.paths);
     review::accept(&file, &sources)?;
     let kept = review::baseline_for(&file);
@@ -398,7 +426,7 @@ fn bundle(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i
     if o.out.extension().is_none_or(|e| e != "json") {
         return Err("bundle needs somewhere to write: -o <file.json>".into());
     }
-    let (sources, _, failed) = read(&o.paths, err)?;
+    let (sources, _, failed) = read(&o, err)?;
     if let Some(parent) = o.out.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
@@ -413,13 +441,10 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
         .iter()
         .position(|a| a == "--")
         .ok_or("put the question after '--': rustc4 query <path>... -- overview")?;
-    let paths: Vec<PathBuf> = args[..split].iter().map(PathBuf::from).collect();
-    if paths.is_empty() {
-        return Err("give at least one file or directory".into());
-    }
-    let ws = c4_model::load(&inputs::read(&paths, err)?.sources);
+    let o = options(&args[..split])?;
+    let ws = c4_model::load(&inputs::read(&o.paths, o.project.as_deref(), err)?.sources);
     let question = mcp::question(&args[split + 1..])?;
-    let reviewed = mcp::Reviewed::of(&review::file_for(&paths), &question)?;
+    let reviewed = mcp::Reviewed::of(&review::file_for(&o.paths), &question)?;
     match mcp::answer(&ws, &reviewed, &question) {
         Ok(text) => {
             let _ = writeln!(out, "{text}");

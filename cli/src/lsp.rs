@@ -35,7 +35,8 @@ pub struct Server {
     /// `None` for one that is not there.
     assets: BTreeMap<String, Option<Source>>,
     sources: Vec<Source>,
-    workspace: Workspace,
+    owners: BTreeMap<String, Option<usize>>,
+    workspaces: BTreeMap<Option<usize>, Workspace>,
     /// What was last published for each URI, so as to send only changes.
     published: BTreeMap<String, Value>,
 }
@@ -48,7 +49,8 @@ impl Server {
             open: BTreeMap::new(),
             assets: BTreeMap::new(),
             sources: Vec::new(),
-            workspace: Workspace::default(),
+            owners: BTreeMap::new(),
+            workspaces: BTreeMap::new(),
             published: BTreeMap::new(),
         }
     }
@@ -90,24 +92,38 @@ impl Server {
                 sources.push(Source { name: name.clone(), text: text.clone() });
             }
         }
-        let mut workspace = c4_model::load(&sources);
+        let projects = c4_model::Projects::new(&sources);
+        self.owners.clear();
+        self.workspaces.clear();
+        for source in &sources {
+            let owner = projects.owner(&source.name);
+            self.owners.insert(source.name.clone(), owner);
+            self.workspaces.entry(owner).or_insert_with(|| projects.load(owner));
+        }
         // The images and descriptions the sources name, then the model
         // again with them.
-        let unread: Vec<String> =
-            workspace.wanted.iter().filter(|w| !self.assets.contains_key(*w)).cloned().collect();
         let assets = crate::inputs::Assets::new(&self.roots);
-        for name in unread {
-            let found = assets.read(&name);
-            self.assets.insert(name, found);
+        let wanted: std::collections::BTreeSet<_> =
+            self.workspaces.values().flat_map(|ws| &ws.wanted).collect();
+        let before = sources.len();
+        for name in wanted {
+            let found = self.assets.entry(name.clone()).or_insert_with(|| assets.read(name));
+            if let Some(asset) = found {
+                sources.push(asset.clone());
+            }
         }
-        let given: Vec<Source> =
-            workspace.wanted.iter().filter_map(|w| self.assets.get(w).cloned().flatten()).collect();
-        if !given.is_empty() {
-            sources.extend(given);
-            workspace = c4_model::load(&sources);
+        if sources.len() != before {
+            let projects = c4_model::Projects::new(&sources);
+            for (&owner, ws) in &mut self.workspaces {
+                *ws = projects.load(owner);
+            }
         }
+        sources.truncate(before);
         self.sources = sources;
-        self.workspace = workspace;
+    }
+
+    fn workspace(&self, file: &str) -> &Workspace {
+        &self.workspaces[&self.owners[file]]
     }
 
     /// `textDocument/publishDiagnostics` for each file whose problems are
@@ -115,10 +131,13 @@ impl Server {
     fn diagnostics(&mut self) -> Vec<Value> {
         let mut now: BTreeMap<String, Value> = BTreeMap::new();
         for source in &self.sources {
-            if !c4_model_file(&source.name) && !self.open.contains_key(&source.name) {
+            if !c4_model_file(&source.name)
+                && !c4_model::is_config(&source.name)
+                && !self.open.contains_key(&source.name)
+            {
                 continue;
             }
-            let problems = c4_ide::problems(&self.workspace, &source.name, &source.text);
+            let problems = c4_ide::problems(self.workspace(&source.name), &source.name, &source.text);
             if problems.is_empty() {
                 continue;
             }
@@ -169,7 +188,7 @@ impl Server {
 
     fn hover(&self, uri: &str, at: &Value) -> Value {
         let Some((name, lines)) = self.source(uri) else { return Value::Null };
-        match c4_ide::hover(&self.workspace, &name, from_position(&lines, at)) {
+        match c4_ide::hover(self.workspace(&name), &name, from_position(&lines, at)) {
             Some(hover) => json!({
                 "contents": { "kind": "markdown", "value": hover.markdown },
                 "range": range(&lines, hover.range),
@@ -180,7 +199,7 @@ impl Server {
 
     fn definition(&self, uri: &str, at: &Value) -> Value {
         let Some((name, lines)) = self.source(uri) else { return Value::Null };
-        let Some(found) = c4_ide::definition(&self.workspace, &name, from_position(&lines, at)) else {
+        let Some(found) = c4_ide::definition(self.workspace(&name), &name, from_position(&lines, at)) else {
             return Value::Null;
         };
         // Its range is counted in the lines of the file it is in.
@@ -195,7 +214,8 @@ impl Server {
         let name = uri_name(uri);
         let Some(source) = self.sources.iter().find(|s| s.name == name) else { return json!([]) };
         let lines: Vec<&str> = source.text.lines().collect();
-        let found = c4_ide::completions(&self.workspace, &name, &source.text, from_position(&lines, at));
+        let found =
+            c4_ide::completions(self.workspace(&name), &name, &source.text, from_position(&lines, at));
         let items = found.iter().map(|c| {
             let mut item = json!({
                 "label": c.label,
@@ -231,9 +251,42 @@ impl Server {
         out
     }
 
+    /// A declaration has the same source position in every project that
+    /// imports it. Check every affected project before returning rename edits.
+    fn all_uses(
+        &self,
+        file: &str,
+        at: (u32, u32),
+        declaration: bool,
+        new: Option<&str>,
+    ) -> Result<Vec<c4_ide::Location>, String> {
+        let ws = self.workspace(file);
+        let uses = |ws: &Workspace, file: &str, pos| match new {
+            Some(name) => c4_ide::rename(ws, file, pos, name),
+            None => Ok(c4_ide::references(ws, file, pos, declaration)),
+        };
+        let mut found = uses(ws, file, at)?;
+        if self.workspaces.len() > 1
+            && let Some(origin) = c4_ide::definition(ws, file, at)
+        {
+            for other in self.workspaces.values() {
+                if !std::ptr::eq(ws, other)
+                    && c4_ide::definition(other, &origin.file, origin.range.start).as_ref() == Some(&origin)
+                {
+                    found.extend(uses(other, &origin.file, origin.range.start)?);
+                }
+            }
+            found.sort_by(|a, b| (&a.file, a.range.start).cmp(&(&b.file, b.range.start)));
+            found.dedup();
+        }
+        Ok(found)
+    }
+
     fn references(&self, uri: &str, at: &Value, declaration: bool) -> Value {
         let Some((name, lines)) = self.source(uri) else { return json!([]) };
-        let found = c4_ide::references(&self.workspace, &name, from_position(&lines, at), declaration);
+        let Ok(found) = self.all_uses(&name, from_position(&lines, at), declaration, None) else {
+            return json!([]);
+        };
         let list =
             self.locations(&found).into_iter().map(|(uri, range)| json!({ "uri": uri, "range": range }));
         Value::Array(list.collect())
@@ -243,7 +296,7 @@ impl Server {
     /// another; an error saying why, where there is nothing to rename.
     fn prepare_rename(&self, uri: &str, at: &Value) -> Result<Value, Value> {
         let Some((name, lines)) = self.source(uri) else { return Ok(Value::Null) };
-        match c4_ide::renamable(&self.workspace, &name, from_position(&lines, at)) {
+        match c4_ide::renamable(self.workspace(&name), &name, from_position(&lines, at)) {
             Ok(found) => Ok(range(&lines, found)),
             Err(why) => Err(failed(why)),
         }
@@ -252,7 +305,7 @@ impl Server {
     /// The edits, by file, that give what is named at `at` another name.
     fn rename(&self, uri: &str, at: &Value, new: &str) -> Result<Value, Value> {
         let Some((name, lines)) = self.source(uri) else { return Ok(Value::Null) };
-        let found = c4_ide::rename(&self.workspace, &name, from_position(&lines, at), new).map_err(failed)?;
+        let found = self.all_uses(&name, from_position(&lines, at), true, Some(new)).map_err(failed)?;
         let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         for (uri, range) in self.locations(&found) {
             changes.entry(uri).or_default().push(json!({ "range": range, "newText": new }));
@@ -269,7 +322,7 @@ impl Server {
         let lines: Vec<&str> = source.text.lines().collect();
         let mut data = Vec::new();
         let (mut last_line, mut last_start) = (0, 0);
-        for token in c4_ide::tokens(&self.workspace, &name, &source.text) {
+        for token in c4_ide::tokens(self.workspace(&name), &name, &source.text) {
             let text = lines.get(token.line as usize - 1).copied().unwrap_or_default();
             let units =
                 |chars: u32| -> u32 { text.chars().take(chars as usize).map(|c| c.len_utf16() as u32).sum() };
@@ -326,7 +379,7 @@ impl Server {
                 "children": s.children.iter().map(|c| symbol(c, lines)).collect::<Vec<_>>(),
             })
         }
-        let symbols = c4_ide::outline(&self.workspace.model, &name, &source.text);
+        let symbols = c4_ide::outline(&self.workspace(&name).model, &name, &source.text);
         Value::Array(symbols.iter().map(|s| symbol(s, &lines)).collect())
     }
 

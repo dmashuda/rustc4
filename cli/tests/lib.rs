@@ -307,3 +307,110 @@ fn skipped_links_are_reported_once_even_when_no_models_remain() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("2 elements"), "{out}");
 }
+
+#[test]
+fn a_selected_project_survives_bundling_with_its_imports_and_icons() {
+    let dir = scratch("project-bundle");
+    let path = dir.to_str().unwrap();
+    let bundle = dir.join("model.json");
+    let bundle = bundle.to_str().unwrap();
+    std::fs::create_dir_all(dir.join("shop/sub")).unwrap();
+    std::fs::create_dir_all(dir.join("lib/art")).unwrap();
+    std::fs::write(dir.join("lib/.likec4rc"), r#"{"name":"lib","imageAliases":{"@db-icons":"./art"}}"#)
+        .unwrap();
+    std::fs::write(dir.join("lib/art/db.svg"), "<svg/>").unwrap();
+    std::fs::write(
+        dir.join("lib/main.c4"),
+        "specification { element box }
+        model { db = box { icon @db-icons/db.svg } other = box } views { view library { include * } }",
+    )
+    .unwrap();
+    std::fs::write(dir.join("shop/.likec4.config.json"), r#"{"name":"shop"}"#).unwrap();
+    std::fs::write(
+        dir.join("shop/sub/main.c4"),
+        "import db from 'lib'
+        specification { element box } model { web = box web -> db } views { view store { include * } }",
+    )
+    .unwrap();
+    assert_eq!(
+        rustc4(&["check", path, "--project", "shop"]),
+        (0, "ok: 2 elements, 1 relationship, 1 view\n".into(), String::new())
+    );
+    assert_eq!(rustc4(&["check", path, "--project", "missing"]).0, 2);
+    assert_eq!(
+        rustc4(&["check", path]).1,
+        "lib: 2 elements, 0 relationships, 1 view\nshop: 2 elements, 1 relationship, 1 view\n"
+    );
+    assert_eq!(rustc4(&["bundle", path, "--project", "shop", "-o", bundle]).0, 0);
+    assert!(rustc4(&["views", bundle]).1.starts_with("store\t"));
+    assert!(rustc4(&["views", bundle, "--project", "lib"]).1.starts_with("library\t"));
+    let sources = read_sources(&[bundle.into()]).unwrap();
+    let ws = c4_model::load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(
+        ws.model.element("@lib.db").unwrap().style.icon.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+}
+
+#[test]
+fn multiple_projects_require_a_choice_before_publishing_or_querying() {
+    let dir = scratch("choose-project");
+    for name in ["shop", "payments"] {
+        let root = dir.join(name);
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join(".likec4rc"), format!(r#"{{"name":"{name}"}}"#)).unwrap();
+        std::fs::write(root.join("main.c4"),format!(
+            "specification {{ element box }} model {{ app = box }} views {{ view {name} {{ include * }} }}"
+        )).unwrap();
+    }
+    let shop = dir.join("shop");
+    let shop = shop.to_str().unwrap();
+    let pay = dir.join("payments");
+    let pay = pay.to_str().unwrap();
+    let out = dir.join("out");
+    let dest = out.to_str().unwrap();
+    let bundle = out.join("model.json");
+    assert_eq!(rustc4(&["check", shop, pay]).0, 0);
+    for args in [
+        vec!["views", shop, pay],
+        vec!["export", "json", shop, pay, "-o", dest],
+        vec!["build", shop, pay, "-o", dest, "--review"],
+        vec!["bundle", shop, pay, "-o", bundle.to_str().unwrap()],
+        vec!["accept", shop, pay],
+        vec!["query", shop, pay, "--", "overview"],
+        vec!["serve", shop, pay, "--port", "0"],
+        vec!["mcp", shop, pay],
+    ] {
+        let (code, stdout, stderr) = rustc4(&args);
+        assert_eq!(code, 2, "{args:?}");
+        assert!(stdout.is_empty());
+        assert_eq!(stderr, "rustc4: 2 projects (shop, payments): choose one with --project <name>\n");
+        assert!(!out.exists());
+        assert!(!dir.join("shop/rustc4-baseline.json").exists());
+    }
+    assert_eq!(rustc4(&["export", "json", shop, pay, "--project", "payments", "-o", dest]).0, 0);
+    assert!(out.join("payments.json").exists());
+    assert!(!out.join("shop.json").exists());
+    assert_eq!(rustc4(&["build", shop, pay, "--project", "payments", "-o", dest]).0, 0);
+    assert!(out.join("views/payments.svg").exists());
+    assert!(rustc4(&["views", bundle.to_str().unwrap()]).1.starts_with("payments\t"));
+}
+
+#[test]
+fn a_mixed_workspace_can_select_its_unconfigured_files() {
+    let root = scratch("default-project");
+    let path = root.to_str().unwrap();
+    let provider = root.join("a");
+    std::fs::create_dir(&provider).unwrap();
+    std::fs::write(provider.join(".likec4rc"), r#"{"name":"lib"}"#).unwrap();
+    let model = "specification { element box } model { a = box } views { view local { include * } }";
+    std::fs::write(root.join("main.c4"), model).unwrap();
+    // An empty project directory cannot hide the only model.
+    assert!(rustc4(&["views", path]).1.starts_with("local\t"));
+    std::fs::write(provider.join("lib.c4"), model.replace("local", "library")).unwrap();
+    let (code, _, err) = rustc4(&["views", path]);
+    assert_eq!(code, 2);
+    assert!(err.contains("default, lib"));
+    assert!(rustc4(&["views", path, "--project", "default"]).1.starts_with("local\t"));
+}

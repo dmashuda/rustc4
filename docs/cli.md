@@ -243,12 +243,36 @@ you. Use the command where there is no button, as
 
 ## Paths
 
-Every command reads the paths you give it as one model.
+Files without a [project configuration](language.md#projects-and-imports)
+share one model. Pass all the project directories needed for imports.
+For example, these commands check both projects and draw the shop.
+
+```bash
+rustc4 check shop payments
+rustc4 export svg shop payments --project shop -o out
+```
+
+`check` validates all supplied projects by default. Use `--project <name>`
+to check one. The language server selects the project of each document.
+
+For commands that work with one model, **choose a project with
+`--project <name>`** when the inputs contain several. Without a choice,
+the command lists the available names and exits with status 2 before
+writing files. Use `--project default` for files outside configured
+projects. For `query`, put the option before `--`.
+
+A bundle remembers the selected project. When you pass the bundle alone,
+you can omit `--project` or use it to override the saved choice.
+`check` still checks every project unless you specify one.
+
+**Bundles and sites include the source files and JSON configurations
+from all supplied projects**, including elements outside the selected
+views. Use `export` to share only the diagrams.
 
 | Input | What rustc4 reads |
 | --- | --- |
-| A `.c4` or `.likec4` file | That model file. Its parent directory is a model root, where icons and descriptions are looked for |
-| A directory | Model files in that directory and its subdirectories. The directory is also a model root |
+| A `.c4` or `.likec4` file | That model file and any project configuration beside it. Its parent directory is a model root, where icons and descriptions are looked for |
+| A directory | Model files and project configurations in that directory and its subdirectories. The directory is also a model root |
 | A [bundle](#bundle) | The sources, icons and descriptions inside the JSON file. Use source files or directories for `lsp` |
 
 A search of a directory skips hidden directories, `node_modules` and

@@ -52,27 +52,45 @@ fn listed(sources: &[Source]) -> serde_json::Value {
 /// The sources as one file: what the viewer loads, and what every command
 /// here reads back in place of the files it was made from.
 pub fn bundle(sources: &[Source]) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&serde_json::json!({ "sources": listed(sources) })).map_err(|e| e.to_string())
+    encode(sources, None)
 }
 
 /// A bundle that also has the design the sources are compared with, as
 /// `baseline`: what the viewer of a review loads.
 pub(crate) fn bundle_beside(sources: &[Source], baseline: &[Source]) -> Result<Vec<u8>, String> {
-    let model = serde_json::json!({ "sources": listed(sources), "baseline": listed(baseline) });
+    encode(sources, Some(baseline))
+}
+
+fn encode(sources: &[Source], baseline: Option<&[Source]>) -> Result<Vec<u8>, String> {
+    let mut model = serde_json::json!({ "sources": listed(sources) });
+    if let Some(baseline) = baseline {
+        model["baseline"] = listed(baseline);
+    }
+    // Record the choice explicitly. A list of sources alone does not say
+    // whether its order was intentional or just directory traversal order.
+    let projects = c4_model::Projects::new(sources);
+    if projects.ids().len() > 1 {
+        model["project"] = projects.name(projects.first()).into();
+    }
     serde_json::to_vec(&model).map_err(|e| e.to_string())
 }
 
 /// The sources in a bundle.
 pub fn unbundle(bytes: &[u8]) -> Result<Vec<Source>, String> {
+    unbundle_with_project(bytes).map(|(sources, _)| sources)
+}
+
+pub(crate) fn unbundle_with_project(bytes: &[u8]) -> Result<(Vec<Source>, Option<String>), String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|e| format!("not a bundle: {e}"))?;
     let sources = value["sources"].as_array().ok_or("not a bundle: it has no \"sources\"")?;
-    sources
+    let sources = sources
         .iter()
         .map(|s| match (s["name"].as_str(), s["text"].as_str()) {
             (Some(name), Some(text)) => Ok(Source { name: name.into(), text: text.into() }),
             _ => Err("not a bundle: a source needs a \"name\" and a \"text\"".to_string()),
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((sources, value["project"].as_str().map(String::from)))
 }
 
 /// One view as the site has it, if there is such a view.

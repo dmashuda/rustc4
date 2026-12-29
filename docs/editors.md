@@ -11,7 +11,7 @@ Before you start:
   An editor started from the dock or a launcher may not see your shell's
   `PATH`. If `rustc4` fails to start, give its full path in place of
   `rustc4` in the examples.
-- Open the folder of one model, not a folder that holds several.
+- Open the folder containing your model and any projects it imports.
   [Which files are read](#which-files-are-read) says why.
 - The editor does not draw the diagrams. To see them, run
   [`rustc4 serve`](#see-the-diagrams-while-you-edit) beside it.
@@ -271,9 +271,10 @@ from instead.
 
 The model is every `.c4` and `.likec4` file under the folder the editor has
 open (its *workspace folder* or *root*), with unsaved text in place of what
-is on disk, plus any open file outside it. Separate models under one folder
-are read as one, and the names they share clash. If the editor names no
-folder, only the open files are read.
+is on disk, plus any open file outside it. Files without a configuration share one
+model. [Configured projects](language.md#projects-and-imports) have
+separate names. Go to definition, references and rename follow imports
+across projects. If the editor names no folder, only open files are read.
 
 To read other folders instead, add them to the command as absolute paths,
 as in `rustc4 lsp /work/shop /work/billing`.

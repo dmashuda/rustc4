@@ -11,8 +11,8 @@ use super::{Builder, Scope, TreeKind, add_tags, article, extend_metadata, links,
 use crate::text::{Text, tidy_text};
 
 impl Builder<'_> {
-    /// Both trees, each from every file.
-    pub(super) fn trees(&mut self, files: &[ast::File]) {
+    /// The declarations another project can import.
+    pub(super) fn logical_elements(&mut self, files: &[ast::File]) {
         // Elements before relationships, so a relationship can name an element
         // written later, or in another file.
         for file in files {
@@ -23,6 +23,9 @@ impl Builder<'_> {
         for file in files {
             self.extend_elements(&file.model, Scope::ELEMENTS);
         }
+    }
+
+    pub(super) fn trees(&mut self, files: &[ast::File]) {
         for file in files {
             self.relations(&file.model, Scope::ELEMENTS);
         }
@@ -44,23 +47,6 @@ impl Builder<'_> {
             self.extend_relations(&file.deployment, Scope::DEPLOYMENT);
         }
         self.derive();
-    }
-
-    /// What a file imports has to be in the model already.
-    pub(super) fn imports(&mut self, files: &[ast::File]) {
-        for file in files {
-            for name in &file.imports {
-                if self.resolve(name, Scope::ELEMENTS).is_none() {
-                    self.error(
-                        name.span,
-                        format!(
-                            "There is no element '{}' to import: read the files that define it along with these.",
-                            name.text()
-                        ),
-                    );
-                }
-            }
-        }
     }
 
     /// The elements written in `items`, and those inside them; not what
