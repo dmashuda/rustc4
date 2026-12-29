@@ -91,3 +91,11 @@ fn final_newline_options_preserve_crlf() {
         assert_eq!(format_document(&source, "  ", options), "model {\r\n}\r\n");
     }
 }
+
+#[test]
+fn inequality_is_one_operator_and_a_final_hyphen_stays_in_the_name() {
+    let source = "model{api-->db}\nviews{view index{include * where kind!==service}}";
+    let formatted = "model { api- -> db }\nviews { view index { include * where kind !== service } }";
+    assert_eq!(format_document(source, "  ", TRIM), formatted);
+    assert_eq!(format_document(formatted, "  ", TRIM), formatted);
+}

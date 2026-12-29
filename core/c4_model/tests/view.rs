@@ -318,7 +318,10 @@ views {
     style a { padding sm }
     autoLayout BottomTop 90 30 }
   view w { include *
-    autoLayout TopBottom 0 }
+    autoLayout TopBottom 0 24 }
+  view x { include *; autoLayout LeftRight 90 0 }
+  view y { include *; autoLayout LeftRight 0 0 }
+  view z { autoLayout TopBottom 2001 }
 }"
         .into(),
     }]);
@@ -328,9 +331,16 @@ views {
         [
             "3:'huge' is not a size: use xsmall, small, medium, large or xlarge (or xs, sm, md, lg, xl).",
             "3:'yes' is not true or false: write 'multiple true'.",
-            "15:'0' is not a distance: use a number of pixels, like 120.",
+            "18:'2001' is not a distance: use a number of pixels, like 120.",
         ]
     );
+    let gaps = |id| {
+        let view = ws.model.compute_view(id).unwrap();
+        (view.rank_gap, view.node_gap)
+    };
+    assert_eq!(gaps("w"), (None, Some(24.0)));
+    assert_eq!(gaps("x"), (Some(90.0), None));
+    assert_eq!(gaps("y"), (None, None));
     let view = ws.model.compute_view("v").unwrap();
     assert_eq!(
         (view.direction, view.rank_gap, view.node_gap),
@@ -2162,4 +2172,66 @@ fn merged_lines_use_the_one_distinct_description_in_either_order() {
     assert_eq!(view.edges[1].description, "Reads rows");
     assert!(view.edges[2].description.is_empty());
     assert_eq!(ws.model.compute_view("custom").unwrap().edges[0].description, "Both");
+}
+
+#[test]
+fn inequality_with_two_equals_in_selectors_and_filters() {
+    let ws = load(&[Source {
+        name: "filter.c4".into(),
+        text: "specification { element box; element db }
+        model { api- = box; store = db; api-->store }
+        views {
+            view select { include element.kind !== db }
+            view filter { include * where kind !== box }
+            view edge { include api- -> store where target.kind !== box }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    assert_eq!(summary(&view("select")).0, ["api-"]);
+    assert_eq!(summary(&view("filter")).0, ["store"]);
+    assert_eq!(view("edge").edges[0].source, "api-");
+}
+
+#[test]
+fn only_views_with_bodies_produce_diagrams() {
+    let ws = load(&[Source {
+        name: "headers.c4".into(),
+        text: "specification { element box } model { a = box }
+        views {
+            view overview
+            view child extends base
+            view grandchild extends child { include * }
+            view of a
+            view detail of a
+            dynamic view flow
+            deployment view prod
+            view base { include * }
+            view a {}
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.views.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["base", "a"]);
+    assert_eq!(summary(&ws.model.compute_view("base").unwrap()).0, ["a"]);
+    assert!(ws.model.compute_view("a").unwrap().nodes.is_empty());
+
+    let ws = load(&[Source {
+        name: "fallback.c4".into(),
+        text: "specification { element box } model { a = box } views { view index }".into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(summary(&ws.model.compute_view("index").unwrap()).0, ["a"]);
+}
+
+#[test]
+fn bodyless_views_still_validate_their_references() {
+    let ws = load(&[Source {
+        name: "headers.c4".into(),
+        text: "views { view one of unknown; view two extends missing }".into(),
+    }]);
+    assert_eq!(ws.diagnostics.len(), 2);
+    assert!(ws.diagnostics[0].message.contains("no element 'unknown'"));
+    assert!(ws.diagnostics[1].message.contains("extends 'missing'"));
 }

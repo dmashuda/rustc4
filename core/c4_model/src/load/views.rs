@@ -1,6 +1,8 @@
 //! The views: each one written, what it extends, its rules and its steps,
 //! and the views nobody wrote.
 
+use std::collections::BTreeSet;
+
 use crate::ast::{self, GlobalKind, Ref, StepWord, ViewDef, ViewRule};
 use crate::lexer::Span;
 use crate::model::{Step, View};
@@ -105,11 +107,17 @@ impl Builder<'_> {
         // The views that extend another and say nothing of what they are
         // called: as in LikeC4, they are called what it is, in its folder.
         let mut untitled = Vec::new();
+        // A declaration without a body participates in name checks but
+        // has no diagram. Neither does a view that depends on its rules.
+        let mut omitted = BTreeSet::new();
         for file in files {
             let mut views = Vec::new();
             for def in &file.views {
                 let folder = &file.views_blocks[def.block].folder;
                 if let Some(at) = self.view(def, folder) {
+                    if !def.has_body {
+                        omitted.insert(self.model.views[at].id.clone());
+                    }
                     views.push((at, def));
                     if def.extends.is_some() && def.title.is_none() && folders(folder).is_empty() {
                         untitled.push(at);
@@ -118,7 +126,7 @@ impl Builder<'_> {
             }
             written.push(views);
         }
-        self.extends(&untitled);
+        self.extends(&untitled, &mut omitted);
         for (file, views) in files.iter().zip(&written) {
             // What each `views` block says of all its views.
             let shared: Vec<Vec<Rule>> = file
@@ -130,6 +138,7 @@ impl Builder<'_> {
                 self.view_rules(at, def, &shared[def.block]);
             }
         }
+        self.model.views.retain(|view| !omitted.contains(&view.id));
     }
 
     /// The views nobody wrote: a landscape if there is no view at all, and
@@ -165,6 +174,8 @@ impl Builder<'_> {
         };
         let id = match (&def.id, of) {
             (Some(id), _) => id.clone(),
+            // Only a diagram needs an inferred id.
+            (None, _) if !def.has_body => return None,
             // An unnamed view is named after what it shows.
             (None, Some(i)) => self.model.elements[i].fqn.replace('.', "_"),
             (None, None) => "index".to_string(),
@@ -585,10 +596,14 @@ impl Builder<'_> {
     /// (the rules are joined when the view is computed). Here: check the
     /// base exists, and take over what it is a view of, and for a view in
     /// `untitled` (by its place, in order) its folder and title.
-    fn extends(&mut self, untitled: &[usize]) {
+    fn extends(&mut self, untitled: &[usize], omitted: &mut BTreeSet<String>) {
         for _ in 0..self.model.views.len() {
             for i in 0..self.model.views.len() {
                 let Some((base, _)) = self.model.views[i].extends.clone() else { continue };
+                if omitted.contains(&base) {
+                    omitted.insert(self.model.views[i].id.clone());
+                    continue;
+                }
                 let Some(base) = self.model.view_def(&base) else { continue };
                 let (base_of, folder, title) = (base.of, base.folder.clone(), base.title.clone());
                 let view = &mut self.model.views[i];

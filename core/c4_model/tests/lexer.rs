@@ -125,3 +125,30 @@ fn escapes_are_those_likec4_reads() {
     assert_eq!(toks(r"'a\rb\0c\vd\fe\bf'")[0], Tok::Str("a\rb\0c\u{b}d\u{c}e\u{8}f".into()));
     assert_eq!(unescaped(r"A\rB"), "A\rB");
 }
+
+#[test]
+fn trailing_hyphens_leave_arrows_intact() {
+    let tokens = toks("api--v1-->db- api-[reads]->db");
+    assert_eq!(
+        tokens,
+        [
+            Tok::Ident("api--v1-".into()),
+            Tok::Arrow,
+            Tok::Ident("db-".into()),
+            Tok::Ident("api".into()),
+            Tok::ArrowOpen,
+            Tok::Ident("reads".into()),
+            Tok::ArrowClose,
+            Tok::Ident("db".into()),
+            Tok::Eof,
+        ]
+    );
+}
+
+#[test]
+fn root_links_stop_at_braces_and_leave_comments_alone() {
+    let (tokens, errors) = lex(0, "// /ignored\n/* /ignored */ link:/docs/api?v=1#items}");
+    assert!(errors.is_empty());
+    assert_eq!(tokens[2].tok, Tok::Raw("/docs/api?v=1#items".into()));
+    assert_eq!(tokens[3].tok, Tok::RBrace);
+}

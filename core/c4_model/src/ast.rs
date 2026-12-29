@@ -17,7 +17,7 @@ pub struct File {
     pub views_blocks: Vec<ViewsBlock>,
     /// What `global { }` blocks define, for views to ask for by name.
     pub globals: Vec<GlobalDef>,
-    /// `import { a, b } from 'project'`: each name, where it was written.
+    /// Each imported name, with or without braces, where it was written.
     pub imports: Vec<Ref>,
 }
 
@@ -277,8 +277,10 @@ pub struct ViewsBlock {
     pub styles: Vec<ViewRule>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ViewDef {
+    /// A declaration without a body is checked but has no diagram.
+    pub has_body: bool,
     pub id: Option<String>,
     pub of: Option<Ref>,
     pub extends: Option<(String, Span)>,
