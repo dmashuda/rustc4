@@ -37,7 +37,7 @@ impl C4Ui {
     /// on too. `None` when no view is showing.
     pub fn spot(&self, id: &str) -> Option<Spot> {
         let diagram = self.diagram.as_ref()?;
-        let model = &self.workspace.model;
+        let model = self.model();
         let view = model.view_def(&self.view)?;
         let tree = model.tree_of(&self.view);
         let gone = |delta: Option<Delta>| delta == Some(Delta::Removed);
@@ -103,7 +103,7 @@ impl C4Ui {
         let Some(place) = Place::parse(anchor) else { return self.screen() };
         self.show(&place.view);
         if self.view == place.view {
-            let tree = self.workspace.model.tree_of(&self.view);
+            let tree = self.model().tree_of(&self.view);
             let line = |id: &str| {
                 let there = |e: &c4_layout::Edge| e.id == id && still_there(&e.mark);
                 self.diagram.as_ref().is_some_and(|d| d.edges.iter().any(there))

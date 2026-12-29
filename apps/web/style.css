@@ -102,6 +102,17 @@ button {
   padding: 16px 16px 8px;
 }
 
+#proposals select {
+  width: calc(100% - 24px);
+  margin: 0 12px;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+}
+
 #views {
   flex: 1;
   overflow: auto;
@@ -893,6 +904,9 @@ button {
   .side h2,
   .status {
     display: none;
+  }
+  #proposals select {
+    margin-top: 8px;
   }
   #views {
     display: flex;

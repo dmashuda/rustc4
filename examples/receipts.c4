@@ -1,0 +1,24 @@
+specification {
+  element service
+}
+model {
+  shop = service 'Shop'
+  mail = service 'Email'
+  shop -> mail 'Sends receipt'
+}
+views {
+  view checkout {
+    title 'Checkout'
+    include *
+    autoLayout LeftRight
+  }
+}
+diff asyncReceipts 'Queue receipts' {
+  description 'Deliver receipts asynchronously.'
+  remove { shop -> mail 'Sends receipt' }
+  add {
+    queue = service 'Queue'
+    shop -> queue 'Publishes order'
+    queue -> mail 'Delivers order'
+  }
+}

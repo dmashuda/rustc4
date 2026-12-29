@@ -75,7 +75,7 @@ fn number(chars: &mut std::iter::Peekable<std::str::Chars>) -> String {
 impl C4Ui {
     /// What the list holds at the top: its folders, then the views in none.
     pub(crate) fn listed(&self) -> (Vec<Folder>, Vec<Item>) {
-        let views: Vec<&View> = self.workspace.model.views.iter().collect();
+        let views: Vec<&View> = self.model().views.iter().collect();
         self.level(&views, 0)
     }
 
@@ -120,7 +120,7 @@ impl C4Ui {
         self.opened_for_view.remove(id);
         if self.open.contains(id) {
             self.open.remove(id);
-        } else if self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).iter().any(|f| f == id)) {
+        } else if self.model().views.iter().any(|v| folder_ids(&v.folder).iter().any(|f| f == id)) {
             self.open.insert(id.to_string());
         }
     }
@@ -131,7 +131,7 @@ impl C4Ui {
     /// are gone are kept, as one may be for a moment while it is typed.
     fn forget_folders_left(&mut self, folder: &[String]) {
         for id in folder_ids(folder) {
-            if !self.workspace.model.views.iter().any(|v| folder_ids(&v.folder).contains(&id)) {
+            if !self.model().views.iter().any(|v| folder_ids(&v.folder).contains(&id)) {
                 self.open.remove(&id);
             }
         }
@@ -139,14 +139,14 @@ impl C4Ui {
 
     /// The view showing and the folders it is in; `None` for none.
     pub(crate) fn where_listed(&self) -> Option<(String, Vec<String>)> {
-        let view = self.workspace.model.view_def(&self.view)?;
+        let view = self.model().view_def(&self.view)?;
         Some((view.id.clone(), view.folder.clone()))
     }
 
     /// Opens the folders the view showing is in, so that it is seen in the
     /// list, noting those that were closed.
     fn open_folders_of_view(&mut self) {
-        let Some(view) = self.workspace.model.view_def(&self.view) else { return };
+        let Some(view) = self.model().view_def(&self.view) else { return };
         for id in folder_ids(&view.folder) {
             if self.open.insert(id.clone()) {
                 self.opened_for_view.insert(id);
@@ -167,7 +167,7 @@ impl C4Ui {
     /// and its folders now open. Typed a letter at a time, a title passes
     /// through folders it opens and closes, and leaves them as they were.
     pub(crate) fn follow_view_moved(&mut self, left: &[String]) {
-        let now: BTreeSet<String> = match self.workspace.model.view_def(&self.view) {
+        let now: BTreeSet<String> = match self.model().view_def(&self.view) {
             Some(view) => folder_ids(&view.folder).into_iter().collect(),
             None => BTreeSet::new(),
         };

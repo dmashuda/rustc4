@@ -74,6 +74,7 @@ type Screen = {
   links: Link[];
   view: string;
   viewsTitle: string;
+  proposals: Section | null;
   folders: Folder[];
   views: Item[];
   back: Item | null;
@@ -714,14 +715,15 @@ function goTo(line: number, col: number) {
 
 function drawDiagram(screen: Screen) {
   const svg = ui.svg(undefined);
-  if (svg !== shownSvg) {
+  const changed = svg !== shownSvg;
+  if (changed) {
     shownSvg = svg;
     // The SVG is made by Rust, which escapes every piece of model text in it.
     drawing.innerHTML = svg;
     const drawn = world.querySelector("svg");
     diagramSize = { w: drawn?.width.baseVal.value ?? 0, h: drawn?.height.baseVal.value ?? 0 };
   }
-  if (shownView !== screen.view) {
+  if (shownView !== screen.view || (changed && !userMoved)) {
     shownView = screen.view;
     userMoved = false;
     fit();
@@ -781,6 +783,17 @@ function draw(screen: Screen) {
   $("title").textContent = screen.title;
   $("description").textContent = screen.description;
   $("view-links").replaceChildren(...screen.links.map(drawLink));
+  const proposals = $("proposals");
+  proposals.hidden = !screen.proposals;
+  if (screen.proposals) {
+    const { title, rows } = screen.proposals;
+    const picker = el("select", { ariaLabel: title, title: rows.find((item) => item.selected)?.hint ?? "" });
+    for (const item of rows) {
+      picker.append(el("option", { value: item.id, textContent: item.text, title: item.hint, selected: item.selected }));
+    }
+    picker.addEventListener("change", () => tap(picker.value));
+    proposals.replaceChildren(el("h2", { textContent: title }), picker);
+  }
   $("views-title").textContent = screen.viewsTitle;
   $("views").replaceChildren(...screen.folders.map(drawFolder), ...screen.views.map(counted));
   $("status").textContent = screen.status;

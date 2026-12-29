@@ -5,6 +5,9 @@ use crate::ast::*;
 use crate::lexer::{Problem, Tok, Token, lex, unescaped};
 use crate::text::Text;
 
+mod diff;
+mod views;
+
 pub fn parse(file: usize, text: &str) -> (File, Vec<Problem>) {
     let (tokens, lex_errors) = lex(file, text);
     let mut p = Parser { tokens, at: 0, errors: lex_errors, out: File::default(), deploying: false };
@@ -220,8 +223,8 @@ impl Parser {
                         self.block(Self::global_item)
                     }
                     "import" => self.import(),
-                    // `diff`: a change to the model that is only planned.
-                    "likec4lib" | "diff" => {
+                    "diff" => self.diff(),
+                    "likec4lib" => {
                         self.next();
                         self.warn(
                             span,
@@ -669,10 +672,8 @@ impl Parser {
         self.model_item(&mut el.items)
     }
 
-    /// From the arrow on: `-> target 'title' 'description' 'technology'
-    /// #tags { ... }`.
-    fn relation(&mut self, source: Option<Ref>) -> Res<RelationDef> {
-        let span = source.as_ref().map(|s| s.span).unwrap_or(self.span());
+    /// The arrow, shared with relationship removals.
+    fn connector(&mut self) -> Res<(Option<String>, bool)> {
         let mut both = false;
         let kind = match self.next() {
             Tok::Arrow => None,
@@ -700,6 +701,12 @@ impl Parser {
                 return self.unexpected("'->'");
             }
         };
+        Ok((kind, both))
+    }
+
+    fn relation(&mut self, source: Option<Ref>) -> Res<RelationDef> {
+        let span = source.as_ref().map(|s| s.span).unwrap_or(self.span());
+        let (kind, both) = self.connector()?;
         let target = self.reference()?;
         let mut rel = RelationDef { source, target, kind, span, both, ..Default::default() };
         rel.words.description = self.words_in_order(&mut rel.words);
@@ -745,61 +752,6 @@ impl Parser {
     }
 
     // ----------------------------------------------------------- views --
-
-    fn views_item(&mut self) -> Res<()> {
-        let span = self.span();
-        if self.eat_word("style") {
-            let rule = self.style_rule()?;
-            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
-            return Ok(());
-        }
-        if self.eat_word("global") {
-            let rule = self.global_rule()?;
-            self.out.views_blocks.last_mut().expect("inside a views block").styles.push(rule);
-            return Ok(());
-        }
-        // Where this block's folder comes among the others.
-        if self.is_word("order") && matches!(self.peek_at(1), Tok::Num(_)) {
-            self.warn_here("'order' is not supported yet; views are listed in the order they are written.");
-            self.next();
-            self.next();
-            return Ok(());
-        }
-        let deployment = self.eat_word("deployment");
-        let dynamic = !deployment && self.eat_word("dynamic");
-        if !self.eat_word("view") {
-            return self.unexpected("'view'");
-        }
-        let mut view = ViewDef { span, block: self.out.views_blocks.len() - 1, ..ViewDef::default() };
-        if deployment {
-            view.kind = ViewKind::Deployment;
-            view.id = Some(self.ident("a name for this deployment view")?);
-        } else if dynamic {
-            view.kind = ViewKind::Dynamic { sequence: false };
-            view.id = Some(self.ident("a name for this dynamic view")?);
-        } else {
-            if matches!(self.peek(), Tok::Ident(w) if !matches!(w.as_str(), "of" | "extends" | "view")) {
-                view.id = Some(self.ident("a view name")?);
-            }
-            if self.eat_word("of") {
-                view.of = Some(self.reference()?);
-            } else if self.eat_word("extends") {
-                let at = self.span();
-                view.extends = Some((self.ident("the view to extend")?, at));
-            }
-        }
-        if *self.peek() == Tok::LBrace {
-            view.has_body = true;
-            self.block(|p| match view.kind {
-                ViewKind::Deployment => p.deployment_item(&mut view),
-                ViewKind::Dynamic { .. } => p.dynamic_item(&mut view),
-                ViewKind::Element => p.view_item(&mut view),
-            })?;
-        }
-        view.end = self.last_line();
-        self.out.views.push(view);
-        Ok(())
-    }
 
     fn view_item(&mut self, view: &mut ViewDef) -> Res<()> {
         if matches!(self.peek(), Tok::Hash(_)) {

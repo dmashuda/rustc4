@@ -147,7 +147,7 @@ impl Builder<'_> {
     /// A view as it is written, but for its rules (see `view_rules`): its
     /// place among the views, unless it cannot be one of them. `folder` is
     /// that of the `views` block it is in.
-    fn view(&mut self, def: &ViewDef, folder: &str, position: usize, path: &str) -> Option<usize> {
+    pub(super) fn view(&mut self, def: &ViewDef, folder: &str, position: usize, path: &str) -> Option<usize> {
         let of = match &def.of {
             Some(reference) => Some(self.find(reference, Scope::ELEMENTS)?),
             None => None,
@@ -241,7 +241,7 @@ impl Builder<'_> {
     /// The rules of the view at `at`, once every view is known and has
     /// what it extends: each name in them is looked for from the element
     /// the view is of, as it will be when the view is computed.
-    fn view_rules(&mut self, at: usize, def: &ViewDef, shared: &[Rule]) {
+    pub(super) fn view_rules(&mut self, at: usize, def: &ViewDef, shared: &[Rule]) {
         // What a `views` block says of all its views, and what `global`
         // blocks name, are about elements: LikeC4 has neither in a
         // deployment view.

@@ -18,6 +18,23 @@ pub struct File {
     /// What `global { }` blocks define, for views to ask for by name.
     pub globals: Vec<GlobalDef>,
     pub imports: Vec<Import>,
+    pub diffs: Vec<DiffDef>,
+}
+
+#[derive(Debug, Default)]
+pub struct DiffDef {
+    pub id: String,
+    pub span: Span,
+    pub words: Words,
+    pub add: Vec<ModelItem>,
+    pub remove: Vec<Removal>,
+    pub views: Vec<ViewDef>,
+}
+
+#[derive(Debug)]
+pub enum Removal {
+    Element(Ref),
+    Relation { source: Ref, target: Ref, kind: Option<String>, both: bool, title: String },
 }
 
 #[derive(Debug)]

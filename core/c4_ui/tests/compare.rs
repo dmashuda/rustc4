@@ -263,3 +263,56 @@ fn the_screen_crosses_as_json_with_what_differs() {
     assert_eq!(screen["accept"]["enabled"], true);
     assert_eq!(screen["views"][2]["detail"], "new");
 }
+
+const PROPOSALS: &str = "
+    diff plan 'Move to queue' {
+        remove { app -> api 'asks' }
+        add { queue = box; app -> queue; queue -> api }
+        views { dynamic view send { app -> queue 'Send' } }
+    }
+    diff retire { remove { old } }";
+
+#[test]
+fn a_proposal_can_be_previewed_without_a_review_and_survives_a_reload() {
+    let text = format!("{BEFORE}{PROPOSALS}");
+    let mut ui = C4Ui::new(sources(&text), true);
+    assert!(ui.screen().changes.is_none());
+    let screen = ui.tap("diff.plan");
+    let options = &screen.proposals.as_ref().unwrap().rows;
+    assert!(options[1].selected && options[1].text == "Move to queue");
+    assert_eq!(screen.changes.as_ref().unwrap().detail, "4");
+    assert!(marks(&screen).contains(&("app->api".into(), Some(Delta::Removed))));
+    assert!(marks(&screen).contains(&("queue".into(), Some(Delta::Added))));
+    let panel = ui.tap("changes").details.unwrap();
+    assert_eq!(rows(&panel, "Proposed changes").len(), 4);
+    let clean = ui.tap("marks");
+    assert!(marks(&clean).iter().all(|(id, m)| id != "app->api" && m.is_none()));
+    ui.tap("marks");
+    let added = ui.tap("view.send");
+    assert_eq!(added.view, "send");
+    assert_eq!(marks(&added).len(), 3);
+    assert!(marks(&added).iter().all(|(_, m)| *m == Some(Delta::Added)));
+    assert_eq!(ui.set_source(0, &format!("{text}\n")).view, "send");
+    let other = ui.tap("diff.retire");
+    assert_eq!(other.view, "index");
+    assert!(marks(&other).contains(&("old".into(), Some(Delta::Removed))));
+    assert!(!ui.view_ids().contains(&"send".to_string()));
+    let base = ui.set_source(0, BEFORE);
+    assert!(base.changes.is_none() && base.proposals.is_none());
+    assert!(marks(&base).iter().all(|(_, m)| m.is_none()));
+}
+
+#[test]
+fn preview_never_accepts_a_proposal_or_overwrites_a_live_baseline() {
+    let mut ui = C4Ui::new(sources(&format!("{BEFORE}{PROPOSALS}")), false);
+    ui.set_review("");
+    ui.set_baseline(sources(BEFORE));
+    let preview = ui.tap("diff.plan");
+    assert!(preview.accept.is_none());
+    ui.tap("accept");
+    assert!(ui.take_changes().is_empty());
+    assert_eq!(marks(&ui.set_baseline(sources(NOW))), marks(&preview));
+    let current = ui.tap("base");
+    assert!(current.accept.unwrap().enabled);
+    assert_eq!(current.changes.unwrap().detail, "5");
+}

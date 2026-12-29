@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::model::Model;
+use crate::model::{Diff, Model};
 use crate::view::{ComputedView, ViewEdge, ViewNode};
 
 /// How something differs from what it was.
@@ -113,6 +113,8 @@ fn boxes(before: &ComputedView, now: &ComputedView, view: &mut ComputedView) -> 
             (was.description == node.description, "description"),
             (was.notes == node.notes, "notes"),
             (was.tags == node.tags, "tags"),
+            (was.links == node.links, "links"),
+            (was.metadata == node.metadata, "metadata"),
             (was.style == node.style, "look"),
             (inside(before, was) == inside(now, node), "what it is inside"),
         ]);
@@ -222,6 +224,20 @@ pub fn compare(before: &ComputedView, now: &ComputedView) -> Comparison {
     let (edges, gone_steps) =
         if now.kind.is_dynamic() { steps(before, now) } else { (lines(before, now, &mut view), Vec::new()) };
     Comparison { view, nodes, edges, gone_steps }
+}
+
+impl Diff {
+    /// Unlike an ordinary baseline comparison, a proposal may define a
+    /// view of its own. All of its participants and steps are additions.
+    pub fn compare_view(&self, base: &Model, id: &str) -> Option<Comparison> {
+        let now = self.model.compute_view(id)?;
+        let before = base.compute_view(id).unwrap_or_else(|| ComputedView {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            ..now.clone()
+        });
+        Some(compare(&before, &now))
+    }
 }
 
 impl Model {
