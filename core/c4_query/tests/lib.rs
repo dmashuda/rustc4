@@ -229,3 +229,19 @@ fn view_reports_a_relationship_override_and_separates_notes_from_descriptions() 
     assert!(view(&ws.model, "index").unwrap().ends_with("calls (description: Local)"));
     assert!(view(&ws.model, "flow").unwrap().ends_with("calls (description: Details) (notes: Explain)"));
 }
+
+#[test]
+fn view_lists_notes_and_the_parts_behind_an_instance_relationship() {
+    let source = "specification { element box deploymentNode vm }
+        model { a = box { sub = box } b = box }
+        deployment { vm prod { x = instanceOf a y = instanceOf b x.sub -> y 'calls' } }
+        views { deployment view live {
+            include prod.x with { notes 'Box' }
+            include prod.x -> prod.y with { description 'Details' notes 'Line' }
+        } }";
+    let ws = load(&[Source { name: "m.c4".into(), text: source.into() }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let output = view(&ws.model, "live").unwrap();
+    assert!(output.contains("prod.x (a, box) (notes: Box)"));
+    assert!(output.ends_with("calls (prod.x.sub -> prod.y) (description: Details) (notes: Line)"));
+}

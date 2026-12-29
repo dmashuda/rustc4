@@ -574,17 +574,19 @@ pub fn view(model: &Model, id: &str) -> Result<String, String> {
     out.push_str(&format!("\n\n{}:\n{}", plural(named, one, many), listed(lines)));
     // A deployment view's lines are between nodes and instances.
     let tree = model.tree_of(&view.id);
-    let lines: Vec<String> = view
-        .edges
-        .iter()
-        .flat_map(|edge| edge.directions())
-        .enumerate()
-        .map(
-            |(at, edge)| {
-                if edge.step.is_empty() { relation_line(tree, edge) } else { step_line(&view, at, edge) }
-            },
-        )
-        .collect();
+    let lines: Vec<String> =
+        view.edges
+            .iter()
+            .flat_map(|edge| edge.directions())
+            .enumerate()
+            .map(|(at, edge)| {
+                if edge.step.is_empty() {
+                    relation_line(model, tree, edge)
+                } else {
+                    step_line(&view, at, edge)
+                }
+            })
+            .collect();
     if !lines.is_empty() {
         out.push_str(&format!(
             "\n\n{}:\n{}",
@@ -616,6 +618,9 @@ fn box_line(model: &Model, view: &c4_model::ComputedView, node: &c4_model::ViewN
     if !node.technology.is_empty() {
         line.push_str(&format!(" [{}]", node.technology));
     }
+    if !node.notes.is_empty() {
+        line.push_str(&format!(" (notes: {})", node.notes.replace('\n', " ")));
+    }
     // A deployment view's boxes are nodes and instances, not elements.
     if let Some(of) = model.tree_of(&view.id).element(&node.id).and_then(|el| el.instance_of) {
         line.push_str(&format!(" (instance of {})", model.elements[of].fqn));
@@ -637,9 +642,6 @@ fn step_line(view: &c4_model::ComputedView, at: usize, edge: &c4_model::ViewEdge
         line.push_str(&format!(" [{}]", edge.technology));
     }
     describe_line(&mut line, edge);
-    if !edge.notes.is_empty() {
-        line.push_str(&format!(" (notes: {})", edge.notes.replace('\n', " ")));
-    }
     if !edge.metadata.is_empty() {
         line.push_str(&format!(" (metadata: {})", pairs(&edge.metadata)));
     }
@@ -671,14 +673,31 @@ fn describe_line(line: &mut String, edge: &c4_model::ViewEdge) {
     if !edge.description.is_empty() {
         line.push_str(&format!(" (description: {})", edge.description.replace('\n', " ")));
     }
+    if !edge.notes.is_empty() {
+        line.push_str(&format!(" (notes: {})", edge.notes.replace('\n', " ")));
+    }
 }
 
 /// A line of any other view. It may stand for several relationships: it
 /// says each.
-fn relation_line(tree: &c4_model::Tree, edge: &c4_model::ViewEdge) -> String {
+fn relation_line(model: &Model, tree: &c4_model::Tree, edge: &c4_model::ViewEdge) -> String {
     let mut line = format!("- {} -> {}", edge.source, edge.target);
-    let said: Vec<String> =
-        edge.relations.iter().map(|&r| says(&tree.relations[r])).filter(|s| !s.is_empty()).collect();
+    let said: Vec<String> = edge
+        .relations
+        .iter()
+        .map(|&r| {
+            let rel = &tree.relations[r];
+            let mut text = says(rel);
+            if let Some((a, b)) = model.deployed_ends(rel) {
+                if !text.is_empty() {
+                    text.push(' ');
+                }
+                text.push_str(&format!("({a} -> {b})"));
+            }
+            text
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
     let mut unique = said.clone();
     unique.dedup();
     if !unique.is_empty() {

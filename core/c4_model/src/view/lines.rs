@@ -16,7 +16,7 @@ fn occurrences(relations: &[Relation]) -> Vec<usize> {
     relations
         .iter()
         .map(|rel| {
-            let key = (rel.source, rel.target, &rel.kind, &rel.title);
+            let key = (rel.source, rel.source_element, rel.target, rel.target_element, &rel.kind, &rel.title);
             let count = counts.entry(key).or_insert(0);
             *count += 1;
             *count
@@ -117,7 +117,9 @@ impl Computing<'_> {
         if let Some(kind) = &rel.kind {
             write!(id, ":{kind}").unwrap();
         }
-        if ends != (rel.source, rel.target) {
+        if let Some((a, b)) = self.whole.deployed_ends(rel) {
+            write!(id, "@{a}:{b}").unwrap();
+        } else if ends != (rel.source, rel.target) {
             let elements = &self.model.elements;
             write!(id, "@{}:{}", elements[rel.source].fqn, elements[rel.target].fqn).unwrap();
         }
@@ -178,6 +180,7 @@ impl Computing<'_> {
                 if let Some(&i) = forward.get(&(b, a))
                     && links[i].label == edge.label
                     && links[i].description == edge.description
+                    && links[i].notes == edge.notes
                 {
                     let other = &mut links[i];
                     let forward = other.clone();
@@ -185,6 +188,7 @@ impl Computing<'_> {
                         other.style.tail = other.style.head;
                     }
                     other.relations.extend(&edge.relations);
+                    other.deployed_ends.extend(edge.deployed_ends.iter().cloned());
                     other.reciprocal = Some(Box::new([forward, edge]));
                     other.relations.sort_unstable();
                     continue;
@@ -205,6 +209,7 @@ impl Computing<'_> {
     fn draw(&self, edge: &mut ViewEdge) {
         let tree = self.model;
         let rels: Vec<_> = edge.relations.iter().map(|&r| &tree.relations[r]).collect();
+        edge.deployed_ends = rels.iter().filter_map(|rel| self.whole.deployed_ends(rel)).collect();
         // Drawn like the relationship written between exactly these two,
         // if there is one; otherwise like the first.
         let (source, target) = (tree.index_of(&edge.source), tree.index_of(&edge.target));
@@ -248,6 +253,9 @@ impl Computing<'_> {
             said(&with.technology, &mut edge.technology);
             if let Some(description) = &with.description {
                 edge.description.clone_from(description);
+            }
+            if let Some(notes) = &with.notes {
+                edge.notes.clone_from(notes);
             }
             said(&with.notation, &mut edge.notation);
             if let Some(to) = with.navigate_to.as_ref().filter(|id| self.goes(id)) {

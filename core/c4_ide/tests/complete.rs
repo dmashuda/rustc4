@@ -211,3 +211,15 @@ fn rank_targets_suggest_elements_and_selector_values() {
     assert_eq!(rank("element.kind = "), ["service", "system"]);
     assert_eq!(rank("element.tag = #"), ["old"]);
 }
+
+#[test]
+fn view_notes_and_nested_deployment_targets_are_suggested() {
+    assert!(labels(&with("  view index", "  view v { include shop with { | } }")).contains(&"notes".into()));
+    let source = "specification { element box deploymentNode vm }
+        model { app = box { api = box { read = box } } }
+        deployment { vm prod { x = instanceOf app
+            x.api.|
+        } }";
+    assert_eq!(labels(source), ["read"]);
+    assert_eq!(labels(&source.replace("x.api.|", "prod.x.|")), ["api"]);
+}

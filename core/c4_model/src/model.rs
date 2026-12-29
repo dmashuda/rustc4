@@ -102,6 +102,9 @@ impl std::fmt::Display for Origin {
 pub struct Relation {
     pub source: usize,
     pub target: usize,
+    /// Logical element indices when an endpoint names part of a deployed instance.
+    pub source_element: Option<usize>,
+    pub target_element: Option<usize>,
     pub kind: Option<String>,
     pub title: String,
     pub description: Text,
@@ -363,6 +366,50 @@ impl Workspace {
 }
 
 impl Model {
+    /// The logical element at an instance or a path inside it, for completion.
+    pub fn deployed_element(&self, path: &str) -> Option<usize> {
+        if let Some(instance) = self.deployment.find(path) {
+            return self.deployment.elements[instance].instance_of;
+        }
+        let parts: Vec<_> = path.split('.').map(str::to_string).collect();
+        self.deployed_part(&parts, None).map(|(_, element, _)| element)
+    }
+
+    /// Split a deployment reference at its instance. The rest of the path
+    /// is resolved strictly inside the element, including skipped levels.
+    pub(crate) fn deployed_part(
+        &self,
+        parts: &[String],
+        scope: Option<usize>,
+    ) -> Option<(usize, usize, usize)> {
+        for cut in (1..parts.len()).rev() {
+            let Some(instance) = self.deployment.resolve(&parts[..cut], scope) else {
+                continue;
+            };
+            let base = self.deployment.elements[instance].instance_of?;
+            let element = self.logical.descend(base, &parts[cut..])?;
+            return Some((instance, element, cut));
+        }
+        None
+    }
+
+    /// The full paths behind a deployment line that names an internal
+    /// element. Expand any skipped ancestors relative to the instance.
+    pub fn deployed_ends(&self, rel: &Relation) -> Option<(String, String)> {
+        if rel.source_element.is_none() && rel.target_element.is_none() {
+            return None;
+        }
+        let path = |i: usize, part: Option<usize>| {
+            let node = &self.deployment.elements[i];
+            let mut name = node.fqn.clone();
+            if let (Some(base), Some(child)) = (node.instance_of, part) {
+                name.push_str(&self.elements[child].fqn[self.elements[base].fqn.len()..]);
+            }
+            name
+        };
+        Some((path(rel.source, rel.source_element), path(rel.target, rel.target_element)))
+    }
+
     /// The names `global { }` blocks give: of styles, or of predicates.
     pub fn global_names(&self, kind: GlobalKind) -> impl Iterator<Item = &str> {
         self.globals.keys().filter(move |(k, _)| *k == kind).map(|(_, name)| name.as_str())

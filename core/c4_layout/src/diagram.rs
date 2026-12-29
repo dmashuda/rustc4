@@ -120,6 +120,10 @@ pub struct Icon {
     pub height: f64,
 }
 
+fn note_text<S: serde::Serializer>(notes: &c4_model::Text, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(notes.as_str())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Node {
@@ -129,6 +133,9 @@ pub struct Node {
     pub kind: String,
     /// The whole title, for accessibility: `labels` has it as drawn.
     pub title: String,
+    /// Preserve Markdown for selection, export the original text.
+    #[serde(serialize_with = "note_text", skip_serializing_if = "c4_model::Text::is_empty")]
+    pub notes: c4_model::Text,
     #[serde(serialize_with = "shape_name")]
     pub shape: Shape,
     /// Drawn as a titled border around other nodes, not as a shape.
@@ -185,12 +192,21 @@ pub struct Marker {
     pub closed: bool,
 }
 
+/// The exact endpoints behind a line that names a part of an instance.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DeployedEnds {
+    pub source: String,
+    pub target: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Edge {
     pub id: String,
     pub source: String,
     pub target: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deployed_ends: Vec<DeployedEnds>,
     /// A start point, then three points for each cubic Bézier segment.
     pub path: Vec<Point>,
     pub color: String,
@@ -202,7 +218,7 @@ pub struct Edge {
     pub labels: Vec<Label>,
     /// The whole label, for accessibility.
     pub title: String,
-    /// The description shown on selection, and any separate step notes.
+    /// The description shown on selection, and any separate line or step notes.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(skip_serializing_if = "String::is_empty")]

@@ -17,8 +17,8 @@ use std::collections::BTreeMap;
 use c4_model::{Comparison, ComputedView, ViewEdge};
 
 pub use diagram::{
-    Anchor, Delta, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle, Mark, Marker,
-    Node, Outline, Point, Shape, TextRole,
+    Anchor, Delta, DeployedEnds, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle,
+    Mark, Marker, Node, Outline, Point, Shape, TextRole,
 };
 pub use text::FONT_FAMILY;
 

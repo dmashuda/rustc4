@@ -1223,7 +1223,6 @@ views {
             "8:There is already a deployment node 'one.a'. Give this instance a name of its own: a2 = instanceOf a.",
             "9:There is no element 'missing'.",
             "10:A deployed instance has nothing inside it: what is inside the element comes with it. Deploy a part on its own with its own 'instanceOf'.",
-            "13:Naming something inside a deployed instance ('part') is not supported yet; the instance 'one.a' as a whole is meant.",
             "14:There is no deployment node 'nowhere'.",
             "15:There is no deployment node 'three' to extend.",
             "20:LikeC4 has no global styles or predicates in a deployment view: this one is ignored. Write its rules in the view.",
@@ -1232,7 +1231,7 @@ views {
     );
     let warnings: Vec<u32> =
         ws.diagnostics.iter().filter(|d| d.severity == Severity::Warning).map(|d| d.line).collect();
-    assert_eq!(warnings, [13, 20]);
+    assert_eq!(warnings, [20]);
     // What could be understood is there, and drawn.
     let tree = &ws.model.deployment;
     assert_eq!(tree.elements.len(), 6);
@@ -2561,4 +2560,128 @@ fn not_consumes_the_remaining_filter_until_a_closing_parenthesis() {
     for id in ["limited", "comparison"] {
         assert_eq!(shows(&ws, id), "b", "{id}");
     }
+}
+
+#[test]
+fn view_notes_keep_markdown_and_follow_view_inheritance() {
+    let ws = load(&[Source {
+        name: "notes.c4".into(),
+        text: "specification { element box }
+        model { a = box b = box a -> b 'calls' }
+        views {
+            view base {
+                include a with { notes: '''**Box**''' }
+                include a -> b with { notes '''*Line*''' description 'Details' }
+            }
+            view child extends base {
+                include a with { color red }
+                include a -> b with { notes 'Only here' }
+            }
+            view cleared extends base {
+                include a with { notes '' }
+                include a -> b with { notes '' }
+            }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let base = ws.model.compute_view("base").unwrap();
+    assert_eq!(base.nodes[0].notes, "**Box**");
+    assert!(base.nodes[0].notes.is_markdown());
+    assert!(base.nodes[1].notes.is_empty());
+    assert_eq!(base.edges[0].notes, "*Line*");
+    assert!(base.edges[0].notes.is_markdown());
+    let child = ws.model.compute_view("child").unwrap();
+    assert_eq!(child.nodes[0].notes, base.nodes[0].notes);
+    assert_eq!(child.edges[0].notes, "Only here");
+    assert!(!child.edges[0].notes.is_markdown());
+    assert_eq!(child.edges[0].description, "Details");
+    for id in ["index", "cleared"] {
+        let view = ws.model.compute_view(id).unwrap();
+        assert!(view.nodes.iter().all(|n| n.notes.is_empty()));
+        assert!(view.edges[0].notes.is_empty());
+    }
+}
+
+#[test]
+fn deployed_components_keep_identity_while_selectors_use_the_drawn_instances() {
+    let text = "specification { element box deploymentNode vm tag marked }
+        model { app = box { api = box { read = box } jobs = box } db = box { data = box } }
+        deployment {
+            vm prod { x = instanceOf app y = instanceOf db
+                x.read -> y.data 'reads'
+                x.jobs -> y 'writes'
+                extend x.api.read -> y.data { #marked }
+            }
+        }
+        views {
+            deployment view details {
+                include prod.x.api.read -> prod.y.data with { notes 'Read and write' }
+                style prod.x.api { color red }
+            }
+            deployment view hidden { include prod.** exclude prod.x.jobs -> prod.y }
+        }";
+    let load_model = |s: &str| load(&[Source { name: "deployment.c4".into(), text: s.into() }]);
+    let ws = load_model(text);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let links = &ws.model.deployment.relations;
+    assert_eq!(links.len(), 2);
+    assert_eq!(links[0].source_element, ws.model.find("app.api.read"));
+    assert_eq!(links[0].target_element, ws.model.find("db.data"));
+    assert_eq!(links[0].tags, ["marked"]);
+    assert!(links[1].tags.is_empty());
+    assert_eq!(links[1].target_element, None);
+    let view = ws.model.compute_view("details").unwrap();
+    assert_eq!(view.nodes.len(), 2);
+    assert_eq!(view.nodes[0].style.color, "red");
+    assert_eq!(view.edges.len(), 1);
+    let line = &view.edges[0];
+    assert_eq!(line.id, "prod.x->prod.y");
+    assert_eq!(line.notes, "Read and write");
+    assert_eq!(
+        line.deployed_ends,
+        [("prod.x.api.read".into(), "prod.y.data".into()), ("prod.x.jobs".into(), "prod.y".into()),]
+    );
+    assert!(ws.model.compute_view("hidden").unwrap().edges.is_empty());
+    assert!(load_model(&text.replace("x.jobs -> y 'writes'", "x.typo -> y 'writes'")).has_errors());
+    assert!(load_model(&text.replace("include prod.**", "include prod.x.jobs")).has_errors());
+}
+
+#[test]
+fn deployment_arrows_with_distinct_notes_stay_separate() {
+    let ws = load(&[Source {
+        name: "both.c4".into(),
+        text: "specification { deploymentNode vm } deployment { vm a vm b a -> b b -> a }
+        views { deployment view both {
+            include a -> b with { notes 'Forward' }
+            include b -> a with { notes 'Reverse' }
+        } }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let both = ws.model.compute_view("both").unwrap();
+    assert_eq!(both.edges.iter().map(|e| e.notes.as_str()).collect::<Vec<_>>(), ["Forward", "Reverse"]);
+}
+
+#[test]
+fn separate_lines_from_deployed_parts_keep_their_ids_when_reordered() {
+    let ids = |calls: &str| {
+        let text = format!(
+            "specification {{ element box deploymentNode vm }}
+            model {{ a = box {{ read = box write = box }} b = box }}
+            deployment {{ vm prod {{ x = instanceOf a y = instanceOf b {calls} }} }}
+            views {{ deployment view live {{ include prod.x -> prod.y with {{ multiple true }} }} }}"
+        );
+        let ws = load(&[Source { name: "parts.c4".into(), text }]);
+        assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+        let v = ws.model.compute_view("live").unwrap();
+        v.edges
+            .into_iter()
+            .map(|e| (e.deployed_ends[0].0.clone(), e.id))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let a = ids("x.read -> y 'call' x.write -> y 'call'");
+    assert_eq!(a.len(), 2);
+    assert_ne!(a["prod.x.read"], a["prod.x.write"]);
+    assert_eq!(a, ids("x.write -> y 'call' x.read -> y 'call'"));
 }

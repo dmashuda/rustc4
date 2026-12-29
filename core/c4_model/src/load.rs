@@ -224,37 +224,37 @@ impl Builder<'_> {
         self.report(span, Severity::Error, message);
     }
 
+    /// A deployment relationship may name a logical element inside an
+    /// instance. Record both parts for editor navigation and return the
+    /// split point so selectors can match the instance that is drawn.
+    fn deployed_part(&mut self, reference: &Ref, scope: Scope) -> Option<(usize, usize, usize)> {
+        if scope.tree != TreeKind::Deployment {
+            return None;
+        }
+        let (instance, element, cut) = self.model.deployed_part(&reference.parts, scope.inside)?;
+        let mut head = reference.clone();
+        let tail = Ref {
+            span: reference.spans[cut],
+            parts: head.parts.split_off(cut),
+            spans: head.spans.split_off(cut),
+        };
+        self.refer(TreeKind::Deployment, &head, instance);
+        self.refer(TreeKind::Logical, &tail, element);
+        Some((instance, element, cut))
+    }
+
+    /// Relationship endpoints keep the deployment node for layout and
+    /// the precise logical element for links, queries and extensions.
+    fn relation_end(&mut self, reference: &Ref, scope: Scope) -> Option<(usize, Option<usize>)> {
+        if let Some((instance, part, _)) = self.deployed_part(reference, scope) {
+            return Some((instance, Some(part)));
+        }
+        self.find(reference, scope).map(|i| (i, None))
+    }
+
     /// What a name means where it is written; if nothing, that is said.
     fn find(&mut self, reference: &Ref, scope: Scope) -> Option<usize> {
-        let mut found = self.resolve(reference, scope);
-        // Something inside a deployed instance: `vm.db.log`, where `db`
-        // is an instance of an element with a `log` in it.
-        if found.is_none() && scope.tree == TreeKind::Deployment {
-            for cut in (1..reference.parts.len()).rev() {
-                let Some(i) = self.model.deployment.resolve(&reference.parts[..cut], scope.inside) else {
-                    continue;
-                };
-                let inside = self.model.deployment.elements[i]
-                    .instance_of
-                    .and_then(|of| self.model.logical.descend(of, &reference.parts[cut..]));
-                if inside.is_some() {
-                    let head = Ref {
-                        parts: reference.parts[..cut].to_vec(),
-                        span: reference.span,
-                        spans: reference.spans[..cut].to_vec(),
-                    };
-                    self.refer(TreeKind::Deployment, &head, i);
-                    self.warn(reference.spans[cut], format!(
-                            "Naming something inside a deployed instance ('{}') is not supported yet; the instance '{}' as a whole is meant.",
-                            reference.parts[cut..].join("."),
-                            self.model.deployment.elements[i].fqn
-                        ),
-                    );
-                    found = Some(i);
-                    break;
-                }
-            }
-        }
+        let found = self.resolve(reference, scope);
         if found.is_none() {
             let name = reference.text();
             let last = reference.parts.last().expect("a reference has a part");

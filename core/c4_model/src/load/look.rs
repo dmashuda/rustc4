@@ -1,12 +1,12 @@
 //! What a `style { }` says, read into a patch where it is written, and
 //! what is wrong with it said there.
 
-use crate::ast::StyleProps;
+use crate::ast::{StyleProps, WithProps};
 use crate::lexer::Span;
 use crate::style::{
     Arrow, ElementPatch, IconPosition, Line, RelationPatch, Shape, Size, THEME_COLORS, one_of, parse_hex,
 };
-use crate::text::{Text, tidy_text};
+use crate::text::tidy_text;
 use crate::view::{ElementWith, RelationWith};
 
 use super::{Builder, tidy};
@@ -38,10 +38,6 @@ pub(super) fn parse_color(value: &str) -> Option<(String, bool)> {
     };
     Some((format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2]), solid))
 }
-
-/// Said where a view gives a box or a line `notes`.
-const NOTES: &str =
-    "Notes on a box or a line in a view are not supported yet; they are not shown. A step's notes are.";
 
 impl Builder<'_> {
     pub(super) fn color(&mut self, value: &str, span: Span) -> Option<String> {
@@ -203,18 +199,21 @@ impl Builder<'_> {
 
     /// What `include a with { }` says of the boxes it names, in one view:
     /// their words as written, and looks as a `style { }` has them.
-    pub(super) fn element_with(&mut self, props: &StyleProps) -> Option<ElementWith> {
-        if props.0.is_empty() {
+    pub(super) fn element_with(&mut self, overrides: &WithProps) -> Option<ElementWith> {
+        let props = &overrides.style;
+        if props.0.is_empty() && overrides.notes.is_none() {
             return None;
         }
-        let mut with = ElementWith::default();
+        let mut with = ElementWith {
+            notes: overrides.notes.as_ref().map(|text| tidy_text(Some(text))),
+            ..ElementWith::default()
+        };
         for (key, value, span) in &props.0 {
             match key.as_str() {
                 "title" => with.title = Some(value.clone()),
                 "description" | "summary" => with.description = Some(value.clone()),
                 "technology" => with.technology = Some(value.clone()),
                 "notation" => with.notation = Some(value.clone()),
-                "notes" => self.warn(*span, NOTES.into()),
                 // Whether there is such a view is seen when it is drawn.
                 "navigateTo" => with.navigate_to = Some(value.clone()),
                 _ => self.element_prop(&mut with.look, key, value, *span),
@@ -224,16 +223,14 @@ impl Builder<'_> {
     }
 
     /// What `include a -> b with { }` says of the lines it draws.
-    pub(super) fn relation_with(
-        &mut self,
-        props: &StyleProps,
-        description: Option<&Text>,
-    ) -> Option<RelationWith> {
-        if props.0.is_empty() && description.is_none() {
+    pub(super) fn relation_with(&mut self, overrides: &WithProps) -> Option<RelationWith> {
+        let props = &overrides.style;
+        if props.0.is_empty() && overrides.description.is_none() && overrides.notes.is_none() {
             return None;
         }
         let mut with = RelationWith {
-            description: description.map(|text| tidy_text(Some(text))),
+            description: overrides.description.as_ref().map(|text| tidy_text(Some(text))),
+            notes: overrides.notes.as_ref().map(|text| tidy_text(Some(text))),
             ..RelationWith::default()
         };
         for (key, value, span) in &props.0 {
@@ -241,7 +238,6 @@ impl Builder<'_> {
                 "title" => with.title = Some(value.trim().to_string()),
                 "technology" => with.technology = Some(value.trim().to_string()),
                 "notation" => with.notation = Some(value.trim().to_string()),
-                "notes" => self.warn(*span, NOTES.into()),
                 _ => self.relation_prop(&mut with.look, key, value, *span),
             }
         }

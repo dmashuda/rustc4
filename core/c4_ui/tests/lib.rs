@@ -606,3 +606,25 @@ fn selecting_a_parallel_line_shows_only_its_own_relationship() {
         assert_eq!(details.links[0].url, url);
     }
 }
+
+#[test]
+fn selecting_a_box_or_line_shows_its_view_notes_and_exact_deployment_ends() {
+    let source = "specification { element box deploymentNode vm }
+        model { a = box { sub = box } b = box }
+        deployment { vm prod { x = instanceOf a y = instanceOf b x.sub -> y 'calls' } }
+        views { deployment view live {
+            include prod.x with { notes '''**Box**''' }
+            include prod.x -> prod.y with { description 'Details' notes 'Line' }
+        } }";
+    let mut ui = C4Ui::new(vec![Source { name: "m.c4".into(), text: source.into() }], false);
+    ui.tap("view.live");
+    let details = ui.tap("node.prod.x").details.unwrap();
+    assert!(matches!(&details.description[0], Block::Heading { .. }));
+    let Block::Paragraph { spans } = &details.description[1] else { panic!() };
+    assert_eq!(spans, &[Span::Strong { spans: vec![Span::Text { text: "Box".into() }] }]);
+    let details = ui.tap("edge.prod.x->prod.y").details.unwrap();
+    assert_eq!(said(&details.description[..1]), "Details");
+    assert!(matches!(&details.description[1], Block::Heading { .. }));
+    assert_eq!(said(&details.description[2..]), "Line");
+    assert_eq!(details.sections[0].rows[0].detail, "prod.x.sub → prod.y");
+}

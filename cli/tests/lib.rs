@@ -444,3 +444,32 @@ fn unrelated_files_keep_anonymous_view_links_and_baselines_intact() {
     assert_eq!(rustc4(&["bundle", path, "-o", bundle]).0, 0);
     assert_eq!(rustc4(&["views", bundle]), views);
 }
+
+#[test]
+fn json_keeps_view_notes_and_internal_deployment_paths_off_the_visible_ids() {
+    let dir = scratch("view-notes");
+    let file = dir.join("notes.c4");
+    std::fs::write(
+        &file,
+        "specification { element box deploymentNode vm }
+        model { a = box { sub = box } b = box }
+        deployment { vm prod { x = instanceOf a y = instanceOf b x.sub -> y 'calls' } }
+        views { deployment view live {
+            include prod.x with { notes '''**Box**''' }
+            include prod.x -> prod.y with { description 'Details' notes 'Line' }
+        } }",
+    )
+    .unwrap();
+    assert_eq!(rustc4(&["export", "json", file.to_str().unwrap(), "-o", dir.to_str().unwrap()]).0, 0);
+    let diagram: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("live.json")).unwrap()).unwrap();
+    assert_eq!(diagram["nodes"][0]["notes"], "**Box**");
+    assert!(diagram["nodes"][1].get("notes").is_none());
+    let edge = &diagram["edges"][0];
+    assert_eq!(edge["source"], "prod.x");
+    assert_eq!(edge["target"], "prod.y");
+    assert_eq!(edge["deployedEnds"][0]["source"], "prod.x.sub");
+    assert_eq!(edge["deployedEnds"][0]["target"], "prod.y");
+    assert_eq!(edge["description"], "Details");
+    assert_eq!(edge["notes"], "Line");
+}

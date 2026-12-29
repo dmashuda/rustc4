@@ -458,10 +458,11 @@ impl Builder<'_> {
             }
             ViewRule::Style { targets, style } => {
                 let style = self.element_patch(style);
-                for target in targets {
-                    self.named(target, scope);
+                let mut targets = targets.clone();
+                for target in &mut targets {
+                    self.drawn_endpoint(target, scope);
                 }
-                Rule::Style { targets: targets.clone(), style }
+                Rule::Style { targets, style }
             }
             ViewRule::AutoLayout { direction, rank_gap, node_gap } => {
                 Rule::AutoLayout { direction: *direction, rank_gap: *rank_gap, node_gap: *node_gap }
@@ -548,17 +549,33 @@ impl Builder<'_> {
                 self.named(expr, scope);
                 Predicate::Element { expr: expr.clone(), cond: cond.clone(), with }
             }
-            ast::Predicate::Relation(rel, cond, with, description) => {
-                let with = self.relation_with(with, description.as_ref());
-                match rel {
+            ast::Predicate::Relation(rel, cond, with) => {
+                let with = self.relation_with(with);
+                let mut rel = rel.clone();
+                match &mut rel {
                     RelExpr::Direct(a, b) => {
-                        self.named(a, scope);
-                        self.named(b, scope);
+                        self.drawn_endpoint(a, scope);
+                        self.drawn_endpoint(b, scope);
                     }
-                    RelExpr::Incoming(e) | RelExpr::Outgoing(e) | RelExpr::InOut(e) => self.named(e, scope),
+                    RelExpr::Incoming(e) | RelExpr::Outgoing(e) | RelExpr::InOut(e) => {
+                        self.drawn_endpoint(e, scope)
+                    }
                 }
-                Predicate::Relation { rel: rel.clone(), cond: cond.clone(), with }
+                Predicate::Relation { rel, cond: cond.clone(), with }
             }
+        }
+    }
+
+    /// LikeC4 applies relationship selectors and styles to the visible
+    /// instance even when a reference names an internal component.
+    fn drawn_endpoint(&mut self, expr: &mut ast::ElementExpr, scope: Scope) {
+        if let ast::ElementExpr::Ref(r) = expr
+            && let Some((_, _, cut)) = self.deployed_part(r, scope)
+        {
+            r.parts.truncate(cut);
+            r.spans.truncate(cut);
+        } else {
+            self.named(expr, scope);
         }
     }
 

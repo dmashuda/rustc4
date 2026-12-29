@@ -332,3 +332,24 @@ fn an_instance_with_no_name_of_its_own_is_renamed_with_its_element() {
     assert_eq!(starts(references(&ws, "a.c4", (13, 7), true)), [(11, 5), (13, 6)]);
     assert_eq!(starts(rename(&ws, "a.c4", (9, 8), "europe").unwrap()), [(9, 8), (13, 3), (13, 15), (17, 13)]);
 }
+
+#[test]
+fn deployed_paths_link_instances_and_their_logical_parts_separately() {
+    let text = "specification { element box deploymentNode vm }
+model { app = box { api = box } b = box }
+deployment { vm prod {
+  x = instanceOf app
+  y = instanceOf b
+  x.api -> y
+} }
+views { deployment view d {
+  include prod.x.api -> prod.y
+} }";
+    let ws = workspace(text);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let at = |line, col| definition(&ws, "a.c4", (line, col)).unwrap().range.start;
+    assert_eq!(at(6, 3), (4, 3));
+    assert_eq!(at(6, 5), (2, 21));
+    assert_eq!(at(9, 16), (4, 3));
+    assert_eq!(at(9, 18), (2, 21));
+}
