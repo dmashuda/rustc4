@@ -1010,8 +1010,21 @@ impl<'a> Computing<'a> {
         (0..self.model.elements.len()).filter(|&i| self.model.is_ancestor(of, i)).collect()
     }
 
+    /// In element views a child selector on a leaf selects the leaf itself.
+    /// Style predicates still match only actual children or descendants.
+    fn selected_leaf(&self, expr: &ElementExpr) -> Option<usize> {
+        let (ElementExpr::Children(r) | ElementExpr::Descendants(r)) = expr else { return None };
+        if self.view.kind != ViewKind::Element {
+            return None;
+        }
+        self.find(r).filter(|&i| self.model.elements[i].children.is_empty())
+    }
+
     /// The elements an expression names in an `include`.
     fn elements(&self, expr: &ElementExpr) -> Vec<usize> {
+        if let Some(i) = self.selected_leaf(expr) {
+            return vec![i];
+        }
         let model = self.model;
         match expr {
             ElementExpr::Wildcard => match self.scope {
@@ -1198,6 +1211,7 @@ impl<'a> Computing<'a> {
                 let recursive = self.deployment && matches!(expr, ElementExpr::Descendants(_));
                 let scope = self.scope.filter(|_| matches!(expr, ElementExpr::Wildcard));
                 let elements = self.included_elements(expr);
+                let with = with.as_ref().filter(|_| self.selected_leaf(expr).is_none());
                 for i in elements {
                     if cond.as_ref().is_some_and(|cond| !self.element_holds(cond, i)) {
                         continue;
@@ -1246,11 +1260,14 @@ impl<'a> Computing<'a> {
                     RelExpr::Outgoing(e) => (e, false, true),
                     RelExpr::InOut(e) => (e, true, true),
                     RelExpr::Direct(a, b) => {
-                        let (from, to) = (self.elements(a), self.elements(b));
-                        self.direct(&from, &to, cond, group);
+                        self.direct(a, b, cond, group);
                         return;
                     }
                 };
+                // One-way shorthand tests the connections of actual children.
+                if incoming != outgoing && self.selected_leaf(expr).is_some() {
+                    return;
+                }
                 // Resolve all matches before adding nodes. In a populated
                 // element view, shorthand connects to existing nodes only.
                 let discover = self.deployment || !self.visible.contains(&true);
@@ -1263,7 +1280,7 @@ impl<'a> Computing<'a> {
                     }
                 }
                 for (r, x, other) in links {
-                    self.mark(x, group);
+                    self.mark_endpoint(expr, x, r, group);
                     self.mark(other, group);
                     self.select(r);
                 }
@@ -1304,7 +1321,14 @@ impl<'a> Computing<'a> {
         }
     }
 
-    fn direct(&mut self, from: &[usize], to: &[usize], cond: Option<&Condition>, group: Option<usize>) {
+    fn direct(
+        &mut self,
+        source: &ElementExpr,
+        target: &ElementExpr,
+        cond: Option<&Condition>,
+        group: Option<usize>,
+    ) {
+        let (from, to) = (self.elements(source), self.elements(target));
         let model = self.model;
         for (r, link) in model.relations.iter().enumerate() {
             if cond.is_some_and(|c| !self.relation_holds(c, link)) {
@@ -1312,9 +1336,14 @@ impl<'a> Computing<'a> {
             }
             let mut select = |a, b| {
                 for &s in from.iter().filter(|&&s| model.is_ancestor_or_self(s, a)) {
-                    for &t in to.iter().filter(|&&t| t != s && model.is_ancestor_or_self(t, b)) {
-                        self.mark(s, group);
-                        self.mark(t, group);
+                    for &t in to.iter().filter(|&&t| model.is_ancestor_or_self(t, b)) {
+                        // An internal link cannot draw a line between these boxes.
+                        // Skip it before either endpoint becomes visible.
+                        if model.is_ancestor_or_self(s, t) || model.is_ancestor(t, s) {
+                            continue;
+                        }
+                        self.mark_endpoint(source, s, r, group);
+                        self.mark_endpoint(target, t, r, group);
                         self.select(r);
                     }
                 }
@@ -1323,6 +1352,24 @@ impl<'a> Computing<'a> {
             if link.both {
                 select(link.target, link.source);
             }
+        }
+    }
+
+    /// A recursive selector also matches every container on the way to
+    /// the endpoint. Let show_implicit keep only those that separate branches.
+    fn mark_endpoint(&mut self, expr: &ElementExpr, i: usize, r: usize, group: Option<usize>) {
+        let link = &self.model.relations[r];
+        if self.view.kind == ViewKind::Element
+            && matches!(expr, ElementExpr::Descendants(_))
+            && i != link.source
+            && i != link.target
+        {
+            if !self.visible[i] && !self.hidden[i] {
+                self.implicit[i] = true;
+                self.group_of[i] = group;
+            }
+        } else {
+            self.mark(i, group);
         }
     }
 
@@ -1341,9 +1388,10 @@ impl<'a> Computing<'a> {
                 // Only a wildcard filters the visible set. Other selectors
                 // can also block links from collapsed children.
                 let visible_only = matches!(expr, ElementExpr::Wildcard);
+                let leaf = self.selected_leaf(expr);
                 for i in 0..self.model.elements.len() {
                     if (!visible_only || self.visible[i])
-                        && self.matches(expr, i)
+                        && (leaf == Some(i) || self.matches(expr, i))
                         && cond.as_ref().is_none_or(|cond| self.element_holds(cond, i))
                     {
                         self.visible[i] = false;
