@@ -32,7 +32,7 @@ pub struct Server {
     /// Files the editor has open, by name, and the URI it calls each by.
     open: BTreeMap<String, (String, String, Option<i64>)>,
     document_changes: bool,
-    /// The files the sources name (icons, descriptions), read once each;
+    /// The files the sources name (icons, descriptions, layouts), read once each;
     /// `None` for one that is not there.
     assets: BTreeMap<String, Option<Source>>,
     sources: Vec<Source>,
@@ -102,13 +102,16 @@ impl Server {
             self.owners.insert(source.name.clone(), owner);
             self.workspaces.entry(owner).or_insert_with(|| projects.load(owner));
         }
-        // The images and descriptions the sources name, then the model
+        // The assets and snapshots the sources name, then the model
         // again with them.
         let assets = crate::inputs::Assets::new(&self.roots);
         let wanted: std::collections::BTreeSet<_> =
-            self.workspaces.values().flat_map(|ws| &ws.wanted).collect();
+            self.workspaces.values().flat_map(|ws| ws.wanted.iter().chain(&ws.layout_files)).collect();
         let before = sources.len();
         for name in wanted {
+            if self.open.contains_key(name) {
+                continue;
+            }
             let found = self.assets.entry(name.clone()).or_insert_with(|| assets.read(name));
             if let Some(asset) = found {
                 sources.push(asset.clone());
@@ -119,8 +122,14 @@ impl Server {
             for (&owner, ws) in &mut self.workspaces {
                 *ws = projects.load(owner);
             }
+            for file in &sources[before..] {
+                if c4_model::is_snapshot(&file.name) {
+                    self.owners.insert(file.name.clone(), projects.owner(&file.name));
+                }
+            }
         }
-        sources.truncate(before);
+        let extras = sources.split_off(before);
+        sources.extend(extras.into_iter().filter(|s| c4_model::is_snapshot(&s.name)));
         self.sources = sources;
     }
 
@@ -135,6 +144,7 @@ impl Server {
         for source in &self.sources {
             if !c4_model_file(&source.name)
                 && !c4_model::is_config(&source.name)
+                && !c4_model::is_snapshot(&source.name)
                 && !self.open.contains_key(&source.name)
             {
                 continue;

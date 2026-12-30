@@ -185,6 +185,8 @@ pub struct ComputedView {
     pub description: String,
     pub direction: Direction,
     pub routing: Routing,
+    /// Saved positions belong only to this view, never a view extending it.
+    pub manual: Option<std::sync::Arc<crate::ManualLayout>>,
     /// A direction chosen by an autoLayout rule, including inherited rules.
     pub explicit_direction: bool,
     /// How far apart rows are, and the boxes in a row, if the view says:
@@ -629,6 +631,7 @@ impl Model {
             description: self.words(&view.description),
             direction,
             routing,
+            manual: self.layouts.get(id).cloned(),
             explicit_direction: rules.iter().any(|r| matches!(r, Rule::AutoLayout { .. })),
             rank_gap,
             node_gap,

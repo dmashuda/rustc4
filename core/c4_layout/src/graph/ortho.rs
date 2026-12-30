@@ -10,7 +10,7 @@ use crate::draw::round;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
-fn bounds(r: Rect) -> Bounds {
+pub(super) fn bounds(r: Rect) -> Bounds {
     Bounds { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h }
 }
 
@@ -26,7 +26,7 @@ fn inside(nodes: &[InNode], mut node: usize, group: usize) -> bool {
 
 /// A connection to a member can enter its group but must still miss
 /// the title, icon and navigation target.
-fn obstacles(nodes: &[InNode], rects: &[Rect], edge: &InEdge, labels: &[Bounds]) -> Vec<Bounds> {
+pub(super) fn obstacles(nodes: &[InNode], rects: &[Rect], edge: &InEdge, labels: &[Bounds]) -> Vec<Bounds> {
     let mut blocks = labels.to_vec();
     for (i, (node, &rect)) in nodes.iter().zip(rects).enumerate() {
         if let Some(header) = node.header
@@ -83,13 +83,13 @@ fn simplify(points: impl IntoIterator<Item = Point>) -> Vec<Point> {
     line
 }
 
-pub(crate) fn route(out: &mut Output, nodes: &[InNode], edges: &[InEdge]) {
+pub(crate) fn route(out: &mut Output, nodes: &[InNode], edges: &[InEdge], saved: &[bool]) {
     let labels: Vec<_> = out.edges.iter().filter_map(|e| e.label.map(bounds)).collect();
     let canvas = Bounds { left: 0.0, top: 0.0, right: out.width, bottom: out.height }.grown(-MARGIN / 2.0);
     for (i, edge) in edges.iter().enumerate() {
         let (done, remaining) = out.edges.split_at_mut(i);
         let line = &mut remaining[0].points;
-        if edge.source == edge.target || line.len() < 2 {
+        if saved.get(i) == Some(&true) || edge.source == edge.target || line.len() < 2 {
             // Self-loops already have square corners and their own reserved strip.
             continue;
         }
@@ -199,7 +199,7 @@ fn separate(line: &mut [Point], done: &[Route], blocks: &[Bounds], canvas: Bound
 /// If neither elbow is clear, split the diagonal at obstacle sides. Within
 /// each vertical strip a clear diagonal stays in one free interval, so
 /// its horizontal and vertical legs can use that same interval.
-fn elbows(line: &[Point], blocks: &[Bounds]) -> Vec<Point> {
+pub(super) fn elbows(line: &[Point], blocks: &[Bounds]) -> Vec<Point> {
     let mut out = vec![line[0]];
     for pair in line.windows(2) {
         let (p, q) = (pair[0], pair[1]);

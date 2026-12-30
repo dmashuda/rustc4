@@ -15,6 +15,7 @@ pub(super) struct Config {
     name: String,
     pub aliases: BTreeMap<String, String>,
     pub implicit_views: bool,
+    layouts: String,
 }
 
 impl Config {
@@ -45,7 +46,25 @@ impl Config {
             None => false,
             Some(value) => value.as_bool().ok_or("Use true or false for implicitViews.")?,
         };
-        Ok(Self { file: source.name.clone(), name: name.into(), aliases, implicit_views })
+        let layouts = match json.get("manualLayouts").and_then(|v| v.get("outDir")) {
+            None => ".likec4",
+            Some(v) => v
+                .as_str()
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.starts_with('/')
+                        && !s.contains([':', '\\', '\0'])
+                        && !s.split('/').any(|part| part == "..")
+                })
+                .ok_or("Use a local directory inside the project for manualLayouts.outDir.")?,
+        };
+        Ok(Self {
+            file: source.name.clone(),
+            name: name.into(),
+            aliases,
+            implicit_views,
+            layouts: layouts.into(),
+        })
     }
 }
 
@@ -98,7 +117,7 @@ impl<'a> Projects<'a> {
             });
         }
         for (i, file) in sources.iter().enumerate() {
-            if !files::is_image(&file.name) && !is_config(&file.name) {
+            if !files::is_image(&file.name) && !is_config(&file.name) && !crate::is_snapshot(&file.name) {
                 let owner = projects.owner(&file.name);
                 projects.members.entry(owner).or_default().push(i);
             }
@@ -146,7 +165,7 @@ impl<'a> Projects<'a> {
     pub fn first(&self) -> Option<usize> {
         self.sources
             .iter()
-            .filter(|s| !files::is_image(&s.name))
+            .filter(|s| !files::is_image(&s.name) && !crate::is_snapshot(&s.name))
             .map(|s| self.owner(&s.name))
             .find(|id| self.members.contains_key(id))
             .flatten()
@@ -205,7 +224,52 @@ impl<'a> Projects<'a> {
                 b.import_root(from, provider, name);
             }
         }
-        b.finish(&files)
+        let mut ws = b.finish(&files);
+        self.layouts(project, &mut ws);
+        ws
+    }
+
+    fn layouts(&self, project: Option<usize>, ws: &mut Workspace) {
+        let Some(first) = self.members.get(&project).and_then(|ids| ids.first()) else { return };
+        let config = project.and_then(|i| self.configs.get(&i));
+        let snapshots: BTreeMap<_, _> = self
+            .sources
+            .iter()
+            .filter(|s| crate::is_snapshot(&s.name) && self.owner(&s.name) == project)
+            .map(|s| (s.name.as_str(), s))
+            .collect();
+        for view in ws.model.all_views() {
+            if view.origin.is_none()
+                && ws.model.elements.is_empty()
+                && ws.model.deployment.elements.is_empty()
+            {
+                continue;
+            }
+            if view.id.is_empty() || view.id.contains(['/', ':', '\\', '\0']) {
+                continue;
+            }
+            let (file, dir) = match config {
+                Some(c) => (&c.file, c.layouts.as_str()),
+                None => (view.origin.as_ref().map_or(&self.sources[*first].name, |o| &o.file), ".likec4"),
+            };
+            let path = files::beside(file, &format!("{dir}/{}.likec4.snap", view.id));
+            if self.owner(&path) == project {
+                ws.layout_files.push(path);
+            }
+        }
+        for name in &ws.layout_files {
+            if let Some(snapshot) = snapshots.get(name.as_str())
+                && let Err(reason) = ws.model.apply_snapshot(snapshot)
+            {
+                ws.diagnostics.push(Diagnostic {
+                    file: name.clone(),
+                    line: 1,
+                    col: 1,
+                    severity: Severity::Warning,
+                    message: format!("Cannot use manual layout: {reason}. Using automatic layout."),
+                });
+            }
+        }
     }
 }
 

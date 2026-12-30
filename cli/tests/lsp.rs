@@ -515,3 +515,20 @@ fn diff_actions_return_versioned_workspace_edits_using_unsaved_unicode_sources()
     assert_eq!(actions[1]["edit"]["documentChanges"].as_array().unwrap().len(), 1);
     assert_eq!(actions[1]["edit"]["documentChanges"][0]["edits"][0]["newText"], "");
 }
+
+#[test]
+fn snapshot_diagnostics_refresh_when_the_file_changes() {
+    let root = crate::tests::scratch("lsp-manual");
+    std::fs::write(root.join("m.c4"), "specification { element box } model { a = box }").unwrap();
+    std::fs::create_dir(root.join(".likec4")).unwrap();
+    let path = root.join(".likec4/index.likec4.snap");
+    std::fs::write(&path, "{id:'index',nodes:[]}").unwrap();
+    let mut server = Server::new(vec![root]);
+    let refresh = |s: &mut Server| note(s, "workspace/didChangeWatchedFiles", json!({}));
+    let out = refresh(&mut server);
+    assert_eq!(out.len(), 1);
+    assert!(out[0]["params"]["uri"].as_str().unwrap().ends_with("/.likec4/index.likec4.snap"));
+    assert_eq!(out[0]["params"]["diagnostics"][0]["severity"], 2);
+    std::fs::write(&path, "{id:'index',nodes:[{id:'a',x:0,y:0,width:180,height:90}]}").unwrap();
+    assert_eq!(refresh(&mut server)[0]["params"]["diagnostics"], json!([]));
+}

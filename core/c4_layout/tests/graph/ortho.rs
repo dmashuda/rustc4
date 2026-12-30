@@ -42,7 +42,7 @@ fn aligned_bottom_ports_do_not_route_along_box_borders() {
     };
     let nodes = [(); 2].map(|_| InNode { parent: None, w: rect.w, h: rect.h, header: None });
     let edge = InEdge { source: 0, target: 1, label_w: 0.0, label_h: 0.0 };
-    route(&mut out, &nodes, &[edge]);
+    route(&mut out, &nodes, &[edge], &[]);
     let points = &out.edges[0].points;
     assert_eq!(points.len(), 4);
     assert!(points[1].1 >= rect.y + rect.h + STUB);

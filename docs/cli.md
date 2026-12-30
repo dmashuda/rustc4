@@ -120,6 +120,28 @@ element's box. `views` does not list it, and `export` writes it only when
 you ask for it with `--view`. Its id is the element's full name with `_`
 in place of each `.`: for an element `shop.api`, `--view shop_api`.
 
+### Manual layouts
+
+For a view named `orders`, put `orders.likec4.snap` in the project's
+`.likec4` directory beside its configuration. Without a configuration,
+rustc4 looks beside the file declaring the view, or beside the first
+model file for a generated view. To choose another directory relative to
+the project configuration, set the following in `.likec4rc`.
+
+```json
+{ "name": "shop", "manualLayouts": { "outDir": "diagrams/saved" } }
+```
+
+The directory must be local and inside the project. rustc4 only reads
+matching files. It never fetches assets named in a snapshot. Use
+`rustc4 check .` to find stale layouts. See the [snapshot example](language.md#manual-layouts)
+for the geometry fields. The viewer displays saved positions. To change
+them, edit the file or save it again from LikeC4.
+
+Bundles and sites include the full source of matching snapshots. Check
+them for old descriptions or other sensitive content before sharing.
+Export SVG or PNG to share only the drawing.
+
 ### PNG fonts
 
 A PNG is drawn with Helvetica, Arial, Liberation Sans, DejaVu Sans or Noto

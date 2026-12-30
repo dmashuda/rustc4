@@ -50,18 +50,15 @@ pub fn layout(view: &ComputedView, colors: &BTreeMap<String, String>) -> Diagram
 }
 pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, options: Options<'_>) -> Diagram {
     let sequence = view.kind.is_sequence();
-    let participants;
-    let view = if sequence {
-        participants = view.taking_part();
-        &participants
-    } else {
-        view
-    };
+    let participants = sequence.then(|| view.taking_part());
+    let view = participants.as_ref().unwrap_or(view);
     let index: BTreeMap<&str, usize> =
         view.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
 
     // How big everything is.
-    let sized: Vec<_> = view.nodes.iter().map(measure::measure).collect();
+    let manual = view.manual.as_deref().filter(|layout| layout.matches(view));
+    let sized: Vec<_> =
+        view.nodes.iter().map(|n| measure::measure(n, manual.map(|l| &l.nodes[&n.id]))).collect();
     let in_nodes = measure::boxes(view, &index, &sized);
     // A line with an end the view lost cannot be drawn; `compute_view`
     // never makes one.
@@ -78,7 +75,7 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         lines.push((edge, words));
     }
 
-    let draw = |placed: graph::Output, horizontal| {
+    let draw = |placed: graph::Output, horizontal, cubics: &[bool]| {
         // What is drawn there.
         let depth_of = |mut i: usize| -> u32 {
             let mut depth = 0;
@@ -98,11 +95,13 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         let edges = lines
             .iter()
             .zip(placed.edges)
-            .map(|((edge, words), route)| {
+            .enumerate()
+            .map(|(i, ((edge, words), route))| {
                 let fill = theme::caption_fill(&edge.style.color, colors);
                 let labels = draw::edge_labels(words, route.label, horizontal, &fill);
                 let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
                 let stroke = match view.routing {
+                    _ if cubics.get(i) == Some(&true) => graph::stroke::saved(route.points, &edge.style),
                     Routing::Spline => graph::stroke::finish(route.points, &edge.style, ink),
                     Routing::Ortho => graph::stroke::straight(route.points, &edge.style),
                 };
@@ -126,17 +125,20 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
     };
     let mut diagram = if sequence {
         let (placed, lines_down, framed) = sequence::layout(&in_nodes, in_edges, measure::frames(view));
-        let mut d = draw(placed, true);
+        let mut d = draw(placed, true, &[]);
         d.lifelines = draw::lifelines(view, &lines_down);
         d.frames = draw::frames(framed);
         d
+    } else if let Some(layout) = manual {
+        let (placed, cubics) = graph::manual::place(layout, view, &in_nodes, &in_edges);
+        draw(placed, true, &cubics)
     } else {
         let ranks = measure::ranks(view, &index);
         let render = |mut placed, horizontal| {
             if view.routing == Routing::Ortho {
-                graph::ortho::route(&mut placed, &in_nodes, &in_edges);
+                graph::ortho::route(&mut placed, &in_nodes, &in_edges, &[]);
             }
-            let mut d = draw(placed, horizontal);
+            let mut d = draw(placed, horizontal, &[]);
             graph::labels::associate(&mut d, &in_nodes, view.routing);
             d
         };

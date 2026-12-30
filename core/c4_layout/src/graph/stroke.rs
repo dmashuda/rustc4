@@ -87,6 +87,13 @@ fn ends(points: &mut [Corner], style: &RelationStyle) -> Vec<Marker> {
     markers
 }
 
+/// LikeC4 snapshot paths already contain cubic controls.
+pub(crate) fn saved(mut points: Vec<Corner>, style: &RelationStyle) -> Stroke {
+    let markers = ends(&mut points, style);
+    let path = points.into_iter().map(|(x, y)| Point { x: round(x), y: round(y) }).collect();
+    Stroke { path, markers }
+}
+
 /// Preserve the diagram's cubic path format. Collinear controls one
 /// third and two thirds along a leg give a straight, constant-speed run.
 pub(crate) fn straight(mut points: Vec<Corner>, style: &RelationStyle) -> Stroke {

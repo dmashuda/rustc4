@@ -212,7 +212,7 @@ views {
             "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
             "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
-            "10:Manual layout is not supported yet; this view is laid out automatically.",
+            "10:Legacy inline layout ignored. Save the view as a .likec4.snap file.",
         ]
     );
     assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 2));

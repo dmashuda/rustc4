@@ -252,6 +252,7 @@ pub struct Model {
     /// Names written in this project's `likec4lib` blocks. Only an
     /// actual `icon` property requests the corresponding image.
     pub library_icons: BTreeSet<String>,
+    pub(crate) layouts: BTreeMap<String, std::sync::Arc<crate::ManualLayout>>,
     /// `specification { color name #hex }`
     pub colors: BTreeMap<String, String>,
     /// `specification { tag name { color red } }`: the color a tag is
@@ -298,6 +299,8 @@ pub struct Workspace {
     /// each by the name it would have beside the source that asks for it.
     /// Read them, give them to [`load`] with the rest, and they are found.
     pub wanted: Vec<String>,
+    /// Optional local snapshots to look for, including files not yet saved.
+    pub layout_files: Vec<String>,
     /// Every name written in the sources that means an element, a
     /// deployment node or a kind of either, by file and position;
     /// definitions included.
