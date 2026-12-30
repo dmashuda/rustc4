@@ -53,7 +53,7 @@ fn with(line: &str, more: &str) -> String {
 
 #[test]
 fn a_statement_starts_with_what_its_block_takes() {
-    assert_eq!(labels("|"), ["specification", "model", "deployment", "views", "global"]);
+    assert_eq!(labels("|"), ["specification", "model", "deployment", "views", "global", "likec4lib"]);
     assert_eq!(
         labels("specification {\n  |\n}"),
         ["element", "deploymentNode", "relationship", "tag", "color"]
@@ -239,4 +239,22 @@ fn view_notes_and_nested_deployment_targets_are_suggested() {
         } }";
     assert_eq!(labels(source), ["read"]);
     assert_eq!(labels(&source.replace("x.api.|", "prod.x.|")), ["api"]);
+}
+
+#[test]
+fn library_declarations_complete_icons_and_collection_suffixes() {
+    assert_eq!(labels("likec4lib { | }"), ["icons"]);
+    assert!(labels("likec4lib { icons { | } }").contains(&"tech:".into()));
+    let suggestions = |value: &str| {
+        labels(&format!(
+            "likec4lib {{ icons {{ tech:rust md:10k-fill aws:bundle tech:rust }} }}
+         specification {{ element box }}
+         model {{ a = box {{ style {{ {value}| }} }} }}"
+        ))
+    };
+    assert_eq!(suggestions("icon "), ["none", "md:10k-fill", "tech:rust"]);
+    assert_eq!(suggestions("icon: "), ["none", "md:10k-fill", "tech:rust"]);
+    assert_eq!(suggestions("icon tech:r"), ["rust"]);
+    assert_eq!(suggestions("icon: md:"), ["10k-fill"]);
+    assert!(suggestions("icon aws:").is_empty());
 }

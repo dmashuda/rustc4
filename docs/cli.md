@@ -415,8 +415,10 @@ the source file that contains them, within the [model roots](#paths).
 write. Look through them before you share a site or a bundle.
 
 A named icon such as `tech:rust` looks for `./icons/tech/rust.svg` beside
-the file that declares it. Both parts accept ASCII letters, digits, hyphens
-and underscores. Supply SVGs you have permission to use and redistribute.
+the file that uses the icon. A [`likec4lib` declaration](language.md#icon-declarations)
+in another file provides editor suggestions and leaves this lookup unchanged.
+Both parts accept ASCII letters, digits, hyphens and underscores. Supply
+SVGs you have permission to use and redistribute.
 rustc4 ships no icon packs and never downloads named icons. A missing named
 icon gives a warning. To make a missing file an error, write its path
 instead: `icon ./icons/tech/rust.svg`.

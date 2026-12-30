@@ -517,7 +517,7 @@ impl Server {
                 "definitionProvider": true,
                 "referencesProvider": true,
                 // After a dot, what is inside; after `#`, the tags.
-                "completionProvider": { "triggerCharacters": [".", "#"] },
+                "completionProvider": { "triggerCharacters": [".", "#", ":"] },
                 "renameProvider": { "prepareProvider": true },
                 "semanticTokensProvider": {
                     "legend": {

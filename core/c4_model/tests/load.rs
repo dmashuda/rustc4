@@ -189,7 +189,7 @@ fn what_is_not_supported_is_a_warning() {
     let ws = load(&[Source {
         name: "m.c4".into(),
         text: "specification { element box { style { icon tech:rust } } }
-likec4lib { icons { } }
+likec4lib { icons { tech:rust } }
 model {
   a = box { icon aws:lambda; style { iconColor red } }
   b = box { style { sizing fixed; icon @/b.svg } }
@@ -209,7 +209,6 @@ views {
         messages,
         [
             "1:No local SVG for 'tech:rust'. Supply './icons/tech/rust.svg' beside this source.",
-            "2:'likec4lib' blocks are not supported yet; this one is ignored.",
             "4:No local SVG for 'aws:lambda'. Supply './icons/aws/lambda.svg' beside this source.",
             "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
@@ -1257,4 +1256,69 @@ fn icon_color_follows_kind_element_and_view_overrides() {
     };
     assert_eq!(colors("index"), ["ink", "green"]);
     assert_eq!(colors("override"), ["red", "green"]);
+}
+
+#[test]
+fn library_icons_are_project_scoped_and_only_loaded_on_use() {
+    let mut sources = vec![
+        Source { name: "shop/.likec4rc".into(), text: r#"{"name":"shop"}"#.into() },
+        Source {
+            name: "shop/app/main.c4".into(),
+            text: "specification { element box }
+            model { a = box { icon: md:10k-fill } b = box { icon ./icons/md/10k-fill.svg } }"
+                .into(),
+        },
+        Source {
+            name: "shop/library.c4".into(),
+            text: "likec4lib { icons {
+            tech:rust md:10k-fill // a digit can start the name
+            aws:bundle azure:db_1
+        } }"
+            .into(),
+        },
+        Source {
+            name: "shop/app/extra.c4".into(),
+            text: "likec4lib { icons { tech:rust gcp:cloud bootstrap:123 } }".into(),
+        },
+        Source { name: "other/.likec4rc".into(), text: r#"{"name":"other"}"#.into() },
+        Source { name: "other/library.c4".into(), text: "likec4lib { icons { tech:other } }".into() },
+    ];
+    let ws = load(&sources);
+    assert_eq!(ws.wanted, ["shop/app/icons/md/10k-fill.svg"]);
+    assert!(ws.diagnostics.iter().any(|d| d.message.contains("No local SVG for 'md:10k-fill'")));
+    sources.push(Source { name: ws.wanted[0].clone(), text: "<svg/>".into() });
+    let ws = load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert!(ws.wanted.is_empty());
+    assert_eq!(
+        ws.model.library_icons.iter().map(String::as_str).collect::<Vec<_>>(),
+        ["aws:bundle", "azure:db_1", "bootstrap:123", "gcp:cloud", "md:10k-fill", "tech:rust"]
+    );
+    let icon = |id| ws.model.element(id).unwrap().style.icon.as_deref();
+    assert!(icon("a").is_some());
+    assert_eq!(icon("a"), icon("b"));
+}
+
+#[test]
+fn invalid_library_declarations_report_errors_without_requesting_assets() {
+    for body in [
+        "",
+        "icons {}",
+        "icons { other:db }",
+        "icons { tech :rust }",
+        "icons { tech:../db }",
+        "icons { tech:rust:extra }",
+        "icons { tech:rust, aws:db }",
+        "icons { https://example.org/x.svg }",
+        "icons { './db.svg' }",
+        "icons { tech:rust } icons { aws:db }",
+    ] {
+        let ws = load(&[Source {
+            name: "library.c4".into(),
+            text: format!("likec4lib {{ {body} }}\nspecification {{ element box }}\nmodel {{ a = box }}"),
+        }]);
+        assert!(ws.diagnostics.iter().any(|d| d.line == 1 && d.severity == Severity::Error), "{body}");
+        assert!(ws.wanted.is_empty(), "{body}");
+        assert!(ws.model.element("a").is_some(), "{body}: {:?}", ws.diagnostics);
+    }
 }

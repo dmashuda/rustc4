@@ -350,7 +350,7 @@ fn what_could_be_written_is_suggested_as_it_is_typed() {
     let reply = request(&mut server, 1, "initialize", json!({ "capabilities": {} }));
     assert_eq!(
         reply["result"]["capabilities"]["completionProvider"],
-        json!({ "triggerCharacters": [".", "#"] })
+        json!({ "triggerCharacters": [".", "#", ":"] })
     );
     open(
         &mut server,
@@ -377,6 +377,20 @@ fn what_could_be_written_is_suggested_as_it_is_typed() {
     let other =
         json!({ "textDocument": { "uri": "file:///w/none.c4" }, "position": { "line": 0, "character": 0 } });
     assert_eq!(request(&mut server, 5, "textDocument/completion", other)["result"], json!([]));
+}
+
+#[test]
+fn a_library_in_another_file_completes_the_name_after_the_colon() {
+    let mut server = started();
+    open(&mut server, "file:///w/icons.c4", "likec4lib { icons { tech:rust aws:lambda } }");
+    let uri = "file:///w/app.c4";
+    let text = "specification { element box }\nmodel { a = box { icon tech:";
+    open(&mut server, uri, text);
+    let at = json!({ "textDocument": { "uri": uri }, "position": {
+        "line": 1, "character": text.lines().last().unwrap().len()
+    }});
+    let reply = request(&mut server, 2, "textDocument/completion", at);
+    assert_eq!(reply["result"], json!([{ "label": "rust", "kind": 20, "detail": "local icon" }]));
 }
 
 #[test]

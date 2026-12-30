@@ -8,6 +8,7 @@ use crate::text::Text;
 #[derive(Debug, Default)]
 pub struct File {
     pub specs: Vec<SpecItem>,
+    pub library_icons: Vec<String>,
     pub model: Vec<ModelItem>,
     /// What `deployment { }` blocks hold: nodes, the instances deployed to
     /// them, and relationships between those.
