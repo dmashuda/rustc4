@@ -116,3 +116,35 @@ fn group_ids_and_backward_curves_match_the_live_view() {
     assert!(manual.nodes.contains_key("@group1"));
     assert_eq!(manual.edges[0].points, [(240.0, 150.0), (480.0, 150.0)]);
 }
+
+#[test]
+fn likec4_can_save_a_frame_that_an_earlier_include_left_empty() {
+    let model = "specification { element service } model { api = service db = service api -> db }
+        views { view main { include * group 'Back' { include db } } }";
+    let snapshot = "{id:'main',nodes:[
+        {id:'@gr1',kind:'@group',children:[],x:0,y:0,width:320,height:180},
+        {id:'api',x:0,y:300,width:320,height:180},
+        {id:'db',x:600,y:300,width:320,height:180}],
+        edges:[{source:'api',target:'db',controlPoints:[{x:460,y:500}]}]}";
+    let check = |text: &str| load(&[source("m.c4", model), source(".likec4/main.likec4.snap", text)]);
+    let ws = check(snapshot);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = ws.model.compute_view("main").unwrap();
+    assert_eq!(view.nodes.len(), 2);
+    let layout = view.manual.as_ref().unwrap();
+    assert!(layout.matches(&view));
+    assert_eq!(layout.nodes["db"].x, 600.0);
+    assert_eq!(layout.edges[0].controls, [(460.0, 500.0)]);
+
+    // A removed group, a previously populated frame or a lost element is still stale.
+    for stale in [
+        snapshot.replace("@gr1", "@gr2"),
+        snapshot.replace("children:[]", "children:['db']"),
+        snapshot.replace("id:'api'", "id:'old'"),
+    ] {
+        let ws = check(&stale);
+        assert_eq!(ws.diagnostics.len(), 1);
+        assert_eq!(ws.diagnostics[0].severity, Severity::Warning);
+        assert!(ws.model.compute_view("main").unwrap().manual.is_none());
+    }
+}

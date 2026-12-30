@@ -588,6 +588,12 @@ impl Model {
     }
 
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
+        self.compute_view_with_group_count(id).map(|(view, _)| view)
+    }
+
+    /// Snapshot matching also needs the number of declared groups, including
+    /// inherited and nested groups that do not end up around any nodes.
+    pub(crate) fn compute_view_with_group_count(&self, id: &str) -> Option<(ComputedView, usize)> {
         let view = self.view_def(id)?;
         let mut c = Computing::new(self, view);
         let rules = self.rules_of(view);
@@ -624,7 +630,7 @@ impl Model {
         if !view.kind.is_dynamic() {
             edges.extend(c.lifted());
         }
-        Some(ComputedView {
+        let computed = ComputedView {
             id: view.id.clone(),
             title: view.title.clone(),
             folder: view.folder.clone(),
@@ -642,7 +648,8 @@ impl Model {
             edges,
             // A step is an edge, in the same order.
             fragments: view.fragments.clone(),
-        })
+        };
+        Some((computed, c.groups.len()))
     }
 }
 

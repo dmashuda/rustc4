@@ -778,7 +778,9 @@ can change places if you reorder the relationships.
 A missing file leaves automatic layout in place. A malformed snapshot,
 a different view ID or kind, or a changed set of visible nodes produces
 a warning and restores automatic layout. Save the layout again after
-adding or removing boxes. Sequence views always use automatic lifelines.
+adding or removing boxes. If an earlier include already selected every
+member of a group, rustc4 skips its empty frame and uses the saved
+positions of the remaining nodes. Sequence views always use automatic lifelines.
 A comparison that adds removed nodes also uses automatic layout.
 
 See [loading manual layouts](cli.md#manual-layouts) for directory settings
