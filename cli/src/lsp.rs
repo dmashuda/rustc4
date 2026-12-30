@@ -32,6 +32,8 @@ pub struct Server {
     /// Files the editor has open, by name, and the URI it calls each by.
     open: BTreeMap<String, (String, String, Option<i64>)>,
     document_changes: bool,
+    /// Set during initialize and consumed once the client is ready.
+    register_snapshot_watcher: bool,
     /// The files the sources name (icons, descriptions, layouts), read once each;
     /// `None` for one that is not there.
     assets: BTreeMap<String, Option<Source>>,
@@ -49,6 +51,7 @@ impl Server {
             disk: Vec::new(),
             open: BTreeMap::new(),
             document_changes: false,
+            register_snapshot_watcher: false,
             assets: BTreeMap::new(),
             sources: Vec::new(),
             owners: BTreeMap::new(),
@@ -465,16 +468,33 @@ impl Server {
         Value::Array(symbols.iter().map(|s| symbol(s, &lines)).collect())
     }
 
-    /// One message in; the messages to send back (a reply, notifications),
+    /// One message in; the messages to send back (requests, replies, notifications),
     /// and whether to stop.
     pub fn handle(&mut self, message: &Value) -> (Vec<Value>, bool) {
         let params = &message["params"];
-        let method = message["method"].as_str().unwrap_or_default();
+        // Responses to server requests, including failed registrations,
+        // never get a reply. Normal saves still refresh diagnostics.
+        let Some(method) = message["method"].as_str() else { return (Vec::new(), false) };
         let id = message.get("id").filter(|id| !id.is_null()).cloned();
         let mut out = Vec::new();
         let result = match method {
             "initialize" => Ok(self.initialize(params)),
-            "initialized" => return (self.diagnostics(), false),
+            "initialized" => {
+                if std::mem::take(&mut self.register_snapshot_watcher) {
+                    out.push(json!({
+                        "jsonrpc": "2.0",
+                        "id": "rustc4-watch-snapshots",
+                        "method": "client/registerCapability",
+                        "params": { "registrations": [{
+                            "id": "rustc4-snapshots",
+                            "method": "workspace/didChangeWatchedFiles",
+                            "registerOptions": { "watchers": [{ "globPattern": "**/*.likec4.snap" }] }
+                        }]}
+                    }));
+                }
+                out.extend(self.diagnostics());
+                return (out, false);
+            }
             "shutdown" => Ok(Value::Null),
             "exit" => return (out, true),
             "textDocument/didOpen" | "textDocument/didChange" => {
@@ -503,6 +523,8 @@ impl Server {
 
     /// The folders to read, and what this server can be asked.
     fn initialize(&mut self, params: &Value) -> Value {
+        self.register_snapshot_watcher =
+            params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == true;
         self.document_changes =
             params["capabilities"]["workspace"]["workspaceEdit"]["documentChanges"] == true;
         if self.roots.is_empty() {

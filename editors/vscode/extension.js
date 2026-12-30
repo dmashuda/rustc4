@@ -16,7 +16,7 @@ exports.activate = async () => {
     {
       documentSelector: [{ language: "c4" }],
       // Files changed outside the editor (a checkout, a pull) are read again.
-      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{c4,likec4,likec4.snap}") },
+      synchronize: { fileEvents: vscode.workspace.createFileSystemWatcher("**/*.{c4,likec4}") },
     },
   );
   await client.start();
