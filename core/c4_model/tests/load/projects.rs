@@ -127,3 +127,120 @@ fn imported_icon_and_fill_keep_the_providers_color() {
     assert_eq!(api.style.color, "#12345680");
     assert_eq!(api.style.icon_color.as_deref(), Some("#12345680"));
 }
+
+#[test]
+fn project_globs_match_whole_components_and_their_descendants() {
+    let files = [source(
+        "shop/.likec4rc",
+        r#"{"name":"shop","exclude":[
+        "archive/**", "./drafts/**", "tmp-?.{likec4,c4}", "test[0-9].c4", "bang[!0-9].c4", "letter[^0-9].c4", "src/**/old*.c4", "**/private"
+    ]}"#,
+    )];
+    let projects = Projects::new(&files);
+    for path in [
+        "archive/a.c4",
+        "lib/archive/a.c4",
+        "drafts/file.likec4",
+        "tmp-é.c4",
+        "sub/tmp-x.likec4",
+        "test1.c4",
+        "bang!.c4",
+        "letterX.c4",
+        "lib/src/a/b/old-2.c4",
+        "src/old.c4",
+        "private/a.c4",
+        "lib/private/b.c4",
+    ] {
+        assert!(!projects.accepts(&format!("shop/{path}")), "{path}");
+    }
+    for path in [
+        "archives/file.c4",
+        "lib/drafts/file.c4",
+        "tmp-ya.c4",
+        "testb.c4",
+        "bangX.c4",
+        "letter2.c4",
+        "src/other.c4",
+        "other/old.c4",
+    ] {
+        assert!(projects.accepts(&format!("shop/{path}")), "{path}");
+    }
+    assert!(projects.accepts("other/archive/a.c4"));
+}
+
+#[test]
+fn shared_sources_have_one_owner_and_keep_their_source_locations() {
+    let files = [
+        source(
+            "shop/.likec4rc",
+            r#"{"name":"shop","include":{"paths":["../shared","../shared/."],"maxDepth":1,"fileThreshold":1},"exclude":["./archive/**"]}"#,
+        ),
+        source("shop/model.c4", "specification {element service} model { a = service a -> b }"),
+        source("shared/api.c4", "model { b = service }"),
+        source("shared/sub/work.c4", "model { c = service }"),
+        source("shared/sub/sub/old.c4", "invalid"),
+        source("shared/archive/ignore.c4", "invalid"),
+        source("shared/lib/.likec4rc", r#"{"name":"lib"}"#),
+        source("shared/lib/model.c4", "specification { element app } model { billing = app }"),
+    ];
+    let projects = Projects::new(&files);
+    assert_eq!(projects.ids().len(), 2);
+    assert_eq!(projects.owner("shared/api.c4"), Some(0));
+    assert_eq!(projects.owner("shared-extra/file.c4"), None);
+    assert_eq!(projects.owner("shared/lib/model.c4"), Some(6));
+    let ws = projects.load(Some(0));
+    assert_eq!(ws.diagnostics.len(), 1, "{:?}", ws.diagnostics);
+    assert_eq!(ws.diagnostics[0].severity, Severity::Warning);
+    assert!(ws.diagnostics[0].message.contains("include.fileThreshold"));
+    assert_eq!(ws.model.elements.len(), 3);
+    assert_eq!(ws.model.element("b").unwrap().origin.file, "shared/api.c4");
+    assert_eq!(ws.model.relations.len(), 1);
+    assert_eq!(projects.load(Some(6)).model.elements.len(), 1);
+}
+
+#[test]
+fn unsafe_paths_and_invalid_selection_options_are_config_errors() {
+    for fields in [
+        r#""include":{"paths":["https://example.org/x"]}"#,
+        r#""include":{"paths":["//host/share"]}"#,
+        r#""include":{"paths":["/tmp"]}"#,
+        r#""include":{"paths":["C:/dir"]}"#,
+        r#""include":{"paths":["..\\bad"]}"#,
+        r#""include":{"paths":[""]}"#,
+        r#""include":{"paths":"local"}"#,
+        r#""include":{"paths":[],"maxDepth":0}"#,
+        r#""include":{"paths":[],"fileThreshold":10001}"#,
+        r#""exclude":true"#,
+        r#""exclude":["bad["]"#,
+        r#""exclude":[5]"#,
+    ] {
+        let files =
+            [source(".likec4rc", &format!(r#"{{"name":"shop",{fields}}}"#)), source("m.c4", "model {}")];
+        let projects = Projects::new(&files);
+        assert_eq!(projects.include_dirs().count(), 0);
+        let ws = projects.load(projects.first());
+        assert!(ws.errors().any(|d| d.file == ".likec4rc"), "{fields}");
+    }
+}
+
+#[test]
+fn unsupported_exclude_patterns_warn_individually_and_keep_other_patterns() {
+    let files = [
+        source(
+            "shop/.likec4rc",
+            r#"{"name":"shop","exclude":["!keep.c4","old/**","src/@(a|b).c4","!(zz)*.c4","*.bak.c4"]}"#,
+        ),
+        source("shop/m.c4", "model {}"),
+        source("shop/old/invalid.c4", "ignored"),
+        source("shop/test.bak.c4", "ignored"),
+    ];
+    let projects = Projects::new(&files);
+    assert_eq!(projects.name(projects.first()), "shop");
+    let ws = projects.load(projects.first());
+    assert_eq!(ws.diagnostics.len(), 3, "{:?}", ws.diagnostics);
+    for (d, pattern) in ws.diagnostics.iter().zip(["!keep.c4", "src/@(a|b).c4", "!(zz)*.c4"]) {
+        assert_eq!(d.severity, Severity::Warning);
+        assert_eq!(d.file, "shop/.likec4rc");
+        assert!(d.message.contains(pattern) && d.message.contains("not supported yet"), "{d}");
+    }
+}

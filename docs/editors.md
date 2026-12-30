@@ -280,6 +280,11 @@ model. [Configured projects](language.md#projects-and-imports) have
 separate names. Go to definition, references and rename follow imports
 across projects. If the editor names no folder, only open files are read.
 
+The server follows [project file selection](language.md#project-files).
+Add a shared include directory outside the current project to your
+workspace folders or pass both paths to the server. Excluded sources
+stay out of the model even when open in the editor.
+
 To read other folders instead, add them to the command as absolute paths,
 as in `rustc4 lsp /work/shop /work/billing`.
 

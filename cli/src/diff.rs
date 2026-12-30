@@ -33,7 +33,12 @@ pub(super) fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
     if o.paths.iter().any(|p| p.extension().is_some_and(|e| e == "json") && !inputs::config(p)) {
         return Err("Give local model files or directories, not JSON bundles.".into());
     }
-    let sources = inputs::read(&o.paths, o.project.as_deref(), err)?.sources;
+    let input = inputs::read(&o.paths, o.project.as_deref(), err)?;
+    // Edits require validation against every participating source.
+    if let Some(error) = input.selection_errors.first() {
+        return Err(error.to_string());
+    }
+    let sources = input.sources;
     let projects = Projects::new(&sources);
     let edits = projects.diff_edits(projects.first(), name, action)?;
     let mut changed = BTreeMap::new();

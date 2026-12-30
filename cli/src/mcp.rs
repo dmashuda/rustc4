@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use c4_model::{Source, Workspace, plural};
+use c4_model::{Workspace, plural};
 use c4_query::Direction;
 use c4_review::{Author, Change, Review};
 use serde_json::{Value, json};
@@ -342,7 +342,7 @@ fn tool_question(name: &str, args: &Value) -> Result<Question, String> {
 pub struct Server {
     paths: Vec<PathBuf>,
     project: Option<String>,
-    sources: Vec<Source>,
+    inputs: crate::inputs::Inputs,
     workspace: Workspace,
     /// The file the review is kept in.
     review: PathBuf,
@@ -357,8 +357,15 @@ pub struct Server {
 impl Server {
     pub fn new(paths: Vec<PathBuf>, project: Option<String>) -> Server {
         let review = review::file_for(&paths);
-        let (sources, workspace) = (Vec::new(), Workspace::default());
-        let mut server = Server { paths, project, sources, workspace, review, tell: TELL, told: None };
+        let mut server = Server {
+            paths,
+            project,
+            inputs: Default::default(),
+            workspace: Workspace::default(),
+            review,
+            tell: TELL,
+            told: None,
+        };
         server.refresh();
         server
     }
@@ -434,12 +441,16 @@ impl Server {
         else {
             return;
         };
-        let sources = inputs.sources;
-        let same = sources.len() == self.sources.len()
-            && sources.iter().zip(&self.sources).all(|(a, b)| a.name == b.name && a.text == b.text);
+        let same = inputs.selection_errors == self.inputs.selection_errors
+            && inputs.sources.len() == self.inputs.sources.len()
+            && inputs
+                .sources
+                .iter()
+                .zip(&self.inputs.sources)
+                .all(|(a, b)| a.name == b.name && a.text == b.text);
         if !same {
-            self.workspace = c4_model::load(&sources);
-            self.sources = sources;
+            self.workspace = inputs.workspace();
+            self.inputs = inputs;
         }
     }
 

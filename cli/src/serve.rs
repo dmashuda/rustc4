@@ -88,22 +88,24 @@ fn lock(live: &Mutex<Live>) -> MutexGuard<'_, Live> {
 type Stamp = Vec<(PathBuf, Option<(Option<SystemTime>, u64)>)>;
 
 /// `named`: the files the sources name (icons, descriptions), there or not.
-fn stamp(paths: &[PathBuf], named: &[String]) -> Stamp {
+fn stamp(paths: &[PathBuf], named: &[String]) -> (Stamp, Vec<c4_model::Diagnostic>) {
     let mut files = Vec::new();
     for path in paths {
         if inputs::collect(path, &mut files, &mut drop).is_err() {
             files.push(path.clone());
         }
     }
+    let errors = inputs::select_files(paths, &mut files, &mut drop);
     let assets = inputs::Assets::new(paths);
     files.extend(named.iter().filter_map(|name| assets.file(name)));
-    files
+    let times = files
         .into_iter()
         .map(|file| {
             let seen = stamp_of(file.metadata());
             (file, seen)
         })
-        .collect()
+        .collect();
+    (times, errors)
 }
 
 /// When a file was written and how long it is; `None` if it is not there.
@@ -183,6 +185,7 @@ fn counts(ws: &Workspace) -> String {
 pub struct Server {
     listener: TcpListener,
     watched: Vec<String>,
+    selection_errors: Vec<c4_model::Diagnostic>,
     paths: Vec<PathBuf>,
     project: Option<String>,
     shared: Arc<Shared>,
@@ -202,7 +205,8 @@ impl Server {
         review: Option<PathBuf>,
         err: &mut dyn Write,
     ) -> Result<Server, String> {
-        let inputs::Inputs { sources, watched } = inputs::read(&paths, project.as_deref(), err)?;
+        let inputs::Inputs { sources, watched, selection_errors } =
+            inputs::read(&paths, project.as_deref(), err)?;
         let (mut said, mut baseline) = (String::new(), Vec::new());
         if let Some(file) = &review {
             // One that is not a review is not written over: say so now.
@@ -227,7 +231,7 @@ impl Server {
             let mut live = lock(&shared.live);
             live.bundle = shared.bundle(&live.sources, &live.baseline)?;
         }
-        Ok(Server { listener, paths, project, shared: Arc::new(shared), watched })
+        Ok(Server { listener, paths, project, shared: Arc::new(shared), watched, selection_errors })
     }
 
     pub fn addr(&self) -> Result<SocketAddr, String> {
@@ -238,10 +242,11 @@ impl Server {
     /// the process is stopped.
     pub fn run(self, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
         let addr = self.addr()?;
-        let Server { listener, paths, project, shared, mut watched } = self;
+        let Server { listener, paths, project, shared, mut watched, mut selection_errors } = self;
         {
             let live = lock(&shared.live);
-            let ws = c4_model::load(&live.sources);
+            let mut ws = c4_model::load(&live.sources);
+            ws.diagnostics.extend_from_slice(&selection_errors);
             report(&ws, err);
             let _ = writeln!(out, "http://{addr}: {}; following the files (ctrl-c stops)", counts(&ws));
         }
@@ -279,10 +284,11 @@ impl Server {
                 .and_then(|input| Ok((shared.bundle(&input.sources, &live.baseline)?, input)));
             match read {
                 // Written again with the same in it.
-                Ok((same, _)) if same == live.bundle => {}
+                Ok((same, input)) if same == live.bundle && input.selection_errors == selection_errors => {}
                 Ok((new, input)) => {
+                    let ws = input.workspace();
+                    selection_errors = input.selection_errors;
                     let sources = input.sources;
-                    let ws = c4_model::load(&sources);
                     report(&ws, err);
                     let _ = writeln!(out, "changed: {}", counts(&ws));
                     watched = input.watched;
