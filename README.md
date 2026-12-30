@@ -21,9 +21,8 @@ The diagram is redrawn as you type.
 
 > **Status: early.** The command line, the supported language and the
 > exported JSON may change between releases. rustc4 is an independent
-> project, not affiliated with LikeC4. It reads the same language, apart
-> from the features listed under
-> [not supported yet](docs/language.md#not-supported-yet).
+> project unaffiliated with LikeC4. See [LikeC4 compatibility](docs/compatibility.md)
+> for deliberate differences and migration advice.
 
 ## What a model looks like
 
@@ -57,15 +56,18 @@ this model, [`examples/shop.c4`](examples/shop.c4).
 
 ## Install
 
-The [v0.10.0 release](https://github.com/dmashuda/rustc4/releases/tag/v0.10.0)
+The [v0.11.0 release](https://github.com/dmashuda/rustc4/releases/tag/v0.11.0)
 includes Linux x86_64 and aarch64, macOS arm64 and Windows x86_64 builds.
+For newer features on `main`, such as project imports, named diffs and
+saved layouts, [build from source](docs/install.md#build-from-source).
+
 On Linux x86_64, run these commands in an empty directory to check the
-archive against the v0.10.0 checksum before installing.
+archive against the v0.11.0 checksum before installing.
 
 ```bash
-version=v0.10.0
+version=v0.11.0
 archive="rustc4-$version-linux-x86_64.tar.gz"
-sha256=b6d1ce970ecbbdba8860cab774b3d57917fce2688e9767d2e0b910611135ab0d
+sha256=9905ef46aca68aaede2ecb78a2ef11729e167870e452a465b8de358d7888a2e5
 curl -fLO "https://github.com/dmashuda/rustc4/releases/download/$version/$archive" &&
   printf '%s  %s\n' "$sha256" "$archive" | sha256sum --check - &&
   tar -xzf "$archive" &&
@@ -104,10 +106,9 @@ as `check` for CI and `build`, which writes the viewer as a static site. A
 built site includes the model source, so anyone who can open the site can
 read your model.
 
-The other [examples](examples) are separate models, so run one model at a
-time. rustc4 combines the `.c4` and `.likec4` files it finds in a directory
-into one model, and `rustc4 check examples` fails with errors such as
-`There is already a view 'index'`.
+Try one [example](examples) at a time. They have no project configurations,
+so `rustc4 check examples` combines them and reports duplicate names such
+as `There is already a view 'index'`.
 
 - [`rustc4.c4`](examples/rustc4.c4) shows how rustc4 draws itself. Run
   `rustc4 serve examples/rustc4.c4` and double-click either arrow from
@@ -116,6 +117,8 @@ into one model, and `rustc4 check examples` fails with errors such as
   checks a domain and signs its certificate, drawn from its public source.
 - [`bigbank.c4`](examples/bigbank.c4) is LikeC4's own example.
 - [`delivery/`](examples/delivery) has icons, sizes, `where` and legends.
+- [`receipts.c4`](examples/receipts.c4) shows how to preview a
+  [named diff](docs/language.md#named-diffs).
 - [`library/`](examples/library) has relationship styles and Markdown
   descriptions.
 
@@ -136,34 +139,31 @@ Analytics service appears in green. [Set up a review](docs/review.md).
 | Guide | What it covers |
 | --- | --- |
 | [Command line](docs/cli.md) | Every command and option, the viewer, legends, icons |
-| [Language](docs/language.md) | The supported parts of LikeC4, with examples, and what is missing |
+| [Language](docs/language.md) | Project configuration, imports, model syntax, views and styles |
+| [LikeC4 compatibility](docs/compatibility.md) | How to migrate, what differs and why |
 | [Many repositories](docs/multi-repo.md) | Keeping each system's model in its own repository and reading them as one |
-| [Editors](docs/editors.md) | Problems as you type, completion and rename, with setup for Neovim, Helix, Emacs, VS Code, JetBrains IDEs, Sublime Text and Claude Code |
+| [Editors](docs/editors.md) | Problems as you type, completion, rename and formatting, with setup for Neovim, Helix, Emacs, VS Code, JetBrains IDEs, Sublime Text and Claude Code |
 | [MCP](docs/mcp.md) | Letting an AI assistant query the model, and asking the same questions from the shell |
 | [Design review](docs/review.md) | Commenting on diagrams while an assistant edits the model |
 | [Installing](docs/install.md) | Release binaries, the container image, building from source |
 
 ## How it differs from LikeC4
 
-rustc4 is a separate implementation of the same language, not a fork.
+- **One binary.** The CLI, viewer, MCP server and language server ship
+  together. You can draw diagrams offline without installing Graphviz.
+  Expect differences in spacing and line routes.
+- **Local icons.** Supply the [images you use](docs/cli.md#icons-and-description-files).
+  rustc4 skips remote downloads to prevent models from making network
+  requests. Leaving out icon packs keeps the binary small and lets you
+  choose icons whose licenses fit your project.
+- **Multiple repositories.** Combine files into [one model](docs/multi-repo.md)
+  or use [projects and imports](docs/language.md#projects-and-imports)
+  to keep names and views separate.
+- **Design review.** [Comment on diagrams](docs/review.md) and compare
+  changes with the design you last accepted.
 
-- **One binary.** The CLI, the web viewer, the MCP server and the language
-  server ship together, with no runtime to install.
-- **Its own layout.** rustc4 does not use Graphviz, so expect spacing and
-  line routes that differ from LikeC4's. The same source produces the same
-  diagram in the CLI and in the browser, on every platform.
-- **One model from many repositories.** Every command accepts several paths
-  and reads them as a single model. See
-  [many repositories](docs/multi-repo.md).
-- **Design review with an AI assistant.** You comment on the diagrams, the
-  assistant edits the model, and the viewer marks what was added, changed
-  or removed since the design you last accepted. See
-  [design review](docs/review.md).
-- **Not all of the language yet.** Run `rustc4 check` to catch
-  [unsupported features](docs/language.md#not-supported-yet). Some
-  differences produce no warning, so compare your diagrams before
-  migrating. See
-  [LikeC4 compatibility](https://rustc4.com/docs/compatibility/).
+See [LikeC4 compatibility](docs/compatibility.md#deliberate-differences)
+for view order, generated IDs and read-only layouts.
 
 ## Contributing
 

@@ -12,15 +12,15 @@ Windows (x86_64). On an Intel Mac, use the
 Download the archive for your platform and `SHA256SUMS` from
 [the latest release](https://github.com/dmashuda/rustc4/releases/latest)
 into an empty directory. The commands on this page use
-[v0.10.0](https://github.com/dmashuda/rustc4/releases/tag/v0.10.0). If you
-download another version, change `v0.10.0` in the file names to match.
+[v0.11.0](https://github.com/dmashuda/rustc4/releases/tag/v0.11.0). If you
+download another version, change `v0.11.0` in the file names to match.
 
 | Platform | Archive |
 | --- | --- |
-| Linux x86_64 | `rustc4-v0.10.0-linux-x86_64.tar.gz` |
-| Linux aarch64 | `rustc4-v0.10.0-linux-aarch64.tar.gz` |
-| macOS arm64 | `rustc4-v0.10.0-macos-arm64.tar.gz` |
-| Windows x86_64 | `rustc4-v0.10.0-windows-x86_64.zip` |
+| Linux x86_64 | `rustc4-v0.11.0-linux-x86_64.tar.gz` |
+| Linux aarch64 | `rustc4-v0.11.0-linux-aarch64.tar.gz` |
+| macOS arm64 | `rustc4-v0.11.0-macos-arm64.tar.gz` |
+| Windows x86_64 | `rustc4-v0.11.0-windows-x86_64.zip` |
 
 ### Verifying a download
 
@@ -34,13 +34,13 @@ sha256sum --check --ignore-missing SHA256SUMS
 The output must name your archive and report `OK`.
 
 ```
-rustc4-v0.10.0-linux-x86_64.tar.gz: OK
+rustc4-v0.11.0-linux-x86_64.tar.gz: OK
 ```
 
-On macOS, run `shasum -a 256 rustc4-v0.10.0-macos-arm64.tar.gz` and compare
+On macOS, run `shasum -a 256 rustc4-v0.11.0-macos-arm64.tar.gz` and compare
 the result with the line for that file in `SHA256SUMS`. On Windows, do the
 same with PowerShell's
-`Get-FileHash .\rustc4-v0.10.0-windows-x86_64.zip -Algorithm SHA256`.
+`Get-FileHash .\rustc4-v0.11.0-windows-x86_64.zip -Algorithm SHA256`.
 
 If the check fails, do not unpack the archive. Download both files again.
 To also check who built the archive,
@@ -54,7 +54,7 @@ aarch64 or macOS, first change the platform in the first line to
 `linux-aarch64` or `macos-arm64`.
 
 ```bash
-name=rustc4-v0.10.0-linux-x86_64
+name=rustc4-v0.11.0-linux-x86_64
 tar -xzf "$name.tar.gz"
 mkdir -p "$HOME/.local/bin"
 install -m 755 "$name/rustc4" "$HOME/.local/bin/rustc4"
@@ -69,8 +69,8 @@ On Windows, extract the ZIP and add the directory containing `rustc4.exe`
 to your `PATH`.
 
 ```powershell
-Expand-Archive .\rustc4-v0.10.0-windows-x86_64.zip -DestinationPath .\unpacked
-.\unpacked\rustc4-v0.10.0-windows-x86_64\rustc4.exe --help
+Expand-Archive .\rustc4-v0.11.0-windows-x86_64.zip -DestinationPath .\unpacked
+.\unpacked\rustc4-v0.11.0-windows-x86_64\rustc4.exe --help
 ```
 
 ### Check who built the archive
@@ -80,21 +80,21 @@ To check who built the archive and from which source, use a current
 Put the name of the file you downloaded in the first line.
 
 ```bash
-gh attestation verify rustc4-v0.10.0-linux-x86_64.tar.gz \
+gh attestation verify rustc4-v0.11.0-linux-x86_64.tar.gz \
   --repo dmashuda/rustc4 \
   --signer-workflow dmashuda/rustc4/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.10.0 \
-  --source-digest 53c34e6b724ea0c0b495eb02bbf866d6fda5018d \
+  --source-ref refs/tags/v0.11.0 \
+  --source-digest 072eba0730b5b87882ce76f17d178a9302b20587 \
   --deny-self-hosted-runners
 ```
 
-The command checks the v0.10.0 tag, source commit, signing workflow and
+The command checks the v0.11.0 tag, source commit, signing workflow and
 runner type. For another version, change the tag and the commit.
 
 ### Software bill of materials (SBOM)
 
 `SHA256SUMS` and the attestation command also cover
-`rustc4-v0.10.0.cdx.json`, the CycloneDX software bill of materials
+`rustc4-v0.11.0.cdx.json`, the CycloneDX software bill of materials
 (SBOM). It lists locked Rust and npm packages and their archive hashes,
 including development and editor dependencies. It does not identify which
 packages are linked into each binary or cover toolchains, OS libraries or
@@ -108,17 +108,17 @@ contains only `rustc4` and a font for PNGs. There is no shell: what
 follows the image name is the `rustc4` command.
 
 Tags can move, and each stable release moves `latest`. The commands below
-use the digest of the v0.10.0 image, which cannot change and covers both
+use the digest of the v0.11.0 image, which cannot change and covers both
 architectures.
 
 Verify the image and pull it while you are online. You need Docker and
 the GitHub CLI, signed in with `gh auth login`.
 
 ```bash
-image=ghcr.io/dmashuda/rustc4@sha256:9d4238e157321d7bda88a544487d2a398abdd3157c32b5c4e9ddce8b31a8ee71
+image=ghcr.io/dmashuda/rustc4@sha256:7900fbe04b25d869460d5ee51646bfe7448537ad5b41907fa527205bdef3c862
 gh attestation verify "oci://$image" --repo dmashuda/rustc4 \
   --signer-workflow dmashuda/rustc4/.github/workflows/release.yml \
-  --source-ref refs/tags/v0.10.0 --deny-self-hosted-runners &&
+  --source-ref refs/tags/v0.11.0 --deny-self-hosted-runners &&
   docker pull "$image"
 ```
 

@@ -175,6 +175,10 @@ A review and its baseline are stored beside the first input path.
 | A file, `shop.c4` | `shop.review.json` | `shop.baseline.json` |
 
 Use the same paths in the same order for `serve`, `mcp` and `accept`.
+For [multiple projects](cli.md#paths), also pass the same `--project <name>`
+to each command. The first input path determines where review files
+live, so changing the project name alone does not separate reviews.
+
 These files must be regular files, not links. Keep their directory
 writable when posting comments or accepting a design.
 

@@ -4,7 +4,15 @@ Add one workflow file to your repository to check the model on every pull reques
 
 ## Who can read your model source
 
-Anyone who can open the site can read your model files in full, with the icons and description files they use. A GitHub Pages site is open to everyone on the internet, even when the repository is private, unless your organization uses GitHub Enterprise Cloud and [publishes the site privately](https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site).
+Anyone who can open the site can read sources from all supplied projects,
+including configuration, icons, descriptions and saved layouts. GitHub Pages
+sites are public even for private repositories unless your organization uses
+GitHub Enterprise Cloud and [publishes the site privately](https://docs.github.com/en/enterprise-cloud@latest/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site).
+
+The workflow uses the stable release. If you rely on `exclude` or
+`include.paths`, use a version that supports them. They were added after
+v0.11.0. Before you merge the workflow, run the build locally, read the
+warnings and inspect `dist/model.json` for files you meant to leave out.
 
 To share one diagram instead, [export it](cli.md#export) as an SVG and inspect the file before you send it.
 

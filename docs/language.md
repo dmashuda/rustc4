@@ -1,17 +1,10 @@
 # The language
 
-rustc4 reads the [LikeC4](https://likec4.dev) language, apart from the
-features listed under [Not supported yet](#not-supported-yet).
-
-Run [`rustc4 check`](cli.md#check) to catch unsupported features. Some
-differences produce no warning, so compare your diagrams before migrating.
-A feature that `check` does catch is reported as a warning and skipped:
-
-```
-shop.c4:3:13: warning: Legacy inline layout ignored. Save the view as a .likec4.snap file.
-```
-
-The rest of the model is still drawn.
+rustc4 reads models written in the [LikeC4](https://likec4.dev) language.
+If you are migrating a model, start with the
+[compatibility guide](compatibility.md). It explains the differences
+that can affect your diagrams even when [`rustc4 check`](cli.md#check)
+succeeds.
 
 Most examples on this page are fragments. To run one, add a `specification`
 that declares the kinds and tags it uses, and the elements it names. The
@@ -22,22 +15,28 @@ If you are new to the language, start with LikeC4's own documentation:
 most of what it says applies here.
 
 - [Files](#files)
+- [Projects and imports](#projects-and-imports)
+- [Project files and exclusions](#project-files)
+- [Icon declarations](#icon-declarations)
 - [specification](#specification): the kinds of element and relationship
 - [model](#model): elements and relationships
 - [Named diffs](#named-diffs)
 - [views](#views): what to draw
+- [Manual layouts](#manual-layouts)
 - [Dynamic views](#dynamic-views): steps in order, or a sequence diagram
 - [deployment](#deployment): where things run
 - [global](#global): named rules that views share
 - [Styles](#styles)
 - [Markdown](#markdown)
+- [Deliberate differences](#deliberate-differences)
 - [Not supported yet](#not-supported-yet)
 
 ## Files
 
 A model is any number of `.c4` or `.likec4` files, read together. A file
-holds top-level blocks (`specification`, `model`, `deployment`, `views`,
-`global`, `likec4lib`), in any order and as many of each as you like.
+can contain [imports](#projects-and-imports) and top-level blocks
+(`specification`, `model`, `deployment`, `views`, `global`, `likec4lib` and
+[`diff`](#named-diffs)) in any order.
 
 ```
 // A comment to the end of the line.
@@ -64,11 +63,11 @@ the runbook at the root of the site hosting the viewer.
 
 ### Projects and imports
 
-Files in the same project share names. Files without a configuration
-belong to one default project. To give a project its own names, put a
-JSON file called `.likec4rc`, `.likec4.config.json` or `likec4.config.json`
-in its directory. The nearest configuration among the supplied files
-applies to each model file.
+Files in the same project share names. Files outside configured
+projects and their [includes](#project-files) share the default project.
+To give a project its own names, put a JSON file called `.likec4rc`,
+`.likec4.config.json` or `likec4.config.json` in its directory. The nearest
+configuration among the supplied files applies to each model file.
 
 For example, put `{"name":"payments"}` in `payments/.likec4rc` and the
 following in `payments/model.c4`.
@@ -599,8 +598,9 @@ views 'Payments' {
 ```
 
 Element, dynamic and deployment views all accept `order`. A view that
-extends another has its own position. The viewer still opens `index`
-by default.
+extends another has its own position. Give each view a distinct number
+to [match LikeC4's order](compatibility.md#view-order-and-generated-ids)
+when using `extends`. The viewer still opens `index` by default.
 
 `rustc4 views`, `rustc4 query`, the MCP server and the language server name
 a view by its whole path, `Payments / Cards / Checkout`, with a slash in a
@@ -822,8 +822,10 @@ by LikeC4 work.
 }
 ```
 
-Use the full ID of each visible node, including groups. Coordinates
-start at the top left. Optional `bounds` set the canvas and its origin.
+Use the full ID of each visible node, including groups. rustc4 maps
+LikeC4 group IDs such as `@gr1` to [its own IDs](compatibility.md#view-order-and-generated-ids)
+such as `@group1`. Coordinates start at the top left. Optional `bounds`
+set the canvas and its origin.
 The drawing expands to fit labels and routes. Very small boxes can grow
 to fit the shape's minimum dimensions.
 
@@ -1169,27 +1171,24 @@ Limitations:
 - `rustc4 query` and the MCP server return a description as written, not
   rendered.
 
+## Deliberate differences
+
+rustc4 renders offline. For a remote or bundled icon, supply a
+[local image](cli.md#icons-and-description-files). See
+[LikeC4 compatibility](compatibility.md#deliberate-differences) for the
+reasons behind local file access, icon licensing, view order, group IDs
+and read-only layouts.
+
 ## Not supported yet
 
-rustc4 reads everything in this list but does not draw it, or not fully.
-Each use is reported as a warning, with its file, line and column.
-The rest of the model is drawn as usual, and a warning does not
-change the [exit status](cli.md#exit-status).
+rustc4 warns about these inputs and draws the rest of the model.
 
-Views:
+- Legacy inline layout comments. Save a [manual layout](#manual-layouts)
+  in a `.likec4.snap` file.
+- Icons in formats other than SVG, PNG, JPEG, GIF or WebP.
+- `descriptionFile` paths with extensions other than `.md`, `.markdown`,
+  `.mdx` or `.txt`.
 
-- legacy inline layout comments. Save a [manual layout](#manual-layouts) in a `.likec4.snap` file.
-
-Styles:
-
-- HTTP and HTTPS icons. Save the image locally or use a
-  [data URL](cli.md#icons-and-description-files). Ordinary links still
-  open when clicked.
-- LikeC4's bundled icon packs. A name such as `tech:rust` is looked for as
-  `./icons/tech/rust.svg` beside the source file, and is a warning when
-  that file is not there.
-- icon files that are not SVG, PNG, JPEG, GIF or WebP
-
-Model:
-
-- a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`
+Check the [limits on exclusion patterns](#project-files) before you
+publish. A warning about a skipped pattern means the files it would
+have excluded may still be in the bundle or site.

@@ -264,7 +264,9 @@ from instead.
   cursor is, a property's values (`shape`, `color`, `head`), an element
   wherever a name goes, what is inside it after a dot (`shop.`), a kind
   after `name =`, a relationship kind in `-[ ]->`, a view after
-  `navigateTo`, a tag after `#`.
+  `navigateTo`, a tag after `#` and
+  [declared icon names](language.md#icon-declarations) after a collection
+  prefix such as `tech:`.
 - **Find references**: everywhere an element is written, in every file,
   and everything of a kind.
 - **Rename** an element, a deployment node or an instance from any place
@@ -301,5 +303,6 @@ editors, save a model file to refresh snapshot warnings.
 ## See the diagrams while you edit
 
 Run [`rustc4 serve <folder>`](cli.md#serve) in a terminal and open
-http://127.0.0.1:8080 beside the editor. It redraws whenever a file is
-saved.
+http://127.0.0.1:8080 beside the editor. It redraws when you save.
+For [multiple projects](cli.md#paths), include the imported projects and
+select the one to preview, for example `rustc4 serve shop payments --project shop`.
