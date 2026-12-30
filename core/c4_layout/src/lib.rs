@@ -14,7 +14,7 @@ pub mod theme;
 
 use std::collections::BTreeMap;
 
-use c4_model::{Comparison, ComputedView, ViewEdge};
+use c4_model::{Comparison, ComputedView, Routing, ViewEdge};
 
 pub use diagram::{
     Anchor, Delta, DeployedEnds, Diagram, Divider, Edge, Frame, Icon, Label, Legend, Lifeline, LineStyle,
@@ -102,7 +102,10 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
                 let fill = theme::caption_fill(&edge.style.color, colors);
                 let labels = draw::edge_labels(words, route.label, horizontal, &fill);
                 let ink = labels.iter().zip(&words.lines).map(|(label, line)| label.ink(line.width));
-                let stroke = graph::stroke::finish(route.points, &edge.style, ink);
+                let stroke = match view.routing {
+                    Routing::Spline => graph::stroke::finish(route.points, &edge.style, ink),
+                    Routing::Ortho => graph::stroke::straight(route.points, &edge.style),
+                };
                 draw::edge(edge, stroke, labels, fill, colors)
             })
             .collect();
@@ -129,9 +132,12 @@ pub fn layout_with(view: &ComputedView, colors: &BTreeMap<String, String>, optio
         d
     } else {
         let ranks = measure::ranks(view, &index);
-        let render = |placed, horizontal| {
+        let render = |mut placed, horizontal| {
+            if view.routing == Routing::Ortho {
+                graph::ortho::route(&mut placed, &in_nodes, &in_edges);
+            }
             let mut d = draw(placed, horizontal);
-            graph::labels::associate(&mut d, &in_nodes);
+            graph::labels::associate(&mut d, &in_nodes, view.routing);
             d
         };
         graph::planning::plan(view, &in_nodes, &in_edges, &ranks, render)

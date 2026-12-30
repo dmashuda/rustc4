@@ -639,10 +639,7 @@ views {
     assert!(ws.diagnostics.iter().all(|d| d.severity == Severity::Warning), "{messages:#?}");
     assert_eq!(
         messages,
-        [
-            "10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file.",
-            "19:'ortho' routing is not supported yet; lines are drawn as curves.",
-        ]
+        ["10:A description from a file like './a.docx' is not supported yet; use a .md or .txt file."]
     );
     assert_eq!(ws.model.colors["glass"], "#00000080");
     assert_eq!(ws.model.colors["glass2"], ws.model.colors["glass"]);
@@ -2688,4 +2685,34 @@ fn separate_lines_from_deployed_parts_keep_their_ids_when_reordered() {
     assert_eq!(a.len(), 2);
     assert_ne!(a["prod.x.read"], a["prod.x.write"]);
     assert_eq!(a, ids("x.write -> y 'call' x.read -> y 'call'"));
+}
+
+#[test]
+fn routing_is_inherited_independently_of_direction_and_spacing() {
+    use crate::Routing::{Ortho, Spline};
+    let ws = load(&[Source {
+        name: "routing.c4".into(),
+        text: "
+        specification { element box }
+        model { a = box b = box a -> b }
+        views {
+            view plain { include * }
+            view base { include * autoLayout LeftRight 120 40 60 ortho }
+            view turn extends base { autoLayout BottomTop }
+            view smooth extends turn { routing: spline }
+            view explicit { routing ortho include * autoLayout TopBottom spline }
+            view reset extends base { autoLayout TopBottom spline }
+        }"
+        .into(),
+    }]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    let view = |id| ws.model.compute_view(id).unwrap();
+    assert_eq!(view("plain").routing, Spline);
+    assert_eq!(view("base").routing, Ortho);
+    assert_eq!(view("base").compound_gap, Some(60.0));
+    assert_eq!(view("turn").routing, Ortho);
+    assert_eq!(view("turn").direction, Direction::BottomTop);
+    assert_eq!(view("smooth").routing, Spline);
+    assert_eq!(view("explicit").routing, Ortho);
+    assert_eq!(view("reset").routing, Spline);
 }

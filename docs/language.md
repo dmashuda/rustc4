@@ -8,7 +8,7 @@ differences produce no warning, so compare your diagrams before migrating.
 A feature that `check` does catch is reported as a warning and skipped:
 
 ```
-shop.c4:3:13: warning: 'ortho' routing is not supported yet; lines are drawn as curves.
+shop.c4:3:13: warning: Manual layout is not supported yet; this view is laid out automatically.
 ```
 
 The rest of the model is still drawn.
@@ -712,6 +712,26 @@ For example, `autoLayout TopBottom 160 24 80` puts rows 160 pixels apart
 and leaves 24 pixels between ordinary boxes in a row. Beside a top-level
 container it leaves 80 pixels. Spacing inside the container stays the same.
 
+### Line routing
+
+Lines follow smooth curves by default (`spline`). For horizontal and
+vertical segments with right-angle turns, set `routing ortho` on a view.
+You can also put `ortho` after the direction and any distances in
+`autoLayout`.
+
+```
+view orders {
+  include *
+  autoLayout LeftRight 120 60 ortho
+}
+view detail extends orders {
+  routing spline
+}
+```
+
+Changing the layout direction alone keeps the inherited routing. When a
+view sets both `routing` and an `autoLayout` suffix, `routing` takes precedence.
+
 ### group
 
 A group draws a titled frame around the elements it includes. It belongs to
@@ -1027,8 +1047,7 @@ change the [exit status](cli.md#exit-status).
 
 Views:
 
-- manual layout (the view is laid out automatically), and `ortho` line
-  routing (lines are drawn as curves)
+- manual layout (the view is laid out automatically)
 
 Styles:
 

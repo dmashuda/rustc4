@@ -761,3 +761,129 @@ fn playground_production_keeps_replicas_together_inside_the_cluster() {
         }
     }
 }
+
+fn check_ortho(d: &Diagram) {
+    check_clearance(d);
+    for edge in &d.edges {
+        for leg in edge.path.windows(4).step_by(3) {
+            assert!(
+                leg.iter().all(|p| p.x == leg[0].x) || leg.iter().all(|p| p.y == leg[0].y),
+                "{}: {} has a diagonal {leg:?}",
+                d.id,
+                edge.id
+            );
+            assert_ne!(leg[0], leg[3], "{}: {} collapsed a leg", d.id, edge.id);
+        }
+    }
+}
+
+#[test]
+fn orthogonal_routing_clears_examples() {
+    for source in [
+        include_str!("../../../examples/shop.c4"),
+        include_str!("../../../examples/bigbank.c4"),
+        include_str!("../../../examples/library/library.c4"),
+        include_str!("../../../examples/delivery/delivery.c4"),
+    ] {
+        let model =
+            c4_model::load(&[c4_model::Source { name: "example.c4".into(), text: source.into() }]).model;
+        for def in &model.views {
+            let mut view = model.compute_view(&def.id).unwrap();
+            view.routing = c4_model::Routing::Ortho;
+            for dir in
+                [Direction::TopBottom, Direction::BottomTop, Direction::LeftRight, Direction::RightLeft]
+            {
+                view.direction = dir;
+                view.explicit_direction = true;
+                check_ortho(&crate::layout(&view, &model.colors));
+            }
+        }
+    }
+}
+
+#[test]
+fn orthogonal_detours_leave_space_for_both_markers_in_every_direction() {
+    for direction in ["TopBottom", "BottomTop", "LeftRight", "RightLeft"] {
+        let source = format!(
+            "specification {{ element box }}
+        model {{
+            a = box b = box c = box d = box
+            a -> b 'call'
+            b -> c 'save'
+            a -> d 'ask'
+            d -> c 'send'
+            a -> c 'bypass' {{ head diamond tail normal }}
+        }}
+        views {{ view index {{ include * autoLayout {direction} ortho }} }}"
+        );
+        let ws = c4_model::load(&[c4_model::Source { name: "detour.c4".into(), text: source }]);
+        assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+        let view = ws.model.compute_view("index").unwrap();
+        let diagram = crate::layout(&view, &ws.model.colors);
+        check_ortho(&diagram);
+        assert_eq!(diagram, crate::layout(&view, &ws.model.colors));
+        let bypass = diagram.edges.iter().find(|e| e.title == "bypass").unwrap();
+        assert!(bypass.path.len() > 4);
+        assert_eq!(bypass.markers.len(), 2);
+        for (marker, port) in bypass.markers.iter().zip([bypass.path[0], *bypass.path.last().unwrap()]) {
+            let tip = marker.points[0];
+            assert!((tip.x == port.x) ^ (tip.y == port.y));
+        }
+    }
+}
+
+#[test]
+fn orthogonal_api_calls_from_different_apps_stay_distinct() {
+    let model = c4_model::load(&[c4_model::Source {
+        name: "bigbank.c4".into(),
+        text: include_str!("../../../examples/bigbank.c4").into(),
+    }])
+    .model;
+    let mut view = model.compute_view("apiApp").unwrap();
+    view.routing = c4_model::Routing::Ortho;
+    let d = crate::layout(&view, &model.colors);
+    check_ortho(&d);
+
+    // Two independent calls used to look like branches of the same line.
+    // Compare rendered runs so the test doesn't depend on port positions.
+    fn runs(e: &Edge) -> impl Iterator<Item = (bool, f64, f64, f64)> {
+        e.path.windows(4).step_by(3).map(|leg| {
+            let (a, b) = (leg[0], leg[3]);
+            if a.x == b.x {
+                (true, a.x, a.y.min(b.y), a.y.max(b.y))
+            } else {
+                (false, a.y, a.x.min(b.x), a.x.max(b.x))
+            }
+        })
+    }
+    for (i, e) in d.edges.iter().enumerate() {
+        if e.labels.iter().any(|l| l.text == "Makes API calls to") {
+            let [l, t, r, b] = e.label_bounds().unwrap();
+            let near = |edge: &Edge| {
+                crate::graph::stroke::path_hits(&edge.path, [l - 10.0, t - 10.0, r + 10.0, b + 10.0])
+            };
+            assert!(near(e), "{} lost its caption", e.id);
+            assert!(
+                !d.edges.iter().any(|other| other.id != e.id && near(other)),
+                "{} has an ambiguous caption",
+                e.id
+            );
+        }
+        for other in &d.edges[..i] {
+            if e.source == other.source
+                || e.target == other.target
+                || e.source == other.target
+                || e.target == other.source
+            {
+                continue;
+            }
+            for (vertical, axis, start, end) in runs(e) {
+                for (v, offset, lo, hi) in runs(other) {
+                    if v == vertical && (axis - offset).abs() <= 2.0 {
+                        assert!(end.min(hi) - start.max(lo) <= 20.0, "{} overlaps {}", e.id, other.id);
+                    }
+                }
+            }
+        }
+    }
+}

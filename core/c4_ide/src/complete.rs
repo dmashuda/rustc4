@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use c4_model::{
-    Arrow, Direction, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Rank, Shape, Size, Sizing,
-    StepWord, THEME_COLORS, Tree, TreeKind, Variant, Workspace, lexemes,
+    Arrow, Direction, GlobalKind, IconPosition, Lexeme, LexemeKind, Line, Model, Rank, Routing, Shape, Size,
+    Sizing, StepWord, THEME_COLORS, Tree, TreeKind, Variant, Workspace, lexemes,
 };
 
 /// What a suggestion is, for an editor's icon beside it.
@@ -136,7 +136,7 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         Some(Block::Group | Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody)
     );
     let first = statement.first().and_then(|l| word(l));
-    if let Some(values) = prev.and_then(values) {
+    if let Some(values) = prev.and_then(values).or_else(|| routing_values(text, statement)) {
         out.words(values, CompletionKind::Value);
         return out.found;
     }
@@ -242,6 +242,22 @@ fn dotted<'a>(statement: &[&'a Lexeme], dot: &Lexeme) -> Vec<&'a str> {
     path
 }
 
+/// A colon after routing, or a direction followed by up to three distances.
+fn routing_values(text: &str, statement: &[&Lexeme]) -> Option<&'static [&'static str]> {
+    match statement {
+        [key, colon] if word(key) == Some("routing") && written(text, colon) == ":" => Some(Routing::NAMES),
+        [key, direction, gaps @ ..]
+            if word(key) == Some("autoLayout")
+                && word(direction).and_then(Direction::parse).is_some()
+                && gaps.len() <= 3
+                && gaps.iter().all(|g| g.kind == LexemeKind::Number) =>
+        {
+            Some(Routing::NAMES)
+        }
+        _ => None,
+    }
+}
+
 /// What can follow a word that takes one of a few values.
 fn values(word: &str) -> Option<&'static [&'static str]> {
     Some(match word {
@@ -254,6 +270,7 @@ fn values(word: &str) -> Option<&'static [&'static str]> {
         "multiple" => &["true", "false"],
         "icon" => &["none"],
         "autoLayout" => Direction::NAMES,
+        "routing" => Routing::NAMES,
         "variant" => Variant::NAMES,
         "rank" => Rank::NAMES,
         _ => return None,
@@ -473,7 +490,7 @@ impl Out<'_> {
             }
             Some(Block::ViewBody | Block::DeploymentViewBody) => {
                 self.words(
-                    &["title", "description", "descriptionFile", "link", "order"],
+                    &["title", "description", "descriptionFile", "link", "order", "routing"],
                     CompletionKind::Property,
                 );
                 self.words(
@@ -483,7 +500,7 @@ impl Out<'_> {
             }
             Some(Block::DynamicBody) => {
                 self.words(
-                    &["title", "description", "descriptionFile", "link", "order"],
+                    &["title", "description", "descriptionFile", "link", "order", "routing"],
                     CompletionKind::Property,
                 );
                 self.words(&["include", "style", "autoLayout", "variant", "global"], CompletionKind::Keyword);

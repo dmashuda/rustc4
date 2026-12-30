@@ -214,7 +214,6 @@ views {
             "5:Unknown image alias '@'. Define it in imageAliases in the project configuration.",
             "6:An icon from a file like './c.bmp' is not supported yet; use an SVG, PNG, JPEG, GIF or WebP file, or a data:image URL.",
             "10:Manual layout is not supported yet; this view is laid out automatically.",
-            "12:'ortho' routing is not supported yet; lines are drawn as curves.",
         ]
     );
     assert_eq!((ws.model.elements.len(), ws.model.relations.len(), ws.model.views.len()), (3, 1, 2));

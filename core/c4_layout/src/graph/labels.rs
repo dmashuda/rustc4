@@ -33,7 +33,7 @@ pub(super) fn crowding(d: &Diagram) -> usize {
         .count()
 }
 
-pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
+pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode], routing: c4_model::Routing) {
     let mut labels: Vec<_> = d.edges.iter().map(ink).collect();
     let canvas = Bounds { left: MARGIN, top: MARGIN, right: d.width - MARGIN, bottom: d.height - MARGIN };
     let mut boxes = Vec::new();
@@ -79,7 +79,10 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                     })
             })
         };
-        let gap = if tight { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
+        // A caption centered between parallel runs can look attached to
+        // either one, even if both leave the usual label gap.
+        let gap =
+            if tight || routing == c4_model::Routing::Ortho { LABEL_GAP + TEXT_CLEARANCE } else { LABEL_GAP };
         if !detached && !rival(old, gap) && !overlaps(old) && (!tight || keep_alignment()) {
             continue;
         }
@@ -98,9 +101,13 @@ pub(crate) fn associate(d: &mut Diagram, nodes: &[InNode]) {
                 && !rival(r, 2.0 * LABEL_GAP)
         };
         if let Some(r) = closest(edge, old, detached, clear) {
+            // Move wrapped lines by the same rounded amount. A half-step
+            // offset can otherwise round adjacent baselines in opposite directions.
+            let first = edge.labels[0].y;
+            let dy = round(first + (r.top - old.top)) - first;
             for l in &mut d.edges[i].labels {
                 l.x = round(l.x + (r.left - old.left));
-                l.y = round(l.y + (r.top - old.top));
+                l.y = round(l.y + dy);
             }
             labels[i] = ink(&d.edges[i]);
         }
