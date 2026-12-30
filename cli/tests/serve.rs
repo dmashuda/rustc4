@@ -391,3 +391,16 @@ fn watching_a_single_source_tracks_included_files_and_skips_excludes() {
     std::fs::write(root.join("more/new.likec4"), "model {}").unwrap();
     assert_ne!(stamp(&paths, &[]), before);
 }
+
+#[test]
+fn watching_an_unavailable_include_detects_its_creation_even_when_empty() {
+    let root = crate::tests::scratch("serve-missing-include");
+    std::fs::write(root.join("m.c4"), "model {}").unwrap();
+    std::fs::write(root.join(".likec4rc"), r#"{"name":"shop","include":{"paths":["more"]}}"#).unwrap();
+    let paths = vec![root.clone()];
+    let before = stamp(&paths, &[]);
+    let server = Server::bind(paths.clone(), None, LOCAL, 0, true, None, &mut sink()).unwrap();
+    assert_eq!(server.selection_errors.len(), 1);
+    std::fs::create_dir(root.join("more")).unwrap();
+    assert_ne!(stamp(&paths, &[]), before);
+}

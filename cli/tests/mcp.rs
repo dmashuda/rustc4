@@ -511,3 +511,15 @@ fn proposal_comments_resolve_against_their_own_model_and_keep_their_scope() {
     assert!(report.contains("proposal plan, was on queue"), "{report}");
     assert!(tool(&mut server, "comment", args).1);
 }
+
+#[test]
+fn refresh_clears_include_errors_even_when_sources_are_unchanged() {
+    let root = crate::tests::scratch("mcp-missing-include");
+    std::fs::write(root.join("m.c4"), "model {}").unwrap();
+    std::fs::write(root.join(".likec4rc"), r#"{"name":"shop","include":{"paths":["more"]}}"#).unwrap();
+    let mut server = Server::new(vec![root.clone()], None);
+    assert!(server.workspace.errors().any(|d| d.message.contains("include.paths")));
+    std::fs::create_dir(root.join("more")).unwrap();
+    server.refresh();
+    assert_eq!(server.workspace.errors().count(), 0);
+}

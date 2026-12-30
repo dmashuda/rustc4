@@ -21,7 +21,7 @@ pub(super) struct Config {
 }
 
 impl Config {
-    fn read(source: &Source) -> Result<Self, String> {
+    fn read(source: &Source, diagnostics: &mut Vec<Diagnostic>) -> Result<Self, String> {
         let json: serde_json::Value =
             serde_json::from_str(&source.text).map_err(|e| format!("Invalid project JSON: {e}"))?;
         let name = json["name"].as_str().unwrap_or_default();
@@ -66,7 +66,7 @@ impl Config {
             aliases,
             implicit_views,
             layouts: layouts.into(),
-            selection: Selection::read(&source.name, &json)?,
+            selection: Selection::read(&source.name, &json, diagnostics)?,
         })
     }
 }
@@ -100,7 +100,7 @@ impl<'a> Projects<'a> {
             let message = if projects.roots.insert(dir, i).is_some() {
                 "Use only one LikeC4 configuration per directory.".into()
             } else {
-                match Config::read(file) {
+                match Config::read(file, &mut projects.diagnostics) {
                     Ok(config) if names.insert(config.name.clone()) => {
                         projects.configs.insert(i, config);
                         continue;

@@ -5,6 +5,13 @@ fn read(paths: &[PathBuf]) -> Result<Inputs, String> {
     super::read(paths, None, &mut std::io::sink())
 }
 
+fn assert_blocked_include(path: &Path) {
+    let input = read(&[path.to_owned()]).unwrap();
+    assert_eq!(input.sources.len(), 2);
+    assert_eq!(input.selection_errors.len(), 1);
+    assert!(input.workspace().errors().any(|d| d.message.contains("include.paths")));
+}
+
 const MODEL: &str = "specification { element box }
 model { one = box { descriptionFile ../shared/readme.md; icon ../shared/icon.svg } }";
 
@@ -158,7 +165,7 @@ fn sibling_sources_need_a_root_and_excludes_are_never_read_or_bundled() {
         .unwrap();
     fs::write(shared.join("api.likec4"), "model { api = service { descriptionFile ./docs.txt } }").unwrap();
     fs::write(shared.join("docs.txt"), "shared API").unwrap();
-    assert!(read(std::slice::from_ref(&shop)).err().unwrap().contains("include.paths"));
+    assert_blocked_include(&shop);
     for paths in [vec![root.clone()], vec![shop.clone(), shared.clone()], vec![shared, shop.clone(), shop]] {
         let sources = read(&paths).unwrap().sources;
         assert_eq!(sources.len(), 4);
@@ -227,7 +234,7 @@ fn an_include_path_cannot_follow_an_intermediate_symlink() {
     std::os::unix::fs::symlink(root.join("shared"), shop.join("link")).unwrap();
     fs::write(shop.join(".likec4rc"), r#"{"name":"shop","include":{"paths":["link/sub"]}}"#).unwrap();
     fs::write(shop.join("app.c4"), "model {}").unwrap();
-    assert!(read(&[shop.join("app.c4")]).err().unwrap().contains("include.paths"));
+    assert_blocked_include(&shop.join("app.c4"));
 }
 
 #[test]
@@ -240,7 +247,7 @@ fn implicit_includes_do_not_open_hidden_directories_or_nested_projects() {
         fs::write(root.join(dir).join("m.c4"), "secret").unwrap();
         fs::write(root.join(".likec4rc"), format!(r#"{{"name":"shop","include":{{"paths":["{dir}"]}}}}"#))
             .unwrap();
-        assert!(read(std::slice::from_ref(&model)).err().unwrap().contains("include.paths"));
+        assert_blocked_include(&model);
     }
     fs::create_dir_all(root.join("more/nested")).unwrap();
     fs::write(root.join("more/nested/.likec4rc"), r#"{"name":"nested"}"#).unwrap();

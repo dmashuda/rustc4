@@ -157,8 +157,10 @@ For example, put this in `shop/.likec4rc` and run
   match from each root. Matching a directory excludes its descendants.
   Use `*` and `?` within a name, `**` for zero or more directory levels,
   `[0-9]` for a range, `[^0-9]` for a character outside the range, and
-  `{c4,likec4}` for alternatives. Use forward slashes. Patterns starting
-  with `!` and nested braces are unsupported.
+  `{c4,likec4}` for alternatives. Use forward slashes and avoid nested braces.
+- rustc4 warns and skips each negated pattern (`!keep.c4`) or extended
+  glob (`!(zz)*.c4`). Other exclusions and project settings still apply.
+  Files covered only by a skipped pattern can appear in bundles and sites.
 
 ### Image aliases
 

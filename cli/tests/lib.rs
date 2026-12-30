@@ -607,3 +607,84 @@ fn json_and_svg_share_the_background_label_colors_and_opacity() {
         }
     }
 }
+
+#[test]
+fn an_unreachable_include_reports_an_error_but_keeps_the_local_model() {
+    let root = scratch("partial-includes");
+    let shop = root.join("shop");
+    std::fs::create_dir_all(shop.join("local")).unwrap();
+    std::fs::create_dir(root.join("shared")).unwrap();
+    std::fs::write(
+        shop.join(".likec4rc"),
+        r#"{"name":"shop","include":{"paths":["../shared","local","missing"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(shop.join("m.c4"), "specification { element service } model { app = service }").unwrap();
+    std::fs::write(shop.join("local/a.c4"), "model { local = service }").unwrap();
+    std::fs::write(root.join("shared/b.c4"), "model { outside = service }").unwrap();
+    let path = shop.to_str().unwrap();
+    let dest = root.join("out");
+    for args in
+        [vec!["check", path], vec!["views", path], vec!["export", "json", path, "-o", dest.to_str().unwrap()]]
+    {
+        let (code, out, err) = rustc4(&args);
+        assert_eq!(code, 1, "{args:?} {err}");
+        assert_eq!(err.matches(".likec4rc:1:1: error: Cannot read include.paths").count(), 2, "{err}");
+        if args[0] == "views" {
+            assert!(out.contains("index"));
+        }
+    }
+    let diagram = std::fs::read_to_string(dest.join("index.json")).unwrap();
+    assert!(diagram.contains("app") && diagram.contains("local"));
+    assert!(!diagram.contains("outside"));
+}
+
+#[test]
+fn unsupported_exclusions_preserve_the_project_and_other_selection_rules() {
+    let root = scratch("unsupported-exclude");
+    let shop = root.join("shop");
+    let shared = root.join("shared");
+    std::fs::create_dir_all(shop.join("archive")).unwrap();
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(
+        shop.join(".likec4rc"),
+        r#"{"name":"shop","include":{"paths":["../shared"]},"exclude":["!(zz)*.c4","archive/**"]}"#,
+    )
+    .unwrap();
+    std::fs::write(shop.join("m.c4"), "specification { element service } model { app = service app -> api }")
+        .unwrap();
+    std::fs::write(shop.join("archive/old.c4"), [0xff]).unwrap();
+    std::fs::write(shared.join("api.c4"), "model { api = service }").unwrap();
+    let (code, out, err) = rustc4(&["check", root.to_str().unwrap(), "--project", "shop"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("2 elements"), "{out}");
+    assert_eq!(err.matches("warning:").count(), 1);
+    assert!(err.contains("!(zz)*.c4") && err.contains("not supported yet"), "{err}");
+}
+
+#[test]
+fn checking_all_projects_reports_each_missing_include_even_without_local_files() {
+    let root = scratch("check-includes");
+    for name in ["healthy", "partial", "empty"] {
+        let dir = root.join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let mut config = serde_json::json!({"name":name});
+        if name != "healthy" {
+            config["include"] = serde_json::json!({"paths":["missing"]});
+        }
+        std::fs::write(dir.join(".likec4rc"), config.to_string()).unwrap();
+        if name != "empty" {
+            std::fs::write(dir.join("m.c4"), "model {}").unwrap();
+        }
+    }
+    let (code, out, err) = rustc4(&["check", root.to_str().unwrap()]);
+    assert_eq!(code, 1, "{err}");
+    assert!(out.contains("healthy:") && !out.contains("partial:"), "{out}");
+    for name in ["partial", "empty"] {
+        assert_eq!(
+            err.matches(&format!("{name}/.likec4rc:1:1: error: Cannot read include.paths")).count(),
+            1,
+            "{err}"
+        );
+    }
+}

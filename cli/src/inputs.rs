@@ -246,10 +246,21 @@ pub(crate) fn select_files(
     problems
 }
 
+#[derive(Default)]
 pub(crate) struct Inputs {
+    /// File selection problems are local to this read, never part of a bundle.
+    pub selection_errors: Vec<Diagnostic>,
     pub sources: Vec<Source>,
     /// Only disk models can request files or add them to the watch list.
     pub watched: Vec<String>,
+}
+
+impl Inputs {
+    pub fn workspace(&self) -> c4_model::Workspace {
+        let mut ws = c4_model::load(&self.sources);
+        ws.diagnostics.extend_from_slice(&self.selection_errors);
+        ws
+    }
 }
 
 // Keep the chosen project first for consumers of the plain source list,
@@ -302,9 +313,7 @@ pub(crate) fn read_models(
     for path in paths {
         collect(path, &mut files, &mut skip)?;
     }
-    if let Some(problem) = select_files(paths, &mut files, &mut skip).first() {
-        return Err(problem.to_string());
-    }
+    let selection_errors = select_files(paths, &mut files, &mut skip);
     for file in files {
         if !config(&file) && file.extension().is_some_and(|e| e == "json") {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -338,7 +347,9 @@ pub(crate) fn read_models(
         }
     }
     if sources.iter().all(|s| c4_model::is_config(&s.name) || c4_model::is_snapshot(&s.name)) {
-        return Err("no .c4 files found".into());
+        return Err(selection_errors
+            .first()
+            .map_or_else(|| "no .c4 files found".into(), ToString::to_string));
     }
     let project = match (selection, saved.as_deref()) {
         (Selection::All, _) => None,
@@ -374,7 +385,7 @@ pub(crate) fn read_models(
         .collect();
     sources
         .extend(watched.iter().filter(|name| !supplied.contains(*name)).filter_map(|name| assets.read(name)));
-    Ok(Inputs { sources, watched })
+    Ok(Inputs { sources, watched, selection_errors })
 }
 
 #[cfg(test)]

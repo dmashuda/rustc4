@@ -215,10 +215,10 @@ fn report(ws: &Workspace, err: &mut dyn Write) -> bool {
 /// The sources under the paths, the model they make, and whether anything
 /// in it is an error: its problems are printed.
 fn read(o: &Options, err: &mut dyn Write) -> Result<(Vec<Source>, Workspace, bool), String> {
-    let sources = inputs::read(&o.paths, o.project.as_deref(), err)?.sources;
-    let ws = c4_model::load(&sources);
+    let input = inputs::read(&o.paths, o.project.as_deref(), err)?;
+    let ws = input.workspace();
     let failed = report(&ws, err);
-    Ok((sources, ws, failed))
+    Ok((input.sources, ws, failed))
 }
 
 fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
@@ -266,10 +266,11 @@ fn run_inner(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Resul
 fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
     let o = options(args)?;
     let selection = o.project.as_deref().map_or(inputs::Selection::All, inputs::Selection::Named);
-    let sources = inputs::read_models(&o.paths, selection, err)?.sources;
-    let projects = c4_model::Projects::new(&sources);
+    let input = inputs::read_models(&o.paths, selection, err)?;
+    let projects = c4_model::Projects::new(&input.sources);
     if o.project.is_none() && projects.ids().len() > 1 {
         let mut failed = false;
+        let mut selection_errors = input.selection_errors;
         for id in projects.ids() {
             let mut ws = projects.load(id);
             // Each provider's diagnostics are printed in its own project.
@@ -280,15 +281,23 @@ fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
                     projects.owner(&d.file) == id
                 }
             });
+            ws.diagnostics.extend(selection_errors.extract_if(.., |d| projects.owner(&d.file) == id));
             if report(&ws, err) {
                 failed = true;
             } else {
                 let _ = writeln!(out, "{}: {}", projects.name(id), ws.model.counts().join(", "));
             }
         }
+        // A missing include may have left a project with no model files
+        // and therefore no entry in projects.ids().
+        for diagnostic in selection_errors {
+            let _ = writeln!(err, "{diagnostic}");
+            failed = true;
+        }
         return Ok(i32::from(failed));
     }
-    let ws = projects.load(projects.first());
+    let mut ws = projects.load(projects.first());
+    ws.diagnostics.extend(input.selection_errors);
     if report(&ws, err) {
         return Ok(1);
     }
@@ -479,7 +488,7 @@ fn query(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
         .position(|a| a == "--")
         .ok_or("put the question after '--': rustc4 query <path>... -- overview")?;
     let o = options(&args[..split])?;
-    let ws = c4_model::load(&inputs::read(&o.paths, o.project.as_deref(), err)?.sources);
+    let ws = inputs::read(&o.paths, o.project.as_deref(), err)?.workspace();
     let question = mcp::question(&args[split + 1..])?;
     let reviewed = mcp::Reviewed::of(&review::file_for(&o.paths), &question)?;
     match mcp::answer(&ws, &reviewed, &question) {

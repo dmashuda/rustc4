@@ -342,8 +342,12 @@ Project configurations can [select source files](language.md#project-files).
 For a shop that includes `../shared`, run `rustc4 check shop shared` or
 supply a common parent. A single source file also permits a configured
 search under its parent. An include cannot grant access outside these
-roots. A missing, inaccessible or linked include directory raises an error.
-Overlapping inputs load each source once.
+roots. Overlapping inputs load each source once.
+
+If an include directory is missing, inaccessible or linked, rustc4 skips
+it and reports an error on the project configuration. When model files
+remain, `check`, `views` and `export` process them and exit with status 1.
+`serve` continues to show the available views.
 
 Excluded model files are skipped before reading their contents and stay
 out of newly generated bundles and sites. Exclusions do not prevent

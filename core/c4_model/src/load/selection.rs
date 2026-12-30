@@ -1,5 +1,5 @@
 //! Project-relative source selection, shared by disk scans and in-memory models.
-use super::files;
+use super::{Diagnostic, Severity, files};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub fn read(file: &str, json: &Value) -> Result<Self, String> {
+    pub fn read(file: &str, json: &Value, diagnostics: &mut Vec<Diagnostic>) -> Result<Self, String> {
         let mut dirs = BTreeSet::new();
         let mut exclude = Vec::new();
         if let Some(include) = json.get("include") {
@@ -29,7 +29,20 @@ impl Selection {
         if let Some(patterns) = json.get("exclude") {
             for pattern in patterns.as_array().ok_or("Use an array of file patterns for exclude.")? {
                 let pattern = pattern.as_str().ok_or("Use strings in exclude.")?;
-                for expanded in expand(pattern)? {
+                let alternatives = expand(pattern)?;
+                if alternatives.iter().any(|s| unsupported(s)) {
+                    diagnostics.push(Diagnostic {
+                        file: file.into(),
+                        line: 1,
+                        col: 1,
+                        severity: Severity::Warning,
+                        message: format!(
+                            "Skipping exclude pattern '{pattern}'. Negation and extended globs are not supported yet. Use simple file patterns."
+                        ),
+                    });
+                    continue;
+                }
+                for expanded in alternatives {
                     exclude.push(Pattern::read(&expanded)?);
                 }
             }
@@ -83,6 +96,25 @@ pub(super) fn relative<'a>(dir: &str, file: &'a str) -> Option<&'a str> {
     file.strip_prefix(dir)?.strip_prefix('/')
 }
 
+// Extglob operators can occur within a path. A ! inside a character
+// class is literal, as it is in LikeC4.
+fn unsupported(pattern: &str) -> bool {
+    if pattern.starts_with('!') {
+        return true;
+    }
+    let mut class = false;
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '[' => class = true,
+            ']' => class = false,
+            '!' | '@' | '?' | '+' | '*' if !class && chars.peek() == Some(&'(') => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 // Bound brace expansion even for configurations with many alternatives.
 fn expand(pattern: &str) -> Result<Vec<String>, String> {
     let mut pending = vec![pattern.to_string()];
@@ -126,7 +158,7 @@ enum Token {
 
 impl Pattern {
     fn read(pattern: &str) -> Result<Self, String> {
-        if pattern.starts_with('/') || pattern.contains(['\\', '\0']) || pattern.starts_with('!') {
+        if pattern.starts_with('/') || pattern.contains(['\\', '\0']) {
             return Err("Use relative exclude patterns with forward slashes.".into());
         }
         let anchored = pattern.starts_with("./");
