@@ -3,7 +3,7 @@
 ```
 rustc4 check  <path>...
 rustc4 views  <path>...
-rustc4 export <svg|png|json> <path>... [-o <dir>] [--view <id>]... [--background <color>] [--scale <n>] [--no-legend]
+rustc4 export <svg|png|json> <path>... [-o <dir>] [--view <id>]... [--diff <name>] [--background <color>] [--scale <n>] [--no-legend]
 rustc4 diff   <apply|discard> <name> <path>... [--project <name>] [--dry-run]
 rustc4 build  <path>... [-o <dir>] [--no-legend] [--review]
 rustc4 serve  <path>... [--port <n>] [--host <address>] [--no-legend] [--review]
@@ -14,35 +14,41 @@ rustc4 lsp    [--stdio] [<path>...]
 rustc4 accept <path>...
 ```
 
-A `<path>` is a `.c4` or `.likec4` file, a directory that is searched for
-them, or a [bundle](#bundle). Give several, one per repository, to
-[read them as one model](multi-repo.md). [Paths](#paths) says what a
-search skips and where icons are looked for.
+A `<path>` is a `.c4` or `.likec4` file, a directory or a [bundle](#bundle).
+Use local sources for `diff` and `lsp`. Files without a project
+configuration can [share a model across repositories](multi-repo.md).
+
+For [multiple projects](#paths), use `--project <name>` to select one.
+For example, `rustc4 views shop payments --project shop` lists the shop's
+views. By default `check` validates all projects. The language server
+selects a project for each document.
 
 Run `rustc4 --help` for a summary of the commands and options.
 
-Every command works offline: rustc4 downloads nothing. Only
+Every command works offline. Only
 [`serve`](#serve) accepts connections. `lsp` and `mcp` talk only to the
 editor or AI client that starts them, and that program can still send
 what it reads to its own services.
 
 ## check
 
-`check` reads a model and reports every problem in it.
+Run `check` to find errors and warnings before you publish.
 
 ```bash
 rustc4 check examples/shop.c4
 ```
 
-When the model has no errors, `check` prints its size:
+For the shop example, the last line gives the model counts.
 
 ```
 ok: 14 elements, 15 relationships, 7 views
 ```
 
 A problem is printed as `<file>:<line>:<column>: error: <what is wrong>`,
-or with `warning:` in place of `error:`. Any error makes the
+or with `warning:` in place of `error:`. A model error makes the
 [exit status](#exit-status) 1, so `check` can fail a CI job.
+Warnings leave the exit status unchanged. When you check several
+projects at once, each successful result starts with the project name.
 
 ## views
 
@@ -192,10 +198,12 @@ Neither action changes the [review or its baseline](review.md#review-a-proposal)
 `build` writes a static site: the viewer, the model and every view as an
 SVG.
 
-Anyone who can open the site can read the model's source, including any
-URLs you wrote in it, and every icon and description file it uses. They
-are all in `model.json`. To share only a diagram, use [`export`](#export)
-and look at the file before you send it.
+**Anyone who can open the site can read `model.json`.** It includes
+source and configuration from all supplied projects, referenced assets
+and matching snapshots, even when you use `--project`. Check the file
+and any [exclusion warnings](language.md#project-files) before publishing.
+To share only a diagram, [export SVG or PNG](#export) and inspect it
+before you send it.
 
 ```bash
 rustc4 build examples/shop.c4 -o dist
@@ -242,11 +250,10 @@ are printed in the terminal. Press Ctrl-C to stop.
 
 ## bundle
 
-`bundle` gathers a model's source, icons and description files into one
-JSON file.
-
-Anyone you give the file to can read all of them, including any URLs you
-wrote in the source.
+`bundle` gathers model sources, project configurations, icons,
+descriptions and matching layout snapshots into one JSON file.
+Anyone you give it to can read those files from all supplied projects.
+Check [exclusion warnings](language.md#project-files) before sharing.
 
 ```bash
 rustc4 bundle examples/delivery -o out/delivery.json
@@ -255,8 +262,9 @@ rustc4 check out/delivery.json
 
 The first command prints `out/delivery.json: 6 files`: the model and its
 five icons. The second reads the bundle in place of the directory. A
-bundle works as a `<path>` for every command except [`lsp`](#lsp). Its
-name must end in `.json`.
+bundle's name must end in `.json`. [`diff`](#diff) and [`lsp`](#lsp)
+require local sources. You can still preview a proposal from a bundle
+with [`export --diff`](#export-a-proposal).
 
 A bundle is complete in itself: rustc4 looks for nothing else on disk for
 it. If an icon or description file is reported missing, make the bundle
@@ -320,8 +328,8 @@ you. Use the command where there is no button, as
 
 ## Paths
 
-Files without a [project configuration](language.md#projects-and-imports)
-share one model. Pass all the project directories needed for imports.
+Files outside [configured projects](language.md#projects-and-imports)
+share one default model. Pass all the project directories needed for imports.
 For example, these commands check both projects and draw the shop.
 
 ```bash
@@ -400,10 +408,9 @@ root. Do not change links there while a command runs.
 | 1 | The model has errors, or `query` had no answer. Problems are printed to standard error. `export`, `build` and `bundle` still write everything they could |
 | 2 | The command itself was wrong: an unknown option, a missing path, a view that does not exist |
 
-A problem in the model never stops the rest from being drawn: whatever
-could not be read or resolved is left out. Warnings do not change the exit
-status. `query` answers from a model that has errors and still exits
-with 0.
+If a model has errors, rustc4 draws what it can resolve. Warnings do
+not change the exit status. A successful `query` still exits with 0
+when the model has errors.
 
 ## The viewer
 
@@ -463,5 +470,6 @@ instead: `icon ./icons/tech/rust.svg`.
 
 An `http://` or `https://` icon gives a warning and is left out of the
 diagram. Save the image beside the model, for example as `./icons/db.svg`,
-and write `icon ./icons/db.svg`. The viewer loads nothing from other
-sites. Links in the model still open when clicked.
+and write `icon ./icons/db.svg`. This [keeps rendering offline](compatibility.md#local-files-and-network-access)
+even when the model comes from someone else. Links in the model still
+open when clicked.

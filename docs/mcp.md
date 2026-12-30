@@ -27,7 +27,10 @@ may send it to its own service.
 
    Replace the two paths with the full paths of the binary and of your
    model: a file, a directory or a [bundle](cli.md#bundle). You can give
-   several.
+   several. For [multiple projects](cli.md#paths), supply the directories
+   needed for imports and select one project. For example, register
+   `rustc4 mcp shop payments --project shop` and check the same model with
+   `rustc4 query shop payments --project shop -- overview`.
 
 2. Ask the assistant what the model contains. For `examples/shop.c4` it
    should report 14 elements, 15 relationships and 7 views. If it cannot,

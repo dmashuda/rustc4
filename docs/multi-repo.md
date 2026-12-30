@@ -9,9 +9,10 @@ configured projects, `check` covers them all. Give `--project <name>`
 to `build` or `export` and run it once per project, with a separate
 output directory for each.
 
-Pass the directory that holds each model, not the whole checkout. A model
-can use any image or text file under a directory you pass as an icon or a
-description, and that file is copied into every bundle and site you build.
+Pass only the directories you trust the model to read. A model can use
+images or descriptions under any [model root](cli.md#paths). Bundles and
+sites include the files it uses. If `include.paths` names a shared folder
+outside the project, pass that directory too.
 
 ## Combine two repositories
 
@@ -61,8 +62,7 @@ Then run `rustc4 serve repos/*/architecture` and open
 [http://127.0.0.1:8080](http://127.0.0.1:8080). **Landscape** shows
 Payments and Ledger, joined by a line labelled "records payments in".
 
-Every command takes several paths this way. [Paths](cli.md#paths) lists
-what rustc4 reads from each one.
+See [Paths](cli.md#paths) for what rustc4 reads from each directory.
 
 ## Refer to an element in another repository
 
@@ -132,8 +132,9 @@ rustc4 check repos/*/architecture shared
 
 ## Publish the combined model
 
-Anyone who can open the site can read the source of every model in it,
-with its descriptions and icons. Publish it only where every repository's
+Anyone who can open the site can read sources from all supplied projects,
+including configurations, descriptions, icons and saved layouts. Choosing
+`--project` limits the views shown. Publish only where every repository's
 model may be read.
 
 ```bash
