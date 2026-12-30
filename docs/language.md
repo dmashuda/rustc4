@@ -37,7 +37,7 @@ most of what it says applies here.
 
 A model is any number of `.c4` or `.likec4` files, read together. A file
 holds top-level blocks (`specification`, `model`, `deployment`, `views`,
-`global`), in any order and as many of each as you like.
+`global`, `likec4lib`), in any order and as many of each as you like.
 
 ```
 // A comment to the end of the line.
@@ -132,6 +132,35 @@ the icon. A missing file under a known alias is an error.
 A link such as `link @docs/help.md 'Help'` keeps the URL `@docs/help.md`.
 Image aliases only apply to icons. The viewer resolves relative links
 against the page URL.
+
+### Icon declarations
+
+Declare names in a `likec4lib` block to offer them in editor completions
+throughout the same project. Separate names with spaces or newlines.
+
+```c4
+likec4lib {
+  icons {
+    tech:rust
+    aws:lambda
+  }
+}
+
+specification { element service }
+model {
+  api = service 'Orders API' { icon tech:rust }
+}
+```
+
+The six LikeC4 collections are `aws`, `azure`, `bootstrap`, `gcp`, `md`
+and `tech`. After `icon tech:` the editor suggests `rust` in this example.
+A collection marker such as `tech:bundle` supplies no individual names.
+
+Save the SVG as `./icons/tech/rust.svg` beside the file that **uses**
+`icon tech:rust`. The declaration can live in another file. Only used
+icons need files, so this example never looks for `aws:lambda`. A missing
+SVG produces a warning. Named icons still work without a declaration.
+rustc4 never downloads icons or installs packs.
 
 ## specification
 
@@ -1061,5 +1090,4 @@ Styles:
 
 Model:
 
-- `likec4lib` blocks (ignored)
 - a `descriptionFile` that is not `.md`, `.markdown`, `.mdx` or `.txt`

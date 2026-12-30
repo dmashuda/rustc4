@@ -250,6 +250,12 @@ impl Lexer {
         self.spaced = false;
     }
 
+    fn icon_suffix(&self) -> bool {
+        matches!(self.tokens.as_slice(), [.., group, colon]
+            if !self.spaced && !colon.spaced && colon.tok == Tok::Colon
+                && matches!(&group.tok, Tok::Ident(s) if crate::ICON_COLLECTIONS.contains(&s.as_str())))
+    }
+
     /// Reads what is here: whitespace, a comment or one token.
     fn token(&mut self) {
         let c = self.chars[self.i];
@@ -292,6 +298,13 @@ impl Lexer {
                 s.pop();
             }
             self.push(Tok::Raw(s), span);
+        } else if (c.is_ascii_digit() || c == '-') && self.icon_suffix() {
+            // A library icon can start with a digit, as in md:10k-fill.
+            let name = self.take_while(|l| {
+                let d = l.chars[l.i];
+                d.is_ascii_alphanumeric() || matches!(d, '-' | '_')
+            });
+            self.push(Tok::Ident(name), span);
         } else if is_ident_start(c) {
             // Hyphens can end a name. Leave an adjacent arrow for symbol().
             let s = self.take_while(|l| {

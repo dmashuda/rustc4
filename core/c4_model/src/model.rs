@@ -1,7 +1,7 @@
 //! The model: every file's elements and relationships, resolved and merged.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{self, GlobalKind, ViewKind};
 use crate::lexer::Span;
@@ -249,6 +249,9 @@ pub struct Model {
     /// A view of each element that has children and no listed view of it.
     /// Reached by going into the element, and by id; not listed.
     pub generated_views: Vec<View>,
+    /// Names written in this project's `likec4lib` blocks. Only an
+    /// actual `icon` property requests the corresponding image.
+    pub library_icons: BTreeSet<String>,
     /// `specification { color name #hex }`
     pub colors: BTreeMap<String, String>,
     /// `specification { tag name { color red } }`: the color a tag is

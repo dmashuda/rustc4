@@ -67,6 +67,8 @@ pub struct Token {
 
 pub(crate) const KEYWORDS: &[&str] = &[
     "specification",
+    "likec4lib",
+    "icons",
     "model",
     "views",
     "view",

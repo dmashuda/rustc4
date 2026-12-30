@@ -4,6 +4,9 @@
 //! Each word is written here once. The model reads it with `parse`;
 //! whoever offers the words to someone writing (an editor) has `NAMES`.
 
+/// Collections recognized in LikeC4 library declarations.
+pub const ICON_COLLECTIONS: &[&str] = &["aws", "azure", "bootstrap", "gcp", "md", "tech"];
+
 /// An enum whose values are written as words: `Variant = "word"`, and
 /// after `|` a shorter way of writing the same.
 macro_rules! words {

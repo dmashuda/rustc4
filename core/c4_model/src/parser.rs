@@ -167,17 +167,53 @@ impl Parser {
         }
     }
 
-    fn skip_block(&mut self) -> Res<()> {
+    /// LikeC4 declares icon names, never paths or image data.
+    fn library(&mut self) -> Res<()> {
+        self.next();
         self.expect(Tok::LBrace)?;
-        let mut depth = 1;
-        while depth > 0 {
-            match self.next() {
-                Tok::LBrace => depth += 1,
-                Tok::RBrace => depth -= 1,
-                Tok::Eof => return self.unexpected("'}'"),
-                _ => {}
+        if !self.eat_word("icons") {
+            return self.unexpected("'icons'");
+        }
+        self.expect(Tok::LBrace)?;
+        if self.peek() == &Tok::RBrace {
+            self.errors.push(Problem::error(self.span(), "Declare at least one icon, such as 'tech:rust'."));
+        }
+        while !matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            let line = self.span().line;
+            if self.library_icon().is_err() {
+                self.recover(line);
             }
         }
+        self.expect(Tok::RBrace)?;
+        self.expect(Tok::RBrace)
+    }
+
+    fn library_icon(&mut self) -> Res<()> {
+        let span = self.span();
+        let group = self.ident("an icon such as 'tech:rust'")?;
+        if !crate::ICON_COLLECTIONS.contains(&group.as_str()) {
+            return self.fail(
+                span,
+                format!(
+                    "Unknown icon collection '{group}'. Use one of {}.",
+                    crate::ICON_COLLECTIONS.join(", ")
+                ),
+            );
+        }
+        if self.tokens[self.at].spaced || !self.eat(&Tok::Colon) {
+            return self.fail(span, "Write a library icon as 'collection:name', with no spaces.");
+        }
+        // LikeC4 also accepts a bare collection prefix, such as `tech:`.
+        let name = if self.tokens[self.at].spaced || matches!(self.peek(), Tok::RBrace | Tok::Eof) {
+            String::new()
+        } else {
+            self.ident("an icon name")?
+        };
+        if !name.is_ascii() || !(self.tokens[self.at].spaced || matches!(self.peek(), Tok::RBrace | Tok::Eof))
+        {
+            return self.fail(span, "Use letters, digits, hyphens or underscores in an icon name. Separate icons with whitespace.");
+        }
+        self.out.library_icons.push(format!("{group}:{name}"));
         Ok(())
     }
 
@@ -221,17 +257,7 @@ impl Parser {
                     }
                     "import" => self.import(),
                     "diff" => self.diff(),
-                    "likec4lib" => {
-                        self.next();
-                        self.warn(
-                            span,
-                            format!("'{word}' blocks are not supported yet; this one is ignored."),
-                        );
-                        while !matches!(self.peek(), Tok::LBrace | Tok::Eof) {
-                            self.next();
-                        }
-                        self.skip_block()
-                    }
+                    "likec4lib" => self.library(),
                     _ => self.unexpected("'specification', 'model', 'deployment' or 'views'"),
                 },
                 _ => self.unexpected("'specification', 'model', 'deployment' or 'views'"),

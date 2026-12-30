@@ -27,7 +27,8 @@ pub use model::{
     TreeKind, View, Workspace, compare_folder_names, named,
 };
 pub use style::{
-    Arrow, ElementStyle, IconPosition, Line, RelationStyle, Shape, Size, Sizing, THEME_COLORS, parse_rgba,
+    Arrow, ElementStyle, ICON_COLLECTIONS, IconPosition, Line, RelationStyle, Shape, Size, Sizing,
+    THEME_COLORS, parse_rgba,
 };
 pub use text::{Linked, Text};
 pub use view::{Branch, ComputedView, FragmentKind, ViewEdge, ViewFragment, ViewNode, ViewRank, ViewSection};

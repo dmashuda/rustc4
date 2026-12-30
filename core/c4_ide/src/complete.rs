@@ -41,6 +41,8 @@ pub struct Completion {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Block {
     Specification,
+    Library,
+    Icons,
     /// `element actor { }` and the like, in a specification.
     KindBody,
     Model,
@@ -136,6 +138,9 @@ pub fn completions(ws: &Workspace, _file: &str, text: &str, at: (u32, u32)) -> V
         Some(Block::Group | Block::ViewBody | Block::DynamicBody | Block::DeploymentViewBody)
     );
     let first = statement.first().and_then(|l| word(l));
+    if out.icon_values(text, statement) {
+        return out.found;
+    }
     if let Some(values) = prev.and_then(values).or_else(|| routing_values(text, statement)) {
         out.words(values, CompletionKind::Value);
         return out.found;
@@ -268,7 +273,6 @@ fn values(word: &str) -> Option<&'static [&'static str]> {
         "iconPosition" => IconPosition::NAMES,
         "sizing" => Sizing::NAMES,
         "multiple" => &["true", "false"],
-        "icon" => &["none"],
         "autoLayout" => Direction::NAMES,
         "routing" => Routing::NAMES,
         "variant" => Variant::NAMES,
@@ -342,6 +346,8 @@ fn block(parent: Option<Block>, words: &[&str], arrow: bool) -> Block {
     let first = words.first().copied().unwrap_or_default();
     match (parent, first) {
         (None, "specification") => Block::Specification,
+        (None, "likec4lib") => Block::Library,
+        (Some(Block::Library), "icons") => Block::Icons,
         (None, "model") => Block::Model,
         (None, "deployment") => Block::Deployment,
         (None, "views") => Block::Views,
@@ -431,8 +437,16 @@ impl Out<'_> {
     fn begins(&mut self, block: Option<Block>, of: TreeKind) {
         let tree = self.model.tree(of);
         match block {
-            None => self
-                .words(&["specification", "model", "deployment", "views", "global"], CompletionKind::Keyword),
+            None => self.words(
+                &["specification", "model", "deployment", "views", "global", "likec4lib"],
+                CompletionKind::Keyword,
+            ),
+            Some(Block::Library) => self.words(&["icons"], CompletionKind::Keyword),
+            Some(Block::Icons) => {
+                for group in c4_model::ICON_COLLECTIONS {
+                    self.add(&format!("{group}:"), CompletionKind::Value, String::new());
+                }
+            }
             Some(Block::Specification) => {
                 self.words(&["element", "deploymentNode", "relationship", "tag"], CompletionKind::Keyword);
                 self.words(&["color"], CompletionKind::Property);
@@ -533,6 +547,38 @@ impl Out<'_> {
         for word in words {
             self.add(word, kind, String::new());
         }
+    }
+
+    /// After `icon tech:` the editor replaces only the part after the colon.
+    fn icon_values(&mut self, text: &str, statement: &[&Lexeme]) -> bool {
+        let colon = |l: &Lexeme| is_punctuation(text, l, &[':']);
+        let (key, group) = match statement {
+            [.., key, group, end] if colon(end) && word(key) == Some("icon") => (key, word(group)),
+            [.., key, sep, group, end] if colon(end) && colon(sep) => (key, word(group)),
+            [.., key, end] if colon(end) => (key, None),
+            [.., key] => (key, None),
+            [] => return false,
+        };
+        if word(key) != Some("icon") {
+            return false;
+        }
+        if group.is_none() {
+            self.words(&["none"], CompletionKind::Value);
+        }
+        for icon in &self.model.library_icons {
+            let Some((collection, name)) = icon.split_once(':') else { continue };
+            if name.is_empty() || name == "bundle" {
+                continue;
+            }
+            if group.is_none() || group == Some(collection) {
+                self.add(
+                    if group.is_some() { name } else { icon },
+                    CompletionKind::Value,
+                    "local icon".into(),
+                );
+            }
+        }
+        true
     }
 
     /// The theme's colors, and those the specification names.

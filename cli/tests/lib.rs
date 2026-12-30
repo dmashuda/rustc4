@@ -18,7 +18,8 @@ fn a_source_is_named_with_slashes_on_every_platform() {
 #[test]
 fn an_icon_is_read_from_a_file_that_is_text_or_not() {
     let dir = scratch("icons");
-    let model = "specification { element box }
+    let model = "likec4lib { icons { tech:db tech:unused } }
+specification { element box }
 model { b = box { icon ./logo.png }; c = box { icon ./logo.svg }; d = box { icon tech:db } }";
     std::fs::write(dir.join("m.c4"), model).unwrap();
     std::fs::write(dir.join("logo.png"), [0x89, b'P', b'N', b'G']).unwrap();
