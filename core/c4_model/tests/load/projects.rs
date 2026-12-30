@@ -155,6 +155,8 @@ fn project_globs_match_whole_components_and_their_descendants() {
     }
     for path in [
         "archives/file.c4",
+        "src/notold.c4",
+        "notprivate/a.c4",
         "lib/drafts/file.c4",
         "tmp-ya.c4",
         "testb.c4",
@@ -228,7 +230,7 @@ fn unsupported_exclude_patterns_warn_individually_and_keep_other_patterns() {
     let files = [
         source(
             "shop/.likec4rc",
-            r#"{"name":"shop","exclude":["!keep.c4","old/**","src/@(a|b).c4","!(zz)*.c4","*.bak.c4"]}"#,
+            r#"{"name":"shop","exclude":["!keep.c4","old/**","src/@(a|b.c4","*(a|aa).c4","*.bak.c4"]}"#,
         ),
         source("shop/m.c4", "model {}"),
         source("shop/old/invalid.c4", "ignored"),
@@ -238,9 +240,57 @@ fn unsupported_exclude_patterns_warn_individually_and_keep_other_patterns() {
     assert_eq!(projects.name(projects.first()), "shop");
     let ws = projects.load(projects.first());
     assert_eq!(ws.diagnostics.len(), 3, "{:?}", ws.diagnostics);
-    for (d, pattern) in ws.diagnostics.iter().zip(["!keep.c4", "src/@(a|b).c4", "!(zz)*.c4"]) {
+    for (d, pattern) in ws.diagnostics.iter().zip(["!keep.c4", "src/@(a|b.c4", "*(a|aa).c4"]) {
         assert_eq!(d.severity, Severity::Warning);
         assert_eq!(d.file, "shop/.likec4rc");
         assert!(d.message.contains(pattern) && d.message.contains("not supported yet"), "{d}");
     }
+}
+
+#[test]
+fn extended_exclusions_match_repetitions_choices_and_nested_groups() {
+    for (pattern, skipped, kept) in [
+        ("**/@(draft|test).c4", "lib/test.c4", "lib/contest.c4"),
+        ("@(a|b).c4", "lib/b.c4", "ba.c4"),
+        ("pre?(a|b).c4", "pre.c4", "preab.c4"),
+        ("pre?(a|b).c4", "prea.c4", "prec.c4"),
+        ("pre+(a|b).c4", "preaba.c4", "pre.c4"),
+        ("pre*(a|b).c4", "pre.c4", "prez.c4"),
+        ("pre*(a|b).c4", "prebbba.c4", "prebza.c4"),
+        ("@(src/lib|tmp)/draft.c4", "src/lib/draft.c4", "lib/draft.c4"),
+        ("!(*.draft).@(c4|md)", "test.draft.old.c4", "test.draft.c4"),
+        ("!(zz)*.c4", "a.c4", "zzkeep.c4"),
+        ("!(*.test).c4", "a.test.old.c4", "a.test.c4"),
+        ("lib/!(ok|keep).c4", "lib/extra.c4", "lib/keep.c4"),
+        ("./@(tmp|old)/**", "tmp/a.c4", "nested/tmp/a.c4"),
+        ("**/@(one|two)/+(a|b).{c4,likec4}", "src/one/aba.likec4", "src/two/c.c4"),
+        ("@(test-?|v[0-9]|@(x|y)z).c4", "yz.c4", "vA.c4"),
+        ("@(test-?|v[0-9]|@(x|y)z).c4", "test-é.c4", "test-22.c4"),
+        ("@(test-?|v[0-9]|@(x|y)z).c4", "v2.c4", "vz.c4"),
+        ("@(a[|]b|[!]).c4", "a|b.c4", "b.c4"),
+        ("@(tmp|old)", "src/old/b.c4", "src/older/b.c4"),
+        ("+(a|ab|ba)b.c4", "aaaaab.c4", "abaabaabaabaabaabaabaabaabaabaabaabaabaabaaba.c4"),
+        ("@(ab|cd)!(x|y)*.c4", "abz.c4", "cdx.c4"),
+        ("tmp/!(keep.c4)", "tmp/skip.c4", "tmp/keep.c4"),
+        ("*(?(a)|b)c.c4", "abc.c4", "aacb.c4"),
+    ] {
+        let config = serde_json::json!({"name":"shop","exclude":[pattern]});
+        let files = [source("shop/.likec4rc", &config.to_string())];
+        let projects = Projects::new(&files);
+        assert!(projects.diagnostics.is_empty(), "{pattern}: {:?}", projects.diagnostics);
+        assert!(!projects.accepts(&format!("shop/{skipped}")), "{pattern} should exclude {skipped}");
+        assert!(projects.accepts(&format!("shop/{kept}")), "{pattern} should keep {kept}");
+    }
+}
+
+#[test]
+fn deeply_nested_groups_are_skipped_without_discarding_valid_patterns() {
+    let nested = format!("{}draft{}.c4", "@(".repeat(1000), ")".repeat(1000));
+    let config = serde_json::json!({"name":"shop","exclude":[nested, "old/**"]});
+    let files = [source("shop/.likec4rc", &config.to_string()), source("shop/m.c4", "model {}")];
+    let projects = Projects::new(&files);
+    assert_eq!(projects.diagnostics.len(), 1);
+    assert_eq!(projects.diagnostics[0].severity, Severity::Warning);
+    assert!(!projects.accepts("shop/old/file.c4"));
+    assert!(projects.accepts("shop/draft.c4"));
 }

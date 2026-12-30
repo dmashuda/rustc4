@@ -158,9 +158,26 @@ For example, put this in `shop/.likec4rc` and run
   Use `*` and `?` within a name, `**` for zero or more directory levels,
   `[0-9]` for a range, `[^0-9]` for a character outside the range, and
   `{c4,likec4}` for alternatives. Use forward slashes and avoid nested braces.
-- rustc4 warns and skips each negated pattern (`!keep.c4`) or extended
-  glob (`!(zz)*.c4`). Other exclusions and project settings still apply.
-  Files covered only by a skipped pattern can appear in bundles and sites.
+
+Extended globs group alternatives with `|`. For example,
+`"exclude": ["@(draft|test).c4", "src/**/@(old|tmp)/**"]` leaves out
+`draft.c4` and `test.c4` at any depth and skips `old` and `tmp` directories
+under `src`.
+
+| Group | Matches | Example |
+| --- | --- | --- |
+| `@(…)` | Exactly one alternative | `@(draft\|test).c4` |
+| `?(…)` | Zero or one | `model?(-old).c4` |
+| `+(…)` | One or more | `v+([0-9]).c4` |
+| `*(…)` | Zero or more | `model*(-copy).c4` |
+| `!(…)` | None of the alternatives | `!(zz)*.c4` excludes `.c4` files except those starting with `zz` |
+
+Groups can nest up to 16 levels. A leading `!` outside a group
+(`!keep.c4`) cannot re-include a file. rustc4 warns and skips that pattern,
+unclosed or excessively nested groups, and ambiguous repeated choices
+such as `*(a|aa)` or `+(*|a)`. Other exclusions and project settings still
+apply. Files covered only by a skipped pattern can appear in bundles
+and sites.
 
 ### Image aliases
 
