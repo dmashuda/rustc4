@@ -29,6 +29,7 @@ pub struct Server {
     roots: Vec<PathBuf>,
     /// The sources as saved.
     disk: Vec<Source>,
+    selection_errors: Vec<c4_model::Diagnostic>,
     /// Files the editor has open, by name, and the URI it calls each by.
     open: BTreeMap<String, (String, String, Option<i64>)>,
     document_changes: bool,
@@ -49,6 +50,7 @@ impl Server {
         Server {
             roots,
             disk: Vec::new(),
+            selection_errors: Vec::new(),
             open: BTreeMap::new(),
             document_changes: false,
             register_snapshot_watcher: false,
@@ -69,6 +71,7 @@ impl Server {
             let root = std::path::absolute(root).unwrap_or_else(|_| root.clone());
             let _ = crate::inputs::collect(&root, &mut files, &mut drop);
         }
+        self.selection_errors = crate::inputs::select_files(&self.roots, &mut files, &mut drop);
         files.sort();
         files.dedup();
         self.disk = files
@@ -133,6 +136,15 @@ impl Server {
         }
         let extras = sources.split_off(before);
         sources.extend(extras.into_iter().filter(|s| c4_model::is_snapshot(&s.name)));
+        for diagnostic in &self.selection_errors {
+            let mut diagnostic = diagnostic.clone();
+            diagnostic.file = drive(diagnostic.file);
+            if let Some(owner) = self.owners.get(&diagnostic.file)
+                && let Some(ws) = self.workspaces.get_mut(owner)
+            {
+                ws.diagnostics.push(diagnostic);
+            }
+        }
         self.sources = sources;
     }
 

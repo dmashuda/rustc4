@@ -1,6 +1,7 @@
 //! Project boundaries come from the names of supplied sources. A provider
 //! contributes declarations, never its own imports, relationships or views.
 
+use super::selection::{Selection, relative};
 use super::{Builder, Diagnostic, Severity, Source, TreeKind, Workspace, ast, files, parser};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +17,7 @@ pub(super) struct Config {
     pub aliases: BTreeMap<String, String>,
     pub implicit_views: bool,
     layouts: String,
+    selection: Selection,
 }
 
 impl Config {
@@ -64,6 +66,7 @@ impl Config {
             aliases,
             implicit_views,
             layouts: layouts.into(),
+            selection: Selection::read(&source.name, &json)?,
         })
     }
 }
@@ -117,12 +120,63 @@ impl<'a> Projects<'a> {
             });
         }
         for (i, file) in sources.iter().enumerate() {
-            if !files::is_image(&file.name) && !is_config(&file.name) && !crate::is_snapshot(&file.name) {
+            if !files::is_image(&file.name)
+                && !is_config(&file.name)
+                && !crate::is_snapshot(&file.name)
+                && projects.accepts(&file.name)
+            {
                 let owner = projects.owner(&file.name);
                 projects.members.entry(owner).or_default().push(i);
             }
         }
+        projects.check_counts();
         projects
+    }
+
+    fn check_counts(&mut self) {
+        for (&id, config) in &self.configs {
+            let Some(files) = self.members.get(&Some(id)) else { continue };
+            let limit = config.selection.threshold;
+            for dir in &config.selection.dirs {
+                let count = files.iter().filter(|&&i| relative(dir, &self.sources[i].name).is_some()).count();
+                if count > limit {
+                    self.diagnostics.push(Diagnostic {
+                        file: config.file.clone(),
+                        line: 1,
+                        col: 1,
+                        severity: Severity::Warning,
+                        message: format!(
+                            "Loaded {count} files from '{dir}', above include.fileThreshold ({limit}). Narrow include.paths or raise the threshold."
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Disk readers need a common path base before they can filter a
+    /// mixture of relative and absolute inputs.
+    pub fn selects_files(&self) -> bool {
+        self.configs.values().any(|c| c.selection.configured())
+    }
+
+    /// Directories requested by disk configurations, relative to the same
+    /// workspace as the supplied sources. The caller enforces local roots.
+    pub fn include_dirs(&self) -> impl Iterator<Item = (&str, &str, usize)> {
+        self.configs.values().flat_map(|config| {
+            config
+                .selection
+                .dirs
+                .iter()
+                .map(move |dir| (config.file.as_str(), dir.as_str(), config.selection.depth))
+        })
+    }
+
+    /// Whether a model source is selected. Assets are resolved separately.
+    pub fn accepts(&self, name: &str) -> bool {
+        self.owner(name)
+            .and_then(|id| self.configs.get(&id))
+            .is_none_or(|config| config.selection.accepts(directory(&config.file), name))
     }
 
     /// Projects with model files, including the unconfigured group if present.
@@ -137,14 +191,32 @@ impl<'a> Projects<'a> {
     pub fn owner(&self, name: &str) -> Option<usize> {
         let mut dir = directory(name);
         loop {
-            if let Some(i) = self.roots.get(dir) {
+            if let Some(i) = self.roots.get(dir)
+                && !(dir.is_empty() && name.starts_with("../"))
+            {
                 return Some(*i);
             }
             if dir.is_empty() {
-                return None;
+                break;
             }
             dir = directory(dir);
         }
+        // A project's own files always win. For overlapping include paths,
+        // prefer the most specific directory, then a stable config name.
+        self.configs
+            .iter()
+            .filter_map(|(&id, c)| {
+                let len = c
+                    .selection
+                    .dirs
+                    .iter()
+                    .filter(|dir| relative(dir, name).is_some())
+                    .map(String::len)
+                    .max()?;
+                Some((len, std::cmp::Reverse(&c.file), id))
+            })
+            .max()
+            .map(|(_, _, id)| id)
     }
 
     pub fn named(&self, name: &str) -> Option<usize> {

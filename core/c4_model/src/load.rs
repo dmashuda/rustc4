@@ -16,6 +16,7 @@ pub use files::tinted_svg;
 mod generated;
 mod look;
 mod projects;
+mod selection;
 pub use projects::{CONFIG_FILES, Projects, is_config};
 mod specification;
 mod tree;

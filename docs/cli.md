@@ -338,6 +338,18 @@ the command lists the available names and exits with status 2 before
 writing files. Use `--project default` for files outside configured
 projects. For `query`, put the option before `--`.
 
+Project configurations can [select source files](language.md#project-files).
+For a shop that includes `../shared`, run `rustc4 check shop shared` or
+supply a common parent. A single source file also permits a configured
+search under its parent. An include cannot grant access outside these
+roots. A missing, inaccessible or linked include directory raises an error.
+Overlapping inputs load each source once.
+
+Excluded model files are skipped before reading their contents and stay
+out of newly generated bundles and sites. Exclusions do not prevent
+loading explicitly referenced local assets. A configuration inside a
+bundle can only select among sources already in the bundle.
+
 A bundle remembers the selected project. When you pass the bundle alone,
 you can omit `--project` or use it to override the saved choice.
 `check` still checks every project unless you specify one.
@@ -348,7 +360,7 @@ views. Use `export` to share only the diagrams.
 
 | Input | What rustc4 reads |
 | --- | --- |
-| A `.c4` or `.likec4` file | That model file and any project configuration beside it. Its parent directory is a model root, where icons and descriptions are looked for |
+| A `.c4` or `.likec4` file | That model file, any project configuration beside it and its configured includes. Its parent directory is a model root, where icons and descriptions are looked for |
 | A directory | Model files and project configurations in that directory and its subdirectories. The directory is also a model root |
 | A [bundle](#bundle) | The sources, icons and descriptions inside the JSON file. Use source files or directories for `lsp` |
 

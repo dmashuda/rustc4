@@ -563,3 +563,32 @@ fn register_snapshot_watching_once_after_initialization_if_supported() {
         assert!(note(&mut server, "initialized", json!({})).is_empty());
     }
 }
+
+#[test]
+fn the_editor_resolves_shared_sources_and_ignores_excluded_buffers() {
+    let root = crate::tests::scratch("lsp-project-selection");
+    let shop = root.join("shop");
+    let shared = root.join("shared");
+    std::fs::create_dir_all(&shop).unwrap();
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(
+        shop.join(".likec4rc"),
+        r#"{"name":"shop","include":{"paths":["../shared"]},"exclude":["retired.*"]}"#,
+    )
+    .unwrap();
+    std::fs::write(shop.join("m.c4"), "specification {element service} model { a = service a -> api }")
+        .unwrap();
+    std::fs::write(shared.join("api.c4"), "model { api = service }").unwrap();
+    let old = shared.join("retired.likec4");
+    std::fs::write(&old, "unparsed").unwrap();
+    let mut server = Server::new(vec![shop]);
+    let out = note(&mut server, "workspace/didChangeWatchedFiles", json!({}));
+    assert!(out.iter().any(|m| m["params"]["diagnostics"].to_string().contains("include.paths")));
+    server.roots.push(shared);
+    let out = note(&mut server, "workspace/didChangeWatchedFiles", json!({}));
+    assert!(out.iter().all(|m| m["params"]["diagnostics"] == json!([])), "{out:?}");
+    assert_eq!(server.workspaces.len(), 1);
+    assert_eq!(server.workspaces.values().next().unwrap().model.relations.len(), 1);
+    let uri = path_uri(&crate::slashed(&old.display().to_string(), std::path::MAIN_SEPARATOR));
+    assert!(open(&mut server, &uri, "model { api = service }").is_empty());
+}

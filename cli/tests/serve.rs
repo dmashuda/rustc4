@@ -373,3 +373,21 @@ fn a_file_that_cannot_be_read_is_tried_again_and_said_once() {
     assert_eq!(look(&mut followed, &mut err, Ok(())), 3);
     assert_eq!(String::from_utf8_lossy(&err), "rustc4: not now\n");
 }
+
+#[test]
+fn watching_a_single_source_tracks_included_files_and_skips_excludes() {
+    let root = crate::tests::scratch("serve-selection");
+    let paths = [root.join("m.c4")];
+    std::fs::write(&paths[0], "model {}").unwrap();
+    std::fs::write(
+        root.join(".likec4rc"),
+        r#"{"name":"demo","include":{"paths":["more"]},"exclude":["unused.c4"]}"#,
+    )
+    .unwrap();
+    std::fs::create_dir(root.join("more")).unwrap();
+    let before = stamp(&paths, &[]);
+    std::fs::write(root.join("more/unused.c4"), "ignored").unwrap();
+    assert_eq!(stamp(&paths, &[]), before);
+    std::fs::write(root.join("more/new.likec4"), "model {}").unwrap();
+    assert_ne!(stamp(&paths, &[]), before);
+}

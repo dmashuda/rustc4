@@ -95,6 +95,7 @@ fn stamp(paths: &[PathBuf], named: &[String]) -> Stamp {
             files.push(path.clone());
         }
     }
+    inputs::select_files(paths, &mut files, &mut drop);
     let assets = inputs::Assets::new(paths);
     files.extend(named.iter().filter_map(|name| assets.file(name)));
     files

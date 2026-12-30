@@ -138,3 +138,132 @@ fn manual_layout_directories_cannot_follow_symlinks() {
     std::os::unix::fs::symlink(&root, model.join(".likec4")).unwrap();
     assert_eq!(read(&[model]).unwrap().sources.len(), 1);
 }
+
+#[test]
+fn sibling_sources_need_a_root_and_excludes_are_never_read_or_bundled() {
+    let root = scratch("shared-sources");
+    let shop = root.join("shop");
+    let shared = root.join("shared");
+    for dir in [&shop, &shared] {
+        fs::create_dir_all(dir.join("archive")).unwrap();
+        fs::write(dir.join("archive/invalid.c4"), [0xff]).unwrap();
+        fs::write(dir.join("archive/private.likec4"), "secret").unwrap();
+    }
+    fs::write(
+        shop.join(".likec4rc"),
+        r#"{"name":"shop","include":{"paths":["../shared"]},"exclude":["archive/**"]}"#,
+    )
+    .unwrap();
+    fs::write(shop.join("app.c4"), "specification { element service } model { app = service app -> api }")
+        .unwrap();
+    fs::write(shared.join("api.likec4"), "model { api = service { descriptionFile ./docs.txt } }").unwrap();
+    fs::write(shared.join("docs.txt"), "shared API").unwrap();
+    assert!(read(std::slice::from_ref(&shop)).err().unwrap().contains("include.paths"));
+    for paths in [vec![root.clone()], vec![shop.clone(), shared.clone()], vec![shared, shop.clone(), shop]] {
+        let sources = read(&paths).unwrap().sources;
+        assert_eq!(sources.len(), 4);
+        let bundle = site::bundle(&sources).unwrap();
+        assert!(!String::from_utf8_lossy(&bundle).contains("secret"));
+        let dest = root.join("model.json");
+        fs::write(&dest, bundle).unwrap();
+        let again = read(&[dest]).unwrap();
+        assert!(again.watched.is_empty());
+        for input in [sources, again.sources] {
+            let ws = c4_model::load(&input);
+            assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+            assert_eq!(ws.model.elements.len(), 2);
+            assert_eq!(ws.model.relations.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_file_input_scans_requested_directories_only_once_to_the_configured_depth() {
+    let root = scratch("single-includes");
+    let file = root.join("app.c4");
+    fs::write(&file, "specification {element box}").unwrap();
+    fs::write(root.join("other.c4"), "unrelated").unwrap();
+    fs::write(
+        root.join(".likec4rc"),
+        r#"{"name":"shop","include":{"paths":["models","./models"],"maxDepth":1},"exclude":["old.*"]}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("models/api/deep")).unwrap();
+    fs::write(root.join("models/b.c4"), "model { b = box }").unwrap();
+    fs::write(root.join("models/api/a.likec4"), "model { a = box }").unwrap();
+    fs::write(root.join("models/api/deep/other.c4"), "too deep").unwrap();
+    fs::write(root.join("models/old.c4"), "excluded").unwrap();
+    let sources = read(&[file]).unwrap().sources;
+    assert_eq!(sources.len(), 4);
+    let ws = c4_model::load(&sources);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    assert_eq!(ws.model.elements.len(), 2);
+}
+
+#[test]
+fn a_bundle_cannot_request_directory_scans() {
+    let root = scratch("sealed-includes");
+    fs::create_dir(root.join("private")).unwrap();
+    fs::write(root.join("private/secret.c4"), "secret").unwrap();
+    let bundle = root.join("model.json");
+    let config = r#"{"name":"shop","include":{"paths":["private"]}}"#;
+    let json = serde_json::json!({"sources":[{"name":root.join(".likec4rc"),"text":config},{"name":root.join("model.c4"),"text":"model {}"}]});
+    fs::write(&bundle, json.to_string()).unwrap();
+    let model = root.join("other.c4");
+    fs::write(&model, "model {}").unwrap();
+    let input = read(&[bundle, model]).unwrap();
+    assert_eq!(input.sources.len(), 3);
+    assert!(input.watched.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_include_path_cannot_follow_an_intermediate_symlink() {
+    let root = scratch("include-links");
+    let shop = root.join("shop");
+    fs::create_dir_all(&shop).unwrap();
+    fs::create_dir_all(root.join("shared/sub")).unwrap();
+    fs::write(root.join("shared/sub/private.c4"), "secret").unwrap();
+    std::os::unix::fs::symlink(root.join("shared"), shop.join("link")).unwrap();
+    fs::write(shop.join(".likec4rc"), r#"{"name":"shop","include":{"paths":["link/sub"]}}"#).unwrap();
+    fs::write(shop.join("app.c4"), "model {}").unwrap();
+    assert!(read(&[shop.join("app.c4")]).err().unwrap().contains("include.paths"));
+}
+
+#[test]
+fn implicit_includes_do_not_open_hidden_directories_or_nested_projects() {
+    let root = scratch("include-hidden");
+    let model = root.join("m.c4");
+    fs::write(&model, "model {}").unwrap();
+    for dir in [".hidden", "node_modules"] {
+        fs::create_dir(root.join(dir)).unwrap();
+        fs::write(root.join(dir).join("m.c4"), "secret").unwrap();
+        fs::write(root.join(".likec4rc"), format!(r#"{{"name":"shop","include":{{"paths":["{dir}"]}}}}"#))
+            .unwrap();
+        assert!(read(std::slice::from_ref(&model)).err().unwrap().contains("include.paths"));
+    }
+    fs::create_dir_all(root.join("more/nested")).unwrap();
+    fs::write(root.join("more/nested/.likec4rc"), r#"{"name":"nested"}"#).unwrap();
+    fs::write(root.join("more/nested/m.c4"), "secret").unwrap();
+    fs::write(root.join(".likec4rc"), r#"{"name":"shop","include":{"paths":["more"]}}"#).unwrap();
+    assert_eq!(read(&[model]).unwrap().sources.len(), 2);
+}
+
+#[test]
+fn republishing_an_old_bundle_drops_excluded_sources() {
+    let root = scratch("bundle-exclude");
+    let path = root.join("model.json");
+    let bundle = serde_json::json!({"sources":[
+        {"name":"shop/.likec4rc","text":r#"{"name":"shop","exclude":["archive/**"],"include":{"paths":["../shared"]}}"#},
+        {"name":"shop/app.c4","text":"specification {element service}"},
+        {"name":"shared/api.c4","text":"model { api = service }"},
+        {"name":"shared/archive/old.c4","text":"secret"}
+    ]});
+    fs::write(&path, bundle.to_string()).unwrap();
+    let input = read(&[path]).unwrap();
+    assert!(input.watched.is_empty());
+    assert_eq!(input.sources.len(), 3);
+    assert!(c4_model::load(&input.sources).model.element("api").is_some());
+    let rebundled = site::bundle(&input.sources).unwrap();
+    assert!(!String::from_utf8_lossy(&rebundled).contains("secret"));
+}

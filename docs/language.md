@@ -117,9 +117,48 @@ needs an explicit include to appear in a landscape view.
 Both `import { a, b } from 'payments'` and `import a, b from 'payments'`
 work. A missing project or root is an error, as is importing a name
 already used for another root. Each project needs a unique name.
-rustc4 reads the JSON fields `name`, `imageAliases`, `implicitViews` and
+rustc4 reads the JSON fields `name`, `imageAliases`, `implicitViews`,
+[`include` and `exclude`](#project-files), and
 [`manualLayouts.outDir`](#manual-layouts).
 It does not run JavaScript or TypeScript configurations.
+
+### Project files
+
+Use `include.paths` to share source files with a project and `exclude` to
+leave old or generated models out. These are settings in a project
+configuration file. The `include` and `exclude` rules inside a view still
+control which elements appear in the diagram.
+
+For example, put this in `shop/.likec4rc` and run
+`rustc4 check shop shared` from their parent directory.
+
+```json
+{
+  "name": "shop",
+  "include": { "paths": ["../shared"], "maxDepth": 3, "fileThreshold": 30 },
+  "exclude": ["archive/**", "**/*.draft.{c4,likec4}", "./scratch.c4"]
+}
+```
+
+- Paths are relative to the configuration file. Pass a shared directory
+  outside the project's [model roots](cli.md#paths) as an additional input.
+  Absolute paths, URLs and backslashes are invalid in `include.paths`.
+- Each source belongs to one project. A file's nearest supplied configuration
+  takes precedence over other projects' includes. For unconfigured files
+  covered by several includes, the most specific directory wins. Ties use
+  the first configuration path in lexical order.
+- `maxDepth` limits additional searches to that many levels below each
+  include directory. The default is 3, with values from 1 to 20. A project
+  still includes its own directory recursively. `fileThreshold` warns when
+  a directory contributes more than the given number of sources. It defaults
+  to 30 and accepts 1 to 10000. The warning keeps all selected files.
+- Exclusions apply to model sources under the project and its include
+  directories. A pattern can match at any depth. Start it with `./` to
+  match from each root. Matching a directory excludes its descendants.
+  Use `*` and `?` within a name, `**` for zero or more directory levels,
+  `[0-9]` for a range, `[^0-9]` for a character outside the range, and
+  `{c4,likec4}` for alternatives. Use forward slashes. Patterns starting
+  with `!` and nested braces are unsupported.
 
 ### Image aliases
 
