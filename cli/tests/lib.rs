@@ -648,7 +648,7 @@ fn unsupported_exclusions_preserve_the_project_and_other_selection_rules() {
     std::fs::create_dir(&shared).unwrap();
     std::fs::write(
         shop.join(".likec4rc"),
-        r#"{"name":"shop","include":{"paths":["../shared"]},"exclude":["!(zz)*.c4","archive/**"]}"#,
+        r#"{"name":"shop","include":{"paths":["../shared"]},"exclude":["!keep.c4","archive/**"]}"#,
     )
     .unwrap();
     std::fs::write(shop.join("m.c4"), "specification { element service } model { app = service app -> api }")
@@ -659,7 +659,7 @@ fn unsupported_exclusions_preserve_the_project_and_other_selection_rules() {
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("2 elements"), "{out}");
     assert_eq!(err.matches("warning:").count(), 1);
-    assert!(err.contains("!(zz)*.c4") && err.contains("not supported yet"), "{err}");
+    assert!(err.contains("!keep.c4") && err.contains("not supported yet"), "{err}");
 }
 
 #[test]
@@ -686,5 +686,38 @@ fn checking_all_projects_reports_each_missing_include_even_without_local_files()
             1,
             "{err}"
         );
+    }
+}
+
+#[test]
+fn extended_exclusions_apply_before_reading_and_publishing_shared_files() {
+    let root = scratch("extended-exclude");
+    let shop = root.join("shop");
+    let shared = root.join("shared");
+    for dir in [&shop, &shared] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("draft.c4"), [0xff]).unwrap();
+        std::fs::write(dir.join("test.c4"), "model { secret = service }").unwrap();
+    }
+    std::fs::write(shop.join("zzmodel.c4"), "specification {element service} model { live = service }")
+        .unwrap();
+    std::fs::write(shared.join("zzkeep.c4"), "model { kept = service }").unwrap();
+    for pattern in
+        ["@(draft|test).c4", "!(zz)*.c4", "+(draft|test).c4", "?(draft|test).c4", "*(draft|test).c4"]
+    {
+        let config = serde_json::json!({"name":"shop","include":{"paths":["../shared"]},"exclude":[pattern]});
+        std::fs::write(shop.join(".likec4rc"), config.to_string()).unwrap();
+        let bundle = root.join("out.json");
+        let (code, _, err) = rustc4(&[
+            "bundle",
+            shop.to_str().unwrap(),
+            shared.to_str().unwrap(),
+            "-o",
+            bundle.to_str().unwrap(),
+        ]);
+        assert_eq!((code, err), (0, String::new()), "{pattern}");
+        let text = std::fs::read_to_string(&bundle).unwrap();
+        assert!(!text.contains("secret"));
+        assert!(text.contains("zzkeep.c4") && text.contains("zzmodel.c4"));
     }
 }
