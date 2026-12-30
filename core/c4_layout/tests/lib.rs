@@ -857,7 +857,7 @@ fn icons_and_words_share_the_usable_area_of_each_shape() {
         let [left, right, top, bottom] = shape::insets(node.style.shape);
         for position in IconPosition::NAMES {
             node.style.icon_position = IconPosition::parse(position).unwrap();
-            let measure::Measured::Box(s) = measure::measure(&node) else { panic!("expected a box") };
+            let measure::Measured::Box(s) = measure::measure(&node, None) else { panic!("expected a box") };
             let icon = s.icon.unwrap();
             let x = s.centre - s.words.w / 2.0;
             let y = s.top;
@@ -1285,4 +1285,79 @@ fn orthogonal_loops_keep_their_four_corners_on_steps_and_lifelines() {
         let [a, b, c, d] = [0, 3, 6, 9].map(|i| edge.path[i]);
         assert!(a.y == b.y && b.x == c.x && c.y == d.y || a.x == b.x && b.y == c.y && c.x == d.x);
     }
+}
+
+fn arranged(routing: &str, edges: &str) -> Diagram {
+    let ws = load(&[
+        Source {
+            name: "model.c4".into(),
+            text: format!(
+                "specification {{ element box }}
+        model {{ a = box 'Live' b = box 'Other' a -> b 'Calls' }}
+        views {{ view test {{ include * {routing} }} }}"
+            ),
+        },
+        Source {
+            name: ".likec4/test.likec4.snap".into(),
+            text: format!(
+                "{{id:'test',
+        bounds:{{x:-20,y:-10,width:600,height:240}},
+        nodes:[{{id:'b',x:340,y:40,width:200,height:100}},
+               {{id:'a',x:0,y:40,width:160,height:100,title:'Old'}}],edges:{edges}}}"
+            ),
+        },
+    ]);
+    assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+    layout(&ws.model.compute_view("test").unwrap(), &ws.model.colors)
+}
+
+#[test]
+fn manual_layout_preserves_boxes_curve_and_caption_with_live_content() {
+    let d = arranged(
+        "",
+        "[{source:'a',target:'b',label:'Old',
+        points:[[160,90],[205,150],[275,150],[330,90]],
+        labelBBox:{x:210,y:40,width:80,height:30}}]",
+    );
+    assert_eq!((d.width, d.height), (600.0, 240.0));
+    let a = &d.nodes[0];
+    assert_eq!((a.x, a.y, a.width, a.height), (20.0, 50.0, 160.0, 100.0));
+    assert_eq!(a.labels[0].text, "Live");
+    let e = &d.edges[0];
+    assert_eq!(e.path.len(), 4);
+    assert_eq!((e.path[1].x, e.path[1].y), (225.0, 160.0));
+    assert_eq!(e.labels[0].text, "Calls");
+    assert_eq!(e.labels[0].x, 270.0);
+    assert_eq!(e.markers[0].points[0].x, 360.0);
+}
+
+#[test]
+fn manual_boxes_support_new_and_moved_edges() {
+    for edges in [
+        "[]",
+        "[{source:'a',target:'b',points:[[50,90],[700,90]],labelBBox:{x:900,y:900,width:100,height:40}}]",
+    ] {
+        let d = arranged("routing ortho", edges);
+        let e = &d.edges[0];
+        assert!(e.path.len() >= 4);
+        assert_eq!(e.path[0].x, 180.0);
+        assert_eq!(e.markers[0].points[0].x, 360.0);
+        assert!(e.labels[0].x < 360.0);
+        assert!(e.path.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
+    }
+    let d = arranged("", "[{source:'a',target:'b',controlPoints:[{x:245,y:190}]}]");
+    assert!(d.edges[0].path.iter().any(|point| point.y > 155.0));
+}
+
+#[test]
+fn manual_orthogonal_bends_stay_square_even_with_four_points() {
+    let d =
+        arranged("routing ortho", "[{source:'a',target:'b',points:[[160,60],[250,60],[250,120],[330,120]]}]");
+    let e = &d.edges[0];
+    assert_eq!(e.path.len(), 10);
+    assert_eq!((e.path[3].x, e.path[3].y), (270.0, 70.0));
+    assert_eq!((e.path[6].x, e.path[6].y), (270.0, 130.0));
+    let d = arranged("routing ortho", "[{source:'a',target:'b',controlPoints:[{x:245,y:190}]}]");
+    assert!(d.edges[0].path.iter().any(|point| point.y > 155.0));
+    assert!(d.edges[0].path.windows(2).all(|p| p[0].x == p[1].x || p[0].y == p[1].y));
 }

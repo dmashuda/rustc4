@@ -96,3 +96,45 @@ fn alias_directories_need_an_authorized_root_even_for_single_file_inputs() {
     assert_eq!(input.sources.len(), 3);
     assert!(c4_model::load(&input.sources).diagnostics.is_empty());
 }
+
+#[test]
+fn read_and_bundle_only_the_views_local_snapshot() {
+    let root = scratch("manual-layout");
+    let saved = root.join(".likec4");
+    fs::create_dir(&saved).unwrap();
+    let model = root.join("model.c4");
+    fs::write(&model, "specification { element box } model { a = box } views { view main { include * } }")
+        .unwrap();
+    let path = saved.join("main.likec4.snap");
+    let input = read(std::slice::from_ref(&model)).unwrap();
+    assert_eq!(input.sources.len(), 1);
+    assert_eq!(input.watched.len(), 2);
+    assert!(input.watched.contains(&crate::slashed(&path.display().to_string(), std::path::MAIN_SEPARATOR)));
+    fs::write(&path, "{id:'main',nodes:[{id:'a',x:90,y:80,width:180,height:90}]}").unwrap();
+    fs::write(saved.join("other.likec4.snap"), "broken").unwrap();
+    let bundle = root.join("bundle.json");
+    let sources = read(std::slice::from_ref(&root)).unwrap().sources;
+    assert_eq!(sources.len(), 2);
+    fs::write(&bundle, site::bundle(&sources).unwrap()).unwrap();
+    for file in [model, bundle] {
+        let input = read(std::slice::from_ref(&file)).unwrap();
+        if file.extension().unwrap() == "json" {
+            assert!(input.watched.is_empty());
+        }
+        let ws = c4_model::load(&input.sources);
+        assert!(ws.diagnostics.is_empty(), "{:?}", ws.diagnostics);
+        assert_eq!(ws.model.compute_view("main").unwrap().manual.unwrap().nodes["a"].x, 90.0);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn manual_layout_directories_cannot_follow_symlinks() {
+    let root = scratch("linked-layouts");
+    let model = root.join("project");
+    fs::create_dir(&model).unwrap();
+    fs::write(model.join("m.c4"), "model {} views {view main {include *}}").unwrap();
+    fs::write(root.join("main.likec4.snap"), "private").unwrap();
+    std::os::unix::fs::symlink(&root, model.join(".likec4")).unwrap();
+    assert_eq!(read(&[model]).unwrap().sources.len(), 1);
+}

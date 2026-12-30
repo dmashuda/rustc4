@@ -515,3 +515,51 @@ fn diff_actions_return_versioned_workspace_edits_using_unsaved_unicode_sources()
     assert_eq!(actions[1]["edit"]["documentChanges"].as_array().unwrap().len(), 1);
     assert_eq!(actions[1]["edit"]["documentChanges"][0]["edits"][0]["newText"], "");
 }
+
+#[test]
+fn snapshot_diagnostics_refresh_when_the_file_changes() {
+    let root = crate::tests::scratch("lsp-manual");
+    std::fs::write(root.join("m.c4"), "specification { element box } model { a = box }").unwrap();
+    std::fs::create_dir(root.join(".likec4")).unwrap();
+    let path = root.join(".likec4/index.likec4.snap");
+    std::fs::write(&path, "{id:'index',nodes:[]}").unwrap();
+    let mut server = Server::new(vec![root]);
+    let refresh = |s: &mut Server| note(s, "workspace/didChangeWatchedFiles", json!({}));
+    let out = refresh(&mut server);
+    assert_eq!(out.len(), 1);
+    assert!(out[0]["params"]["uri"].as_str().unwrap().ends_with("/.likec4/index.likec4.snap"));
+    assert_eq!(out[0]["params"]["diagnostics"][0]["severity"], 2);
+    std::fs::write(&path, "{id:'index',nodes:[{id:'a',x:0,y:0,width:180,height:90}]}").unwrap();
+    assert_eq!(refresh(&mut server)[0]["params"]["diagnostics"], json!([]));
+}
+
+#[test]
+fn register_snapshot_watching_once_after_initialization_if_supported() {
+    for supported in [false, true] {
+        let mut server = Server::new(Vec::new());
+        let params =
+            json!({"capabilities":{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":supported}}}});
+        let (out, _) = server.handle(&json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":params}));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["id"], 1);
+        let out = note(&mut server, "initialized", json!({}));
+        if !supported {
+            assert!(out.is_empty());
+            continue;
+        }
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["method"], "client/registerCapability");
+        let registration = &out[0]["params"]["registrations"][0];
+        assert!(registration["id"].is_string());
+        assert_eq!(registration["method"], "workspace/didChangeWatchedFiles");
+        assert_eq!(registration["registerOptions"]["watchers"], json!([{"globPattern":"**/*.likec4.snap"}]));
+        assert!(!out[0]["id"].is_null());
+        for reply in [json!({"result":null}), json!({"error":{"code":-32603,"message":"Unavailable"}})] {
+            let mut response = reply;
+            response["id"] = out[0]["id"].clone();
+            response["jsonrpc"] = json!("2.0");
+            assert_eq!(server.handle(&response), (vec![], false));
+        }
+        assert!(note(&mut server, "initialized", json!({})).is_empty());
+    }
+}

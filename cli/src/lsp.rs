@@ -32,7 +32,9 @@ pub struct Server {
     /// Files the editor has open, by name, and the URI it calls each by.
     open: BTreeMap<String, (String, String, Option<i64>)>,
     document_changes: bool,
-    /// The files the sources name (icons, descriptions), read once each;
+    /// Set during initialize and consumed once the client is ready.
+    register_snapshot_watcher: bool,
+    /// The files the sources name (icons, descriptions, layouts), read once each;
     /// `None` for one that is not there.
     assets: BTreeMap<String, Option<Source>>,
     sources: Vec<Source>,
@@ -49,6 +51,7 @@ impl Server {
             disk: Vec::new(),
             open: BTreeMap::new(),
             document_changes: false,
+            register_snapshot_watcher: false,
             assets: BTreeMap::new(),
             sources: Vec::new(),
             owners: BTreeMap::new(),
@@ -102,13 +105,16 @@ impl Server {
             self.owners.insert(source.name.clone(), owner);
             self.workspaces.entry(owner).or_insert_with(|| projects.load(owner));
         }
-        // The images and descriptions the sources name, then the model
+        // The assets and snapshots the sources name, then the model
         // again with them.
         let assets = crate::inputs::Assets::new(&self.roots);
         let wanted: std::collections::BTreeSet<_> =
-            self.workspaces.values().flat_map(|ws| &ws.wanted).collect();
+            self.workspaces.values().flat_map(|ws| ws.wanted.iter().chain(&ws.layout_files)).collect();
         let before = sources.len();
         for name in wanted {
+            if self.open.contains_key(name) {
+                continue;
+            }
             let found = self.assets.entry(name.clone()).or_insert_with(|| assets.read(name));
             if let Some(asset) = found {
                 sources.push(asset.clone());
@@ -119,8 +125,14 @@ impl Server {
             for (&owner, ws) in &mut self.workspaces {
                 *ws = projects.load(owner);
             }
+            for file in &sources[before..] {
+                if c4_model::is_snapshot(&file.name) {
+                    self.owners.insert(file.name.clone(), projects.owner(&file.name));
+                }
+            }
         }
-        sources.truncate(before);
+        let extras = sources.split_off(before);
+        sources.extend(extras.into_iter().filter(|s| c4_model::is_snapshot(&s.name)));
         self.sources = sources;
     }
 
@@ -135,6 +147,7 @@ impl Server {
         for source in &self.sources {
             if !c4_model_file(&source.name)
                 && !c4_model::is_config(&source.name)
+                && !c4_model::is_snapshot(&source.name)
                 && !self.open.contains_key(&source.name)
             {
                 continue;
@@ -455,16 +468,33 @@ impl Server {
         Value::Array(symbols.iter().map(|s| symbol(s, &lines)).collect())
     }
 
-    /// One message in; the messages to send back (a reply, notifications),
+    /// One message in; the messages to send back (requests, replies, notifications),
     /// and whether to stop.
     pub fn handle(&mut self, message: &Value) -> (Vec<Value>, bool) {
         let params = &message["params"];
-        let method = message["method"].as_str().unwrap_or_default();
+        // Responses to server requests, including failed registrations,
+        // never get a reply. Normal saves still refresh diagnostics.
+        let Some(method) = message["method"].as_str() else { return (Vec::new(), false) };
         let id = message.get("id").filter(|id| !id.is_null()).cloned();
         let mut out = Vec::new();
         let result = match method {
             "initialize" => Ok(self.initialize(params)),
-            "initialized" => return (self.diagnostics(), false),
+            "initialized" => {
+                if std::mem::take(&mut self.register_snapshot_watcher) {
+                    out.push(json!({
+                        "jsonrpc": "2.0",
+                        "id": "rustc4-watch-snapshots",
+                        "method": "client/registerCapability",
+                        "params": { "registrations": [{
+                            "id": "rustc4-snapshots",
+                            "method": "workspace/didChangeWatchedFiles",
+                            "registerOptions": { "watchers": [{ "globPattern": "**/*.likec4.snap" }] }
+                        }]}
+                    }));
+                }
+                out.extend(self.diagnostics());
+                return (out, false);
+            }
             "shutdown" => Ok(Value::Null),
             "exit" => return (out, true),
             "textDocument/didOpen" | "textDocument/didChange" => {
@@ -493,6 +523,8 @@ impl Server {
 
     /// The folders to read, and what this server can be asked.
     fn initialize(&mut self, params: &Value) -> Value {
+        self.register_snapshot_watcher =
+            params["capabilities"]["workspace"]["didChangeWatchedFiles"]["dynamicRegistration"] == true;
         self.document_changes =
             params["capabilities"]["workspace"]["workspaceEdit"]["documentChanges"] == true;
         if self.roots.is_empty() {

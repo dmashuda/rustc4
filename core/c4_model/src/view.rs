@@ -185,6 +185,8 @@ pub struct ComputedView {
     pub description: String,
     pub direction: Direction,
     pub routing: Routing,
+    /// Saved positions belong only to this view, never a view extending it.
+    pub manual: Option<std::sync::Arc<crate::ManualLayout>>,
     /// A direction chosen by an autoLayout rule, including inherited rules.
     pub explicit_direction: bool,
     /// How far apart rows are, and the boxes in a row, if the view says:
@@ -586,6 +588,12 @@ impl Model {
     }
 
     pub fn compute_view(&self, id: &str) -> Option<ComputedView> {
+        self.compute_view_with_group_count(id).map(|(view, _)| view)
+    }
+
+    /// Snapshot matching also needs the number of declared groups, including
+    /// inherited and nested groups that do not end up around any nodes.
+    pub(crate) fn compute_view_with_group_count(&self, id: &str) -> Option<(ComputedView, usize)> {
         let view = self.view_def(id)?;
         let mut c = Computing::new(self, view);
         let rules = self.rules_of(view);
@@ -622,13 +630,14 @@ impl Model {
         if !view.kind.is_dynamic() {
             edges.extend(c.lifted());
         }
-        Some(ComputedView {
+        let computed = ComputedView {
             id: view.id.clone(),
             title: view.title.clone(),
             folder: view.folder.clone(),
             description: self.words(&view.description),
             direction,
             routing,
+            manual: self.layouts.get(id).cloned(),
             explicit_direction: rules.iter().any(|r| matches!(r, Rule::AutoLayout { .. })),
             rank_gap,
             node_gap,
@@ -639,7 +648,8 @@ impl Model {
             edges,
             // A step is an edge, in the same order.
             fragments: view.fragments.clone(),
-        })
+        };
+        Some((computed, c.groups.len()))
     }
 }
 

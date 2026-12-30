@@ -351,7 +351,7 @@ impl Lexer {
         if self.chars[from..self.i].iter().collect::<String>().contains("@likec4-generated") {
             self.errors.push(Problem::warning(
                 start,
-                "Manual layout is not supported yet; this view is laid out automatically.",
+                "Legacy inline layout ignored. Save the view as a .likec4.snap file.",
             ));
         }
         self.spaced = true;

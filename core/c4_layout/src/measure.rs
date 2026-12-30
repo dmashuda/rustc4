@@ -229,7 +229,7 @@ pub(crate) struct Sized {
     pub icon: Option<graph::Rect>,
 }
 
-fn size(node: &ViewNode) -> Sized {
+fn size(node: &ViewNode, saved: Option<&c4_model::SavedBox>) -> Sized {
     let look = &node.style;
     let big = size_scale(look.size);
     let pad = padding_scale(look.padding);
@@ -244,10 +244,12 @@ fn size(node: &ViewNode) -> Sized {
         IconPosition::Bottom => (0.0, 1.0),
     };
     let mut gap = ICON_GAP;
-    let (cw, ch, words) = if look.sizing == Sizing::Fixed {
+    let (cw, ch, words) = if saved.is_some() || look.sizing == Sizing::Fixed {
         // Reserve the icon first, keeping at least half the space for type.
         // Tight padding leaves more room but never changes the outline.
-        let (w, h) = (MIN_W * big, MIN_H * big);
+        let (w, h) = saved.map_or((MIN_W * big, MIN_H * big), |r| {
+            ((r.width - left - right).max(32.0), (r.height - above - below).max(40.0))
+        });
         let inner_w = w - 2.0 * (PAD_X * pad).min(w * 0.2);
         let inner_h = h - 2.0 * (PAD_Y * pad / 2.0).min(h * 0.2);
         let along = if dx == 0.0 { inner_h } else { inner_w };
@@ -281,8 +283,9 @@ fn size(node: &ViewNode) -> Sized {
         let ch = padded(extent(words.h, dy), default_h).max(MIN_H * big);
         (cw, ch, words)
     };
-    let w = (cw + left + right).ceil();
-    let h = (ch + above + below).ceil();
+    let dimension = |n: f64| if saved.is_some() { n } else { n.ceil() };
+    let w = dimension(cw + left + right);
+    let h = dimension(ch + above + below);
     // Centre within the usable area after rounding the front outline.
     let (x, y) = ((w + left - right) / 2.0, (h + above - below) / 2.0);
     let shift = side.map_or(0.0, |side| (side + gap) / 2.0);
@@ -369,7 +372,7 @@ impl Header {
     }
 }
 
-pub(crate) fn measure(node: &ViewNode) -> Measured {
+pub(crate) fn measure(node: &ViewNode, saved: Option<&c4_model::SavedBox>) -> Measured {
     if node.group {
         let mut header = Header {
             prefix: if node.style.icon.is_some() { GROUP_ICON + GROUP_ICON_GAP } else { 0.0 },
@@ -387,7 +390,7 @@ pub(crate) fn measure(node: &ViewNode) -> Measured {
         header.title = text::width(&node.title, header.font(), true);
         Measured::Group(header)
     } else {
-        Measured::Box(size(node))
+        Measured::Box(size(node, saved))
     }
 }
 

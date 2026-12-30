@@ -8,7 +8,7 @@ differences produce no warning, so compare your diagrams before migrating.
 A feature that `check` does catch is reported as a warning and skipped:
 
 ```
-shop.c4:3:13: warning: Manual layout is not supported yet; this view is laid out automatically.
+shop.c4:3:13: warning: Legacy inline layout ignored. Save the view as a .likec4.snap file.
 ```
 
 The rest of the model is still drawn.
@@ -117,7 +117,8 @@ needs an explicit include to appear in a landscape view.
 Both `import { a, b } from 'payments'` and `import a, b from 'payments'`
 work. A missing project or root is an error, as is importing a name
 already used for another root. Each project needs a unique name.
-rustc4 reads the JSON fields `name`, `imageAliases` and `implicitViews`.
+rustc4 reads the JSON fields `name`, `imageAliases`, `implicitViews` and
+[`manualLayouts.outDir`](#manual-layouts).
 It does not run JavaScript or TypeScript configurations.
 
 ### Image aliases
@@ -741,6 +742,50 @@ For example, `autoLayout TopBottom 160 24 80` puts rows 160 pixels apart
 and leaves 24 pixels between ordinary boxes in a row. Beside a top-level
 container it leaves 80 pixels. Spacing inside the container stays the same.
 
+### Manual layouts
+
+Save a view in LikeC4 and keep its `.likec4/<view-id>.likec4.snap` file
+with the project. rustc4 reads the saved geometry when it renders the
+view. The coordinates take precedence over `autoLayout` and `rank`.
+The snapshot belongs to that view alone. A view that extends it can
+have its own snapshot.
+
+For example, a view named `orders` with two elements can use this
+`.likec4/orders.likec4.snap` file. Both JSON and the JSON5 syntax written
+by LikeC4 work.
+
+```json
+{
+  "id": "orders",
+  "nodes": [
+    { "id": "shop", "x": 40, "y": 40, "width": 200, "height": 100 },
+    { "id": "api", "x": 360, "y": 240, "width": 200, "height": 100 }
+  ]
+}
+```
+
+Use the full ID of each visible node, including groups. Coordinates
+start at the top left. Optional `bounds` set the canvas and its origin.
+The drawing expands to fit labels and routes. Very small boxes can grow
+to fit the shape's minimum dimensions.
+
+The current model supplies all text, styles, icons, links and relationships.
+For each directed pair of nodes, rustc4 matches saved edges in order. It
+uses saved curves, waypoints and label positions where possible, and
+routes new or disconnected edges between the saved boxes. Parallel lines
+can change places if you reorder the relationships.
+
+A missing file leaves automatic layout in place. A malformed snapshot,
+a different view ID or kind, or a changed set of visible nodes produces
+a warning and restores automatic layout. Save the layout again after
+adding or removing boxes. If an earlier include already selected every
+member of a group, rustc4 skips its empty frame and uses the saved
+positions of the remaining nodes. Sequence views always use automatic lifelines.
+A comparison that adds removed nodes also uses automatic layout.
+
+See [loading manual layouts](cli.md#manual-layouts) for directory settings
+and what gets included when sharing a project.
+
 ### Line routing
 
 Lines follow smooth curves by default (`spline`). For horizontal and
@@ -1069,14 +1114,13 @@ Limitations:
 ## Not supported yet
 
 rustc4 reads everything in this list but does not draw it, or not fully.
-Each use is reported as a warning, with its file, line and column, except
-a manual layout saved in a `.likec4.snap` file, which is ignored without
-one. The rest of the model is drawn as usual, and a warning does not
+Each use is reported as a warning, with its file, line and column.
+The rest of the model is drawn as usual, and a warning does not
 change the [exit status](cli.md#exit-status).
 
 Views:
 
-- manual layout (the view is laid out automatically)
+- legacy inline layout comments. Save a [manual layout](#manual-layouts) in a `.likec4.snap` file.
 
 Styles:
 

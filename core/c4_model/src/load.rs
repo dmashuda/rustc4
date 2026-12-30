@@ -108,6 +108,7 @@ impl<'a> Builder<'a> {
             diffs,
             diagnostics: self.diagnostics,
             wanted: self.wanted,
+            layout_files: Vec::new(),
             references: self.references,
         }
     }

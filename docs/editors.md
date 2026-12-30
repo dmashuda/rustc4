@@ -289,6 +289,10 @@ symbolic links. Icons and descriptions must be under a
 [model root](cli.md#paths). Include shared asset directories in the
 workspace or pass them on the command line.
 
+Editors that support dynamic file watcher registration notify the server
+when a [manual layout](language.md#manual-layouts) changes. In other
+editors, save a model file to refresh snapshot warnings.
+
 ## See the diagrams while you edit
 
 Run [`rustc4 serve <folder>`](cli.md#serve) in a terminal and open

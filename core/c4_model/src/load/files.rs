@@ -53,7 +53,7 @@ fn is_text(name: &str) -> bool {
 }
 
 /// The name of the file a source means by a path written in it.
-fn beside(source: &str, path: &str) -> String {
+pub(super) fn beside(source: &str, path: &str) -> String {
     let mut parts: Vec<&str> = source.split('/').collect();
     parts.pop();
     for part in path.split('/') {

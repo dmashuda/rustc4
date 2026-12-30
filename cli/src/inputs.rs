@@ -142,10 +142,14 @@ fn select(sources: &mut [Source], project: Option<&str>) -> Result<(), String> {
 
 fn wanted(sources: &[Source], project: Option<&str>) -> Vec<String> {
     let projects = Projects::new(sources);
+    let files = |id| {
+        let ws = projects.load(id);
+        ws.wanted.into_iter().chain(ws.layout_files)
+    };
     if project.is_some() || projects.ids().len() < 2 {
-        return projects.load(projects.first()).wanted;
+        return files(projects.first()).collect();
     }
-    projects.ids().flat_map(|id| projects.load(id).wanted).collect::<BTreeSet<_>>().into_iter().collect()
+    projects.ids().flat_map(files).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
 pub(crate) fn read(paths: &[PathBuf], project: Option<&str>, err: &mut dyn Write) -> Result<Inputs, String> {
@@ -207,7 +211,7 @@ pub(crate) fn read_models(
             let _ = writeln!(err, "  {link:?}");
         }
     }
-    if sources.iter().all(|s| c4_model::is_config(&s.name)) {
+    if sources.iter().all(|s| c4_model::is_config(&s.name) || c4_model::is_snapshot(&s.name)) {
         return Err("no .c4 files found".into());
     }
     let project = match (selection, saved.as_deref()) {
@@ -235,7 +239,15 @@ pub(crate) fn read_models(
         Some(models) => select(models, project).map(|()| wanted(models, project)).unwrap_or_default(),
     };
     let assets = Assets::new(paths);
-    sources.extend(watched.iter().filter_map(|name| assets.read(name)));
+    let supplied: BTreeSet<_> = disk_only
+        .as_deref()
+        .unwrap_or(&sources)
+        .iter()
+        .filter(|s| c4_model::is_snapshot(&s.name))
+        .map(|s| s.name.clone())
+        .collect();
+    sources
+        .extend(watched.iter().filter(|name| !supplied.contains(*name)).filter_map(|name| assets.read(name)));
     Ok(Inputs { sources, watched })
 }
 

@@ -11,6 +11,8 @@ mod compare;
 mod edit;
 mod lexer;
 mod load;
+mod manual;
+pub use manual::{ManualLayout, SavedBox, SavedEdge, is_snapshot};
 mod model;
 mod parser;
 mod style;
